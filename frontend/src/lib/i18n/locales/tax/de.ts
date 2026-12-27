@@ -19,6 +19,8 @@ export const messages = {
 	'tax.filings.counts': "{accepted} von {submitted} Formularen angenommen, {rejected} abgelehnt",
 	'tax.filings.formsSent': "{n, plural, one {# Formular} other {# Formulare}} gesendet",
 	'tax.filings.replaces': "Ersetzt den am {date} gesendeten Stapel, den der Einreichungspartner abgelehnt hat",
+	'tax.filings.totalsOnly': "Gesendet, bevor Feldbeträge gespeichert wurden: Spätere Änderungen werden nur mit der Summe je Formular verglichen.",
+	'tax.filings.amountsMissing': "Gesendet, bevor der Betrag jedes Formulars gespeichert wurde: Manche späteren Änderungen bei den Lieferanten können nicht angezeigt werden.",
 	'tax.filings.resultPending': "Der Einreichungspartner hat den Stapel erhalten, aber noch nicht abschließend geantwortet. Prüfen Sie den Status unter „Eingereichte Stapel“.",
 	'tax.filings.resultRejected': "Der Einreichungspartner hat den gesamten Stapel abgelehnt; es wurde nichts eingereicht. Sie können ihn erneut einreichen.",
 	'tax.filings.sent': "Gesendet am {date}",

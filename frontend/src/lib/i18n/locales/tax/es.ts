@@ -19,6 +19,8 @@ export const messages = {
 	'tax.filings.counts': "{accepted} de {submitted} formularios aceptados, {rejected} rechazados",
 	'tax.filings.formsSent': "{n, plural, one {# formulario enviado} other {# formularios enviados}}",
 	'tax.filings.replaces': "Sustituye al lote enviado el {date}, que el socio de presentación rechazó",
+	'tax.filings.totalsOnly': "Enviado antes de que se guardaran los importes por casilla: los cambios posteriores solo se comparan con el total de cada formulario.",
+	'tax.filings.amountsMissing': "Enviado antes de que se guardara el importe de cada formulario: algunos cambios posteriores de sus proveedores no se pueden mostrar.",
 	'tax.filings.resultPending': "El socio de presentación tiene el lote y aún no ha dado una respuesta definitiva. Consulte su estado en Lotes presentados.",
 	'tax.filings.resultRejected': "El socio de presentación rechazó el lote completo, así que no se presentó nada. Puede presentarlo de nuevo.",
 	'tax.filings.sent': "Enviado el {date}",

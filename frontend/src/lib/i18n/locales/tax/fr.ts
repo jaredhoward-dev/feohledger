@@ -19,6 +19,8 @@ export const messages = {
 	'tax.filings.counts': "{accepted} formulaires acceptés sur {submitted}, {rejected} rejetés",
 	'tax.filings.formsSent': "{n, plural, one {# formulaire envoyé} other {# formulaires envoyés}}",
 	'tax.filings.replaces': "Remplace le lot envoyé le {date}, que le partenaire de dépôt a rejeté",
+	'tax.filings.totalsOnly': "Envoyé avant l’enregistrement des montants par case : les changements ultérieurs ne sont comparés qu’au total de chaque formulaire.",
+	'tax.filings.amountsMissing': "Envoyé avant l’enregistrement du montant de chaque formulaire : certains changements ultérieurs de ses fournisseurs ne peuvent pas être affichés.",
 	'tax.filings.resultPending': "Le partenaire de dépôt a reçu le lot et n’a pas encore donné de réponse définitive. Vérifiez son statut sous Lots déposés.",
 	'tax.filings.resultRejected': "Le partenaire de dépôt a rejeté le lot entier : rien n’a été déposé. Vous pouvez le déposer à nouveau.",
 	'tax.filings.sent': "Envoyé le {date}",

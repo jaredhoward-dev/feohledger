@@ -19,6 +19,8 @@ export const messages = {
 	'tax.filings.counts': "{submitted}件中{accepted}件受理、{rejected}件却下",
 	'tax.filings.formsSent': "{n, plural, other {# 件}}送信済み",
 	'tax.filings.replaces': "{date}に送信し、申告パートナーに却下されたバッチの再送です",
+	'tax.filings.totalsOnly': "欄ごとの金額を保存する前に送信されたため、その後の変更は各フォームの合計とのみ比較されます。",
+	'tax.filings.amountsMissing': "各フォームの金額を保存する前に送信されたため、取引先のその後の変更の一部は表示できません。",
 	'tax.filings.resultPending': "申告パートナーはバッチを受け取りましたが、最終的な回答はまだありません。「申告済みバッチ」で状況を確認してください。",
 	'tax.filings.resultRejected': "申告パートナーがバッチ全体を却下したため、何も申告されていません。もう一度申告できます。",
 	'tax.filings.sent': "{date}に送信",

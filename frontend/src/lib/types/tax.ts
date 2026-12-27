@@ -82,7 +82,7 @@ export interface Vendor1099Row {
 	 * What changed after the year's 1099s were filed, read from the stored
 	 * filings (decisions §905). The backend's verdicts; optional so a response
 	 * from before them parses. Unmarked does not mean "in order": a filing that
-	 * kept no amount for a form is never compared.
+	 * kept no amount for a form is never compared (`amounts_kept` on the filing).
 	 */
 	changed_since_filing?: boolean;
 	/** Forms (`'1099-NEC'` / `'1099-MISC'`) this vendor would be filed on now
@@ -91,11 +91,22 @@ export interface Vendor1099Row {
 	filed_amount_differences?: FiledAmountDifference[];
 }
 
-/** One filed form whose stored amount is not what would be filed now. Both
+/** One filed form that is not what would be filed now. Amounts are
  *  string-Decimal in US dollars; `current_amount` is `"0"` when the vendor
- *  would no longer be filed on that form. */
+ *  would no longer be filed on that form. The two totals are equal when money
+ *  only moved between boxes. */
 export interface FiledAmountDifference {
 	form_type: string;
+	filed_amount: string;
+	current_amount: string;
+	/** The boxes that moved; empty when the filing kept no box amounts, absent
+	 *  in a response from before them (decisions §984). */
+	boxes?: FiledBoxDifference[];
+}
+
+export interface FiledBoxDifference {
+	/** Box code, e.g. `MISC-1`. */
+	box: string;
 	filed_amount: string;
 	current_amount: string;
 }
@@ -244,6 +255,10 @@ export interface Filing1099Summary {
 	accepted_count: number;
 	rejected_count: number;
 	submitted_at: string;
+	/** What a later change to its vendors is compared with: `boxes`,
+	 *  `form_totals` or `incomplete` (filings made before each form was
+	 *  recorded, decisions §984). `null` for a rejected batch. */
+	amounts_kept?: string | null;
 	attempt: number;
 	/** The rejected batch this one replaces, and when that one was sent. */
 	replaces_filing_id: string | null;

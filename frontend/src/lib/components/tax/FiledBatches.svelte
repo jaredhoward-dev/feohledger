@@ -102,6 +102,11 @@
 				{#if f.replaces_submitted_at}
 					<p>{m('tax.filings.replaces', { date: formatDate(f.replaces_submitted_at) })}</p>
 				{/if}
+				{#if f.amounts_kept === 'form_totals'}
+					<p>{m('tax.filings.totalsOnly')}</p>
+				{:else if f.amounts_kept === 'incomplete'}
+					<p>{m('tax.filings.amountsMissing')}</p>
+				{/if}
 				{#if f.confirmation_number}
 					<p>
 						{m('tax.fileModal.confirmationNumber')}: <span class="number">{f.confirmation_number}</span>

@@ -49,6 +49,18 @@
 						current: formatMoney(d.current_amount, { currency })
 					})}
 				</span>
+				<!-- One box moving is the line above; several are what it cannot say. -->
+				{#if d.boxes && d.boxes.length > 1}
+					{#each d.boxes as b (b.box)}
+						<span class="line box">
+							{m('tax.filedMarks.differsLine', {
+								form: b.box,
+								filed: formatMoney(b.filed_amount, { currency }),
+								current: formatMoney(b.current_amount, { currency })
+							})}
+						</span>
+					{/each}
+				{/if}
 			{/each}
 		{/if}
 	</span>
@@ -70,5 +82,8 @@
 		margin: 2px 0 4px;
 		font-size: 0.68rem;
 		color: var(--text-muted);
+	}
+	.box {
+		padding-left: 8px;
 	}
 </style>

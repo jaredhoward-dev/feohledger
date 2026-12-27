@@ -72,6 +72,16 @@ describe('FiledBatches', () => {
 		expect(said.match(/Replaces the batch/g)).toHaveLength(1);
 	});
 
+	it('says what an older batch cannot be compared by, and nothing for the rest', () => {
+		expect(text([filing({ amounts_kept: 'form_totals' })])).toContain(
+			'checked against each form’s total only'
+		);
+		expect(text([filing({ amounts_kept: 'incomplete' })])).toContain('can’t be shown');
+		for (const amounts_kept of ['boxes', null, undefined]) {
+			expect(text([filing({ amounts_kept })])).not.toContain('Sent before');
+		}
+	});
+
 	it('shows a status this build does not know as it came', () => {
 		expect(text([filing({ status: 'transmitted' })])).toContain('transmitted');
 	});

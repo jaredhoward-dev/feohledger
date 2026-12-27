@@ -19,6 +19,8 @@ export const messages = {
 	'tax.filings.counts': "{accepted} de {submitted} formulários aceitos, {rejected} rejeitados",
 	'tax.filings.formsSent': "{n, plural, one {# formulário enviado} other {# formulários enviados}}",
 	'tax.filings.replaces': "Substitui o lote enviado em {date}, que o parceiro de envio rejeitou",
+	'tax.filings.totalsOnly': "Enviado antes de os valores por campo serem guardados: mudanças posteriores são comparadas apenas com o total de cada formulário.",
+	'tax.filings.amountsMissing': "Enviado antes de o valor de cada formulário ser guardado: algumas mudanças posteriores dos fornecedores não podem ser mostradas.",
 	'tax.filings.resultPending': "O parceiro de envio recebeu o lote e ainda não deu uma resposta final. Verifique o status em Lotes enviados.",
 	'tax.filings.resultRejected': "O parceiro de envio rejeitou o lote inteiro, portanto nada foi declarado. Você pode enviá-lo novamente.",
 	'tax.filings.sent': "Enviado em {date}",

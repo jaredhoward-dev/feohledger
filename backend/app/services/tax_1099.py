@@ -528,18 +528,38 @@ def _box_summary(rows: Sequence[VendorReportRow], total_reportable: Decimal) -> 
 
 
 @dataclass(frozen=True)
+class FiledBoxDifference:
+    """One box of a filed form that was sent with another amount than now."""
+
+    box: str
+    filed_amount: Decimal
+    current_amount: Decimal
+
+    def to_dict(self) -> dict:
+        return {
+            "box": self.box,
+            "filed_amount": str(self.filed_amount),
+            "current_amount": str(self.current_amount),
+        }
+
+
+@dataclass(frozen=True)
 class FiledAmountDifference:
-    """One filed form whose stored amount is not what would be filed now."""
+    """One filed form that is not what would be filed now."""
 
     form_type: str
     filed_amount: Decimal
     current_amount: Decimal
+    # The boxes that moved. The two totals are equal when money only moved from
+    # one box to another. Empty when the filing kept no box amounts.
+    boxes: tuple[FiledBoxDifference, ...] = ()
 
     def to_dict(self) -> dict:
         return {
             "form_type": self.form_type,
             "filed_amount": str(self.filed_amount),
             "current_amount": str(self.current_amount),
+            "boxes": [box.to_dict() for box in self.boxes],
         }
 
 
@@ -594,7 +614,7 @@ class VendorReportRow:
     # filed on today that a filing in force for that form did not carry:
     # a form is owed.
     forms_owed_after_filing: tuple[str, ...] = ()
-    # Filed forms whose stored amount is not what would be filed today.
+    # Filed forms whose total, or any box, is not what would be filed today.
     filed_amount_differences: tuple[FiledAmountDifference, ...] = ()
 
     @property
