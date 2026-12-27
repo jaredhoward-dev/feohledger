@@ -122,7 +122,6 @@ BASELINE: dict[str, str] = {
     "POST /api/invoices/bulk/export": "404",
     "POST /api/invoices/import-csv": "400",
     "POST /api/invoices/upload": "400",
-    "POST /api/invoices/{invoice_id}/approve": "409",
     "POST /api/invoices/{invoice_id}/assign": "404 409",
     "POST /api/invoices/{invoice_id}/chat/attachments": "400",
     "POST /api/invoices/{invoice_id}/chat/reopen": "404",

@@ -711,7 +711,16 @@ async def review_actions(
     }
 
 
-@router.post("/{invoice_id}/approve", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/approve",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            409: "Not in review, changed since the approver loaded it, or held by a control "
+            "the approval cannot pass."
+        }
+    ),
+)
 async def approve_invoice(
     invoice_id: uuid.UUID,
     body: ApproveRequest | None = None,
