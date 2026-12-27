@@ -132,15 +132,19 @@ def assemble_plan(
         # whole running balance. It is left on its original schedule and listed
         # in `unretimed_offer_ids` — the existing "we could not re-time this"
         # channel — rather than silently re-timed at the wrong figure.
-        matched = (
-            inv_id is not None
-            and not r.unconvertible
-            and inv_id not in matched_invoice_ids
-            and any(row.get("invoice_id") == inv_id for row in rows)
+        row = (
+            next((row for row in rows if row.get("invoice_id") == inv_id), None)
+            if inv_id is not None and not r.unconvertible and inv_id not in matched_invoice_ids
+            else None
         )
-        if matched:
+        if row is not None:
             matched_invoice_ids.add(inv_id)
-            outlay = r.opportunity.base_amount - r.roi.savings
+            # The offer is priced on the whole invoice; a credit applied to it
+            # since has already lowered the row, and the run pays the net less
+            # the savings (`payment_runs.payable_amounts`, decisions §1022).
+            outlay = max(
+                min(r.opportunity.base_amount, row["amount"]) - r.roi.savings, Decimal("0")
+            )
             retimed_rows.append(
                 {
                     "due_date": r.opportunity.pay_by,
@@ -215,10 +219,13 @@ def assemble_plan(
 #: old rule must stop matching rather than let `/draft-run` (idempotent on
 #: `plan_id`) hand back a run staged from the old set, or `/save` freeze a
 #: curve the user was never shown. Bump it whenever `commitment_rows` or
-#: `bucket_outflows` changes WHICH rows a plan includes or WHEN they leave.
+#: `bucket_outflows` changes WHICH rows a plan includes, WHEN they leave or
+#: HOW MUCH each takes.
 #:   v2 — AP already past due is carried into the first period (it used to be
 #:        dropped, so a plan overstated cash by exactly the overdue AP).
-PLAN_DERIVATION_VERSION = "v2-overdue-in-first-period"
+#:   v3 — a row is net of the credit memos applied to its invoice, so the
+#:        curve an id stands for holds other amounts (decisions §1022).
+PLAN_DERIVATION_VERSION = "v3-net-of-applied-credits"
 
 
 def compute_plan_id(
