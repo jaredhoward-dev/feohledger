@@ -179,11 +179,8 @@ Call sites:
 - **Other tax-ID writers** — `PATCH /api/tax/vendors/{id}/w9`, the
   `POST /api/tax/vendors/{id}/tin-verify` override, and ERP vendor sync
   (`services/vendor_sync.py`, for an existing row whose `name` or `tax_id` the
-  ERP changed) — `check_type="initial"`, best-effort. The sync is stricter in
-  two cases (`vendor_sync._rescreen`, decisions §987). A result the provider
-  returned and we could not store fails the run. So does a provider failure
-  that would leave a hit undecided on a vendor merged into another, whose hold
-  the invoices would not see. Every `tax_id` write goes
+  ERP changed) — `check_type="initial"`, best-effort. The sync screens after
+  its commit (§ Screens after an ERP sync). Every `tax_id` write goes
   through `services/vendor_tax_id.rekey_tax_id`, which reports whether the
   number actually changed; that, not the field's presence in the request, is
   what triggers the screen. ERP-*created* rows are not screened inline: they
@@ -233,6 +230,38 @@ Call sites:
 - **Periodic sweep** — `services/vendor_rescreen.py` (`check_type="periodic"`).
 - **Pre-payment** — `check_payment_compliance` keeps its own
   `check_type="pre_payment"` screen (different verdict contract).
+
+### Screens after an ERP sync
+
+`POST /api/vendors/sync-erp` never calls the provider while it holds a vendor
+(decisions §1012). Each page of a streamed listing, and the whole-listing run,
+does this:
+
+1. **The sync's commit marks the vendor due** (`vendor_sync._owe_rescreen`):
+   `last_screened_at` is cleared, a stored `clear` becomes `unscreened`, and the
+   `vendor.synced_from_erp` audit row carries `rescreen_due`. A stored `match` or
+   `review` stays and holds, without the adjudication made for the old name; on a
+   vendor merged into another it blocks that vendor (§988). A sticky block stays.
+2. **Then each is screened and committed on its own**, through the function the
+   sweep uses (`vendor_rescreen.screen_one_due_vendor`).
+
+What a gate sees between the two: every payment and card is screened live on the
+new name before money moves, so it is refused or held whatever the stored status
+says. The ERP push reads the stored status: a hit refuses it, and `unscreened`
+passes, as `clear` did.
+
+A vendor whose screen failed, or never ran because the process ended, is still
+due. The next sync asks again even if the ERP changed nothing, and so does the
+sweep (for an active vendor). `rescreens_pending` in the response counts them. An
+answer that could not be stored answers 503 once the other vendors are screened;
+the sync is kept. Only the marked vendors are asked about: one the sync created
+is left to the sweep.
+
+**A result for an old name does not count as a screen of the new one.** If the
+vendor's screened inputs changed while a manual or bulk screen was waiting,
+`record_screen` writes the trail row (`inputs_changed` on the audit row) but
+leaves the vendor's status and due date alone. An uncovered hit is still applied.
+The bulk screen lists such a vendor under `skipped`.
 
 ## Blocking payments
 
@@ -404,7 +433,7 @@ screened (`vendor_screening.call_sanctions_provider`), then re-read
 `FOR NO KEY UPDATE`, re-checked (still active, still due, same screened inputs) and
 recorded (`vendor_screening.record_screen`), so a bank-change approval, block or
 deactivation never waits on the provider. A result for a vendor that changed
-meanwhile is dropped, except a hit on one merged away: no later tick would screen
+meanwhile is dropped (it stays due), except a hit on one merged away: no later tick would screen
 it, so it is recorded, three tries, and holds the canonical (§ A hit on a merged-away vendor).
 
 **Each vendor is screened and committed on its own**, and a vendor whose screen

@@ -45,26 +45,39 @@ counted, everyone else advances. Each vendor is re-read by id inside its own
 leg, because a rollback expires the ORM objects a pre-loaded list would still be
 holding — and touching one of those from async SQLAlchemy is a
 ``MissingGreenlet``, not a clean failure.
+
+The per-vendor leg is :func:`screen_one_due_vendor`. An ERP vendor sync screens
+the vendors it changed through it too, after its own commit
+(:class:`ChangedVendorScreens`, decisions §1012).
 """
 
 from __future__ import annotations
 
 import logging
+import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.organization import Organization
 from app.models.vendor import Vendor
-from app.services.merged_vendor_screen import merge_chain
+from app.models.workflow import AuditLog
+from app.services.merged_vendor_screen import lock_vendor_for_edit, merge_chain
 from app.services.sanctions_adjudication import screened_inputs_hash
 from app.services.sweep_health import SWEEP_VENDOR_RESCREEN, run_sweep_loop
-from app.services.vendor_screening import call_sanctions_provider, record_screen, screen_request
+from app.services.vendor_screening import (
+    ScreenNotRecordedError,
+    ScreenOutcome,
+    call_sanctions_provider,
+    record_screen,
+    screen_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +88,13 @@ _FLAGGED_STATUSES = frozenset({"match", "review"})
 #: How often a hit on a vendor merged away mid-screen is written before giving
 #: up (a deadlock or a lost connection): no later tick selects that vendor.
 _MERGED_HIT_ATTEMPTS = 3
+
+#: On a ``vendor.synced_from_erp`` audit row: this change left the vendor due a
+#: sanctions screen.
+RESCREEN_DUE_KEY = "rescreen_due"
+
+#: Ids per statement (the driver caps the parameters one may bind).
+_ID_CHUNK = 1000
 
 
 def _still_due(vendor: Vendor, cutoff: datetime) -> bool:
@@ -99,8 +119,227 @@ def _still_due(vendor: Vendor, cutoff: datetime) -> bool:
     return vendor.status == "active" and _screen_is_stale(vendor, cutoff)
 
 
-def _screen_is_stale(vendor: Vendor, cutoff: datetime) -> bool:
-    return vendor.last_screened_at is None or vendor.last_screened_at < cutoff
+def _screen_is_stale(vendor: Vendor, cutoff: datetime | None) -> bool:
+    """Never screened, marked due by an ERP sync, or (with a ``cutoff``) screened
+    before it."""
+    return vendor.last_screened_at is None or (
+        cutoff is not None and vendor.last_screened_at < cutoff
+    )
+
+
+@dataclass(frozen=True)
+class RecordedScreen:
+    outcome: ScreenOutcome
+    #: Already ``match`` / ``review`` before this screen.
+    was_flagged: bool
+
+
+async def screen_one_due_vendor(
+    db: AsyncSession,
+    vendor_id: uuid.UUID,
+    *,
+    cutoff: datetime | None,
+    active_only: bool,
+    org_settings: dict | None,
+    check_type: str,
+    actor_id: uuid.UUID | None = None,
+) -> RecordedScreen | None:
+    """Screen one vendor that is due, and commit. The provider is called with no
+    lock and no transaction open; the vendor is locked only to record.
+
+    Shared by the sweep and by the ERP vendor sync (:class:`ChangedVendorScreens`),
+    which screens whatever it changed, active or not (``active_only`` False),
+    with no staleness window (``cutoff`` None).
+
+    None: nothing recorded, because the vendor is not due, or changed while the
+    provider was called. One that changed is still due. Raises whatever the
+    provider raised, or :class:`ScreenNotRecordedError` when it answered and the
+    answer could not be stored; the vendor is still due after either. The caller
+    rolls back after an exception. ``db`` must hold no uncommitted work.
+    """
+
+    def _due(vendor: Vendor) -> bool:
+        return _still_due(vendor, cutoff) if active_only else _screen_is_stale(vendor, cutoff)
+
+    # Phase A, NO lock: read what a screen sends and call the provider (up to
+    # its timeout). Holding the row lock across that call would make a
+    # bank-change approval, a block or a deactivation wait on a third party.
+    vendor = await db.get(Vendor, vendor_id, populate_existing=True)
+    if vendor is None or not _due(vendor):
+        await db.rollback()
+        return None
+    request = screen_request(vendor)
+    organization_id = vendor.organization_id
+    inputs = await screened_inputs_hash(db, vendor)
+    # End the read transaction before the provider round trip.
+    await db.rollback()
+    screening = await call_sanctions_provider(
+        request, organization_id=organization_id, org_settings=org_settings
+    )
+
+    # Phase B. The provider has answered: from here a failure loses the answer.
+    try:
+        # `with_for_update` bypasses the identity map, so this is a real
+        # `SELECT ... FOR UPDATE` on exactly one row. `key_share`: an invoice
+        # being added for it does not wait.
+        vendor = await db.get(Vendor, vendor_id, with_for_update={"key_share": True})
+        merged = (
+            vendor is not None
+            and vendor.status != "active"
+            and (await merge_chain(db, vendor_id)).merged
+        )
+        if merged:
+            # Its survivors are locked with it, all in id order (§988), so let
+            # go of the one row first.
+            await db.rollback()
+            vendor = await lock_vendor_for_edit(db, vendor_id)
+        # A hit on a merged-away vendor is recorded whatever else changed: no
+        # later sweep selects a retired vendor, so it would be lost, and it
+        # holds the vendor its invoices went to. Any other vendor is still due.
+        keep = merged and screening.result != "clear"
+        if (
+            vendor is None
+            or not _screen_is_stale(vendor, cutoff)
+            or not (keep or (_due(vendor) and await screened_inputs_hash(db, vendor) == inputs))
+        ):
+            # Deleted, deactivated, screened by another replica / a manual
+            # re-screen, or a screened input (name, tax id, bank country,
+            # owners, applied bank change) changed while the provider was
+            # called: the result describes a vendor that no longer exists in
+            # that shape, so it is not recorded. Release the lock now.
+            await db.rollback()
+            return None
+
+        was_flagged = vendor.screening_status in _FLAGGED_STATUSES
+        attempts = _MERGED_HIT_ATTEMPTS if keep else 1
+        while True:
+            attempts -= 1
+            try:
+                outcome = await record_screen(
+                    db,
+                    vendor=vendor,
+                    screening=screening,
+                    organization_id=organization_id,
+                    org_settings=org_settings,
+                    check_type=check_type,
+                    actor_id=actor_id,
+                )
+                await db.commit()
+                return RecordedScreen(outcome, was_flagged)
+            except Exception:
+                if attempts <= 0:
+                    raise
+                await db.rollback()
+                vendor = await lock_vendor_for_edit(db, vendor_id)
+    except ScreenNotRecordedError:
+        raise
+    except Exception as exc:
+        # Class only: a database error can quote the row.
+        logger.error(
+            "[vendor-rescreen] a %s result for vendor=%s could not be stored: %s",
+            check_type,
+            vendor_id,
+            exc.__class__.__name__,
+        )
+        raise ScreenNotRecordedError() from None
+
+
+class ChangedVendorScreens:
+    """The sanctions screens an ERP vendor sync owes the vendors whose name or
+    tax id it changed (decisions §1012).
+
+    The sync's own commit marks each one due (``vendor_sync._owe_rescreen``).
+    Call :meth:`run` after that commit, once per page and once for the whole
+    listing. One instance per request: no vendor is asked about twice.
+    """
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        *,
+        organization_id: uuid.UUID,
+        org_settings: dict | None,
+        actor_id: uuid.UUID | None,
+    ) -> None:
+        self._db = db
+        self._organization_id = organization_id
+        self._org_settings = org_settings
+        self._actor_id = actor_id
+        self._tried: set[uuid.UUID] = set()
+        #: Answers the provider gave that could not be stored.
+        self.lost = 0
+
+    async def run(
+        self, vendor_ids: Iterable[uuid.UUID], *, include_left_over: bool = False
+    ) -> None:
+        """Screen ``vendor_ids``, one at a time. With ``include_left_over``, also
+        every vendor an earlier sync marked and nothing has screened since (it
+        crashed, or the provider was down). One vendor's failure never stops the
+        next: it stays due. Nothing runs, or is counted, while screening on
+        create and edit is switched off."""
+        if not settings.vendor_screening_enabled:
+            return
+        wanted = set(vendor_ids)
+        if include_left_over:
+            wanted |= await _left_due_by_a_sync(self._db, self._organization_id)
+        wanted -= self._tried
+        self._tried |= wanted
+        for vendor_id in sorted(wanted):
+            try:
+                await screen_one_due_vendor(
+                    self._db,
+                    vendor_id,
+                    cutoff=None,
+                    active_only=False,
+                    org_settings=self._org_settings,
+                    check_type="initial",
+                    actor_id=self._actor_id,
+                )
+            except ScreenNotRecordedError:
+                self.lost += 1
+                await self._db.rollback()
+            except Exception as exc:  # noqa: BLE001
+                # The type only: a provider's message can carry a vendor identifier.
+                logger.warning(
+                    "Sanctions screen failed for vendor=%s after an ERP sync: %s",
+                    vendor_id,
+                    exc.__class__.__name__,
+                )
+                await self._db.rollback()
+
+    async def still_due(self) -> int:
+        """How many of the vendors this request owed a screen still do."""
+        ids, due = sorted(self._tried), 0
+        for start in range(0, len(ids), _ID_CHUNK):
+            due += await self._db.scalar(
+                select(func.count())
+                .select_from(Vendor)
+                .where(
+                    Vendor.id.in_(ids[start : start + _ID_CHUNK]),
+                    Vendor.last_screened_at.is_(None),
+                )
+            )
+        return due
+
+
+async def _left_due_by_a_sync(db: AsyncSession, organization_id: uuid.UUID) -> set[uuid.UUID]:
+    """Vendors whose name or tax id some ERP sync changed and nothing has
+    screened since. The audit row tells them from a vendor a sync created,
+    which also has no screen yet and is left to the sweep."""
+    marked = exists().where(
+        AuditLog.entity_type == "vendor",
+        AuditLog.entity_id == Vendor.id,
+        AuditLog.action == "vendor.synced_from_erp",
+        AuditLog.details[RESCREEN_DUE_KEY].as_boolean().is_(True),
+    )
+    rows = await db.execute(
+        select(Vendor.id).where(
+            Vendor.organization_id == organization_id,
+            Vendor.last_screened_at.is_(None),
+            marked,
+        )
+    )
+    return set(rows.scalars())
 
 
 @dataclass
@@ -218,85 +457,17 @@ async def _sweep_tenant(
             vendor_failures = 0
             for vendor_id in due_ids:
                 try:
-                    # Phase A, NO lock: read what a screen sends and call the
-                    # provider (up to its timeout). Holding the row lock across
-                    # that call would make a bank-change approval, a block or a
-                    # deactivation of this vendor wait on a third party.
-                    vendor = await db.get(Vendor, vendor_id, populate_existing=True)
-                    if vendor is None or not _still_due(vendor, cutoff):
-                        await db.rollback()
-                        continue
-                    request = screen_request(vendor)
-                    organization_id = vendor.organization_id
-                    inputs = await screened_inputs_hash(db, vendor)
-                    # End the read transaction before the provider round trip.
-                    await db.rollback()
-                    screening = await call_sanctions_provider(
-                        request,
-                        organization_id=organization_id,
+                    screen = await screen_one_due_vendor(
+                        db,
+                        vendor_id,
+                        cutoff=cutoff,
+                        active_only=True,
                         org_settings=org_settings,
+                        check_type="periodic",
                     )
-
-                    # Phase B: `with_for_update` bypasses the identity map, so
-                    # this is a real `SELECT ... FOR UPDATE` on exactly one row.
-                    # `key_share`: an invoice being added for it does not wait.
-                    vendor = await db.get(Vendor, vendor_id, with_for_update={"key_share": True})
-                    # Only a hit on a vendor merged away meanwhile is tried again
-                    # below: any other vendor is still due on the next tick.
-                    attempts = 1
-                    if (
-                        vendor is not None
-                        and screening.result != "clear"
-                        and vendor.status != "active"
-                        and _screen_is_stale(vendor, cutoff)
-                        and (await merge_chain(db, vendor_id)).merged
-                    ):
-                        # Merged away while the provider was called. No later
-                        # tick selects a retired vendor, so this hit would be
-                        # lost: record it, which holds the vendor its invoices
-                        # went to (§988). Edited inputs do not matter here;
-                        # nobody will ask again with the new ones. The rollback
-                        # lets `record_screen` take its locks in id order.
-                        await db.rollback()
-                        vendor = await db.get(Vendor, vendor_id, populate_existing=True)
-                        attempts = _MERGED_HIT_ATTEMPTS
-                    elif (
-                        vendor is None
-                        or not _still_due(vendor, cutoff)
-                        or await screened_inputs_hash(db, vendor) != inputs
-                    ):
-                        # Deleted, deactivated, screened by another replica / a
-                        # manual re-screen, or a screened input (name, tax id,
-                        # bank country, owners, applied bank change) changed
-                        # while the provider was called: the result describes a
-                        # vendor that no longer exists in that shape, so it is
-                        # not recorded. A still-due vendor is picked up next
-                        # tick. Release the lock now, not at tick end.
-                        await db.rollback()
+                    if screen is None:
                         continue
-
-                    # Capture the pre-screen status so we only count a vendor
-                    # that was NOT already flagged flipping into match / review.
-                    was_flagged = vendor.screening_status in _FLAGGED_STATUSES
-
-                    while True:
-                        attempts -= 1
-                        try:
-                            outcome = await record_screen(
-                                db,
-                                vendor=vendor,
-                                screening=screening,
-                                organization_id=organization_id,
-                                org_settings=org_settings,
-                                check_type="periodic",
-                            )
-                            await db.commit()
-                            break
-                        except Exception:
-                            if attempts <= 0:
-                                raise
-                            await db.rollback()
-                            vendor = await db.get(Vendor, vendor_id, populate_existing=True)
+                    outcome = screen.outcome
                     screened += 1
                 except Exception as exc:  # noqa: BLE001 — one vendor must not halt the tenant
                     # Class only — a sanctions-adapter or asyncpg error message
@@ -313,7 +484,7 @@ async def _sweep_tenant(
                     continue
 
                 if (
-                    not was_flagged
+                    not screen.was_flagged
                     and outcome.screening_status in _FLAGGED_STATUSES
                     # An adjudicated false positive (decisions §477) is not news.
                     and outcome.adjudication_id is None
@@ -325,7 +496,7 @@ async def _sweep_tenant(
                     logger.info(
                         "[vendor-rescreen] vendor=%s newly flagged status=%s "
                         "matched_list=%s tenant=%s",
-                        vendor.id,
+                        vendor_id,
                         outcome.screening_status,
                         outcome.matched_list,
                         db_name,

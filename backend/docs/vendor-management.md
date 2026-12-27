@@ -523,9 +523,10 @@ requests by id. Never take an earlier one while holding a later one.
 | Vendor merge | canonical and duplicates, one statement ordered by id |
 | Bulk status | the whole selection, one statement ordered by id |
 | Card issuance | the invoices' vendors, shared, ordered by id |
-| ERP vendor sync | every vendor the run will touch and the vendors those were merged into, by id, after the link lock |
+| ERP vendor sync | every vendor the run will touch and the vendors those were merged into, by id, after the link lock. Its sanctions screens run after the commit, one vendor each |
+| Any stored sanctions screen (manual, bulk, sweep, after a sync) | the vendor and the ones it was merged into, by id, after the provider has answered; committed before the next vendor |
 | One page of a streamed sync | the same for the vendors holding that page's ids, by id |
-| Edit, verify, reject, adjudicate, bank and email staging (AP and portal), change-request approval, unlink, re-screen sweep, vendor erasure | one |
+| Edit, verify, reject, adjudicate, bank and email staging (AP and portal), change-request approval, unlink, vendor erasure | one |
 | Link by hand | one, after the link lock |
 | Change-request reject, erasure of a portal login | no vendor; the requests, by id |
 
@@ -537,10 +538,8 @@ retired duplicate; a merge that waited for a sync moves the links the sync left.
 The locks are `FOR NO KEY UPDATE`, so adding an invoice for a vendor does not
 wait for a sync, nor a sync for it. No ERP call is made while they are held: the
 listing is read first, and a streamed walk commits each page before it asks for
-the next.
-
-`POST /api/vendors/bulk/screen` is not in this order yet: it writes vendors in
-the order the request lists them (`docs/followups.md`).
+the next. Nor is a sanctions provider called (decisions §1012,
+[`vendor-risk-screening.md`](vendor-risk-screening.md) § Screens after an ERP sync).
 
 #### Duplicate ERP links
 
@@ -594,7 +593,9 @@ A record the pull leaves byte-identical (`unchanged`) writes **nothing** — an
 audit row for a state change that did not happen is unbounded growth describing
 nothing.
 
-`details` carries `change`, `erp_vendor_id`, `name` and `code` — the same two
+`details` carries `change`, `erp_vendor_id`, `name` and `code`, plus
+`rescreen_due: true` when the change left the vendor due a sanctions screen (the
+next sync finds unfinished screens by it, decisions §1012). Name and code are the same two
 vendor fields `vendor.created` records. The ERP payload also carries `tax_id`,
 `email`, `phone` and `address`, and the sync writes them onto the vendor row
 (the email only onto a row it creates: an existing vendor's is staged for

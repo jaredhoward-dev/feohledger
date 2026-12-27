@@ -172,6 +172,7 @@ from app.services.vendor_notifications import (
     notify_vendor_of_change_request_outcome,
     vendor_notice_locale,
 )
+from app.services.vendor_rescreen import ChangedVendorScreens
 from app.services.vendor_screening import (
     ScreenNotRecordedError,
     screen_best_effort,
@@ -1056,6 +1057,12 @@ async def bulk_screen_vendors(
         # rest, and no vendor stays locked while the next one's provider call
         # runs (a hit locks the vendor it was merged into as well).
         await db.commit()
+        if outcome.inputs_changed:
+            # The result was about its old name or tax id.
+            skipped.append(
+                VendorBulkScreenSkip(id=raw, reason="vendor changed while it was screened")
+            )
+            continue
         screened += 1
 
     return VendorBulkScreenResponse(
@@ -2773,7 +2780,13 @@ async def sync_vendors_from_erp_endpoint(
     entity_id: uuid.UUID = Depends(get_write_entity_id),
     control_db: AsyncSession = Depends(get_control_db),
 ):
-    """Pull vendors from the connected ERP and sync to local database."""
+    """Pull vendors from the connected ERP and sync to local database.
+
+    A vendor whose name or tax id the ERP changed is screened after the sync's
+    commit, with no vendor locked (decisions §1012). `rescreens_pending` counts
+    those still not screened (the provider was down): they stay due, and the
+    next sync or the re-screen sweep asks again. 503 when the provider answered
+    and an answer could not be stored; the sync itself is kept."""
     try:
         erp_config = await provider_config(org, "erp", db=control_db)
     except CredentialCryptoError:
@@ -2819,11 +2832,17 @@ async def sync_vendors_from_erp_endpoint(
     # same vendors again and reports them itself.
     staged_on_pages = 0
 
+    screens = ChangedVendorScreens(
+        db, organization_id=org_id, org_settings=org.settings, actor_id=user.id
+    )
+
     async def apply_partial_page(rows: list) -> None:
         # A page of a listing not yet read to its end (decisions §610): only
         # the vendors already linked by id are updated. Nothing absence-based
-        # runs here; the walk commits each page.
+        # runs here. Committed here, not by the walk, so the vendors it changed
+        # are screened with none of them locked.
         nonlocal staged_on_pages
+        rescreen_due: set[uuid.UUID] = set()
         page = await sync_vendors_from_erp(
             db,
             org_id,
@@ -2834,8 +2853,11 @@ async def sync_vendors_from_erp_endpoint(
             realm=realm,
             page_only=True,
             org_name=org_display_name,
+            rescreen_due=rescreen_due,
         )
+        await db.commit()
         staged_on_pages += page["email_changes_staged"]
+        await screens.run(rescreen_due)
 
     erp_vendors = await read_listing_committing_pages(
         db,
@@ -2847,6 +2869,7 @@ async def sync_vendors_from_erp_endpoint(
     )
 
     vendor_dicts = [dataclasses.asdict(v) for v in erp_vendors]
+    rescreen_due: set[uuid.UUID] = set()
 
     result = await sync_vendors_from_erp(
         db,
@@ -2859,9 +2882,19 @@ async def sync_vendors_from_erp_endpoint(
         # another one is re-judged, never matched by a colliding id.
         realm=realm,
         org_name=org_display_name,
+        rescreen_due=rescreen_due,
     )
     await db.commit()
     result["email_changes_staged"] += staged_on_pages
+
+    await screens.run(rescreen_due, include_left_over=True)
+    if screens.lost:
+        # Perhaps a hit. The vendors are synced and still due.
+        raise ScreenNotRecordedError(
+            f"The vendors were synced, but {screens.lost} sanctions screening result(s) "
+            "could not be saved. Sync again to screen those vendors."
+        )
+    result["rescreens_pending"] = await screens.still_due()
 
     message = (
         f"Synced {result['created']} new, "
@@ -2898,6 +2931,11 @@ async def sync_vendors_from_erp_endpoint(
         message += (
             f"; {len(result['email_changes_held'])} email change(s) not staged"
             " (another change is already pending, or the ERP value is not an email)"
+        )
+    if result["rescreens_pending"]:
+        message += (
+            f"; {result['rescreens_pending']} renamed vendor(s) not screened for sanctions yet"
+            " (the next sync tries again)"
         )
     return {"success": True, "message": message, **result}
 
