@@ -21,7 +21,7 @@ as they would by entering it again.
 bad level can depend on its amount or coding, which people can edit: raise it
 into that level, replace the steps, lower it again, and an approver the old
 steps named would be gone. So the replaced steps are kept on the instance, and
-:func:`restore_replaced_steps` puts them back as soon as an approval under them
+:func:`put_back_replaced_steps` puts them back as soon as an approval under them
 is no longer refused, whoever edited and in whatever order.
 
 **No signature carries over.** The chain is cleared and starts at the first
@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 from fastapi import HTTPException, status
@@ -467,6 +468,15 @@ def replaced_config_in_force(
     return approval_config
 
 
+@dataclass(frozen=True, slots=True)
+class RestoredSteps:
+    """Steps :func:`put_back_replaced_steps` put back, not yet on the trail."""
+
+    approval_config: dict
+    #: The ``details`` of the audit row :func:`audit_restored_steps` writes.
+    audit_details: dict
+
+
 async def restore_replaced_steps(
     db: AsyncSession,
     invoice: Invoice,
@@ -475,16 +485,78 @@ async def restore_replaced_steps(
     actor_id: uuid.UUID | None,
     org_settings: dict | None,
 ) -> bool:
-    """Put back the steps :func:`replace_unreadable_steps` took off ``invoice``
-    when, as it now stands, an approval under them would no longer be refused.
-    True when they were.
+    """:func:`put_back_replaced_steps`, audited and announced at once. True when
+    steps were put back.
 
-    Asked by every door that edits the invoice, by an AI read before it moves the
-    invoice on, by Submit for review, and by the approve door for a change that
-    came another way. The caller holds the
-    invoice's row lock, which a replacement takes too. Signatures given under
-    the replacement do not carry over, and its Approve links stop working. An
-    invoice approved under the replacement keeps it.
+    For a door whose refusals and outside questions are behind it: every edit
+    of the invoice, and an AI read before it moves the invoice on. The approve
+    door and ``/complete`` still have both ahead of them, so they put the steps
+    back for their gates and audit it last (decisions §1008).
+    """
+    from app.services.approval_chain_conflict import surface_segregation_conflict
+    from app.services.review import awaiting_review
+    from app.services.review_notifications import notify_awaiting_approvers
+
+    restored = await put_back_replaced_steps(db, invoice, instance, org_settings=org_settings)
+    if restored is None:
+        return False
+    await audit_restored_steps(db, invoice, restored, actor_id=actor_id)
+    if awaiting_review(invoice):
+        await surface_segregation_conflict(
+            db,
+            invoice,
+            instance,
+            approval_config=restored.approval_config,
+            org_settings=org_settings,
+        )
+        await notify_awaiting_approvers(
+            db,
+            invoice,
+            actor_id=actor_id,
+            instance=instance,
+            approval_config=restored.approval_config,
+            org_settings=org_settings,
+        )
+    return True
+
+
+async def audit_restored_steps(
+    db: AsyncSession, invoice: Invoice, restored: RestoredSteps, *, actor_id: uuid.UUID | None
+) -> None:
+    """The one audit row of a restore. In ``lambda`` audit mode it is sent at
+    once and no rollback recalls it, so it is written when nothing the caller
+    decides can still undo the restore (decisions §1008)."""
+    from app.services.audit_dispatch import dispatch_audit
+
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action=STEPS_RESTORED_ACTION,
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details=restored.audit_details,
+    )
+
+
+async def put_back_replaced_steps(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance,
+    *,
+    org_settings: dict | None,
+) -> RestoredSteps | None:
+    """Put back the steps :func:`replace_unreadable_steps` took off ``invoice``
+    when, as it now stands, an approval under them would no longer be refused;
+    ``None`` when nothing was.
+
+    **Writes the rows only: nothing is audited, and nobody is told.** The caller
+    owes the :func:`audit_restored_steps` row before it commits.
+
+    The caller holds the invoice's row lock, which a replacement takes too.
+    Signatures given under the replacement do not carry over, and its Approve
+    links stop working. An invoice approved under the replacement keeps it.
     """
     from app.models.invoice_status import PRE_APPROVAL_STATUSES
     from app.services.approval_chain import (
@@ -492,17 +564,14 @@ async def restore_replaced_steps(
         discard_signed_chain,
         init_chain_for_invoice,
     )
-    from app.services.approval_chain_conflict import surface_segregation_conflict
-    from app.services.audit_dispatch import dispatch_audit
     from app.services.review import awaiting_review, start_review_round
-    from app.services.review_notifications import notify_awaiting_approvers
     from app.services.workflow_engine import advance_workflow
 
     if invoice.status not in PRE_APPROVAL_STATUSES:
-        return False
+        return None
     approval_config = replaced_config_in_force(invoice, instance, org_settings=org_settings)
     if approval_config is None:
-        return False
+        return None
     old = instance.state_data[REPLACED_STEPS_KEY]
 
     await db.execute(
@@ -525,8 +594,7 @@ async def restore_replaced_steps(
     )
     if kept is not None:
         instance.definition_id = kept
-    in_review = awaiting_review(invoice)
-    if in_review:
+    if awaiting_review(invoice):
         await advance_workflow(
             db,
             instance,
@@ -536,15 +604,9 @@ async def restore_replaced_steps(
         )
         if approval_config.get("approver_strategy") == "chain":
             init_chain_for_invoice(instance, invoice, approval_config, org_settings=org_settings)
-    await dispatch_audit(
-        db,
-        correlation_id=invoice.correlation_id,
-        organization_id=invoice.organization_id,
-        actor_id=actor_id,
-        action=STEPS_RESTORED_ACTION,
-        entity_type="invoice",
-        entity_id=invoice.id,
-        details={
+    return RestoredSteps(
+        approval_config=approval_config,
+        audit_details={
             "previous_steps": replaced,
             "new_steps": old["steps"],
             "previous_definition_id": str(replaced_id),
@@ -552,16 +614,3 @@ async def restore_replaced_steps(
             "discarded_approvals": discarded,
         },
     )
-    if in_review:
-        await surface_segregation_conflict(
-            db, invoice, instance, approval_config=approval_config, org_settings=org_settings
-        )
-        await notify_awaiting_approvers(
-            db,
-            invoice,
-            actor_id=actor_id,
-            instance=instance,
-            approval_config=approval_config,
-            org_settings=org_settings,
-        )
-    return True

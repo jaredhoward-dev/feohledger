@@ -828,7 +828,9 @@ instance and the definition's `FOR SHARE` lock. Then:
   level are notified;
 - the old steps stay on `state_data.replaced_steps`. When an edit makes them
   apply again (the amount goes back below the bad level), they are put back and
-  the approval starts over (`invoice.approval_steps_restored`), whoever edited;
+  the approval starts over (`invoice.approval_steps_restored`), whoever edited.
+  An approval or a submit that finds them due puts them back before its own
+  gates and writes that row once those have passed (decisions §1008);
 - the `auto_approve_below` floor never approves the invoice.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
