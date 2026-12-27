@@ -48,10 +48,18 @@ record whose id one holds is reported ``unverified_link`` rather than matched
 or created again; the next sync under a named realm re-judges it by evidence.
 Under a named realm an ``UNNAMED_REALM`` link is another company's, judged by
 the between-companies evidence and never kept for a return.
+
+**Every vendor a run will touch is locked before it changes any, in id order**
+(docs/decisions.md §987, ``services/vendor_row_locks``), a page of a streamed
+listing included. The ERP lists vendors in its own order; locking them one by
+one in that order deadlocked with a vendor merge, and a merge that committed
+between this run's read and its write had its retired duplicate updated in
+place of the vendor the link had moved to.
 """
 
 import uuid
 from collections import Counter
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -68,6 +76,7 @@ from app.services.vendor_email_change import (
 )
 from app.services.vendor_erp_links import keep_link
 from app.services.vendor_erp_manual_link import link_lock
+from app.services.vendor_row_locks import lock_vendors_in_id_order
 from app.services.vendor_screening import screen_best_effort
 from app.services.vendor_tax_id import rekey_tax_id
 
@@ -264,8 +273,26 @@ async def sync_vendors_from_erp(
     # realm too (§489): two no-realm pulls would otherwise both create a vendor
     # for one new record, and the second would fail `uq_vendors_erp_link`.
     await link_lock(db, organization_id, realm)
+    # Then every vendor row below, before any is written (§987). A vendor that
+    # starts to match after this is left alone, as if it came after the run.
+    pulled_name_keys = {
+        key
+        for v in erp_vendors
+        if v.get("erp_vendor_id") and v.get("active", True) and (key := _norm_name(v.get("name")))
+    }
+    locked = await lock_vendors_in_id_order(
+        db,
+        lambda: _vendors_to_touch(
+            db,
+            organization_id,
+            realm=realm,
+            stamp=stamp,
+            pulled_ids=by_id.keys(),
+            pulled_names=pulled_name_keys,
+        ),
+    )
     if realm is not None:
-        restored = await _restore_kept_links(db, organization_id, realm, audited, unlinked)
+        restored = await _restore_kept_links(db, organization_id, realm, audited, unlinked, locked)
 
     linked = (
         (
@@ -287,6 +314,8 @@ async def sync_vendors_from_erp(
             # Same company, or a pull that names none and so cannot judge a
             # link made under one (module docstring).
             continue
+        if vendor.id not in locked:
+            continue  # linked by another company's sync since the locks
         record = by_id.get(vendor.erp_vendor_id)
         unique_only = vendor.erp_link_realm is not None
         if (
@@ -352,7 +381,8 @@ async def sync_vendors_from_erp(
             )
         )
     ).all():
-        unlinked_by_name.setdefault(_norm_name(vendor_name), []).append(vendor_id)
+        if vendor_id in locked:
+            unlinked_by_name.setdefault(_norm_name(vendor_name), []).append(vendor_id)
 
     for erp_v in erp_vendors:
         erp_id = erp_v.get("erp_vendor_id")
@@ -664,6 +694,22 @@ async def _apply_linked_page(
     rescreen: list[Vendor] = []
     too_long: list[dict] = []
     done: set[str] = set()
+    pulled_ids = {str(v["erp_vendor_id"]) for v in erp_vendors if v.get("erp_vendor_id")}
+
+    async def holders_of_the_page() -> list[uuid.UUID]:
+        return list(
+            (
+                await db.execute(
+                    select(Vendor.id).where(
+                        Vendor.organization_id == organization_id,
+                        Vendor.erp_link_realm == stamp,
+                        Vendor.erp_vendor_id.in_(pulled_ids),
+                    )
+                )
+            ).scalars()
+        )
+
+    locked = await lock_vendors_in_id_order(db, holders_of_the_page)
     for erp_v in erp_vendors:
         erp_id = erp_v.get("erp_vendor_id")
         if not erp_id or str(erp_id) in done:
@@ -682,9 +728,10 @@ async def _apply_linked_page(
             .scalars()
             .all()
         )
-        if len(holders) != 1:
+        if len(holders) != 1 or holders[0].id not in locked:
             # None: a create or a name link, both of which need the whole
-            # listing. Two: the whole run reports `duplicate_link`.
+            # listing. Two: the whole run reports `duplicate_link`. Not
+            # locked: linked by hand since, and the whole run updates it.
             continue
         overlong = _overlong_fields(erp_v)
         dropped: dict = {"name_shortened": True} if str(erp_id) in shortened else {}
@@ -738,17 +785,58 @@ async def _apply_linked_page(
     )
 
 
+async def _vendors_to_touch(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    *,
+    realm: str | None,
+    stamp: str,
+    pulled_ids: Collection[str],
+    pulled_names: Collection[str],
+) -> set[uuid.UUID]:
+    """Every vendor a whole-listing run may write, read without locking: the
+    holders of the pulled ids, the unlinked vendors a pulled name could adopt,
+    and, under a named realm, every vendor linked under another company (each
+    is re-judged) or with a link kept for this one (each is restored)."""
+    touched: set[uuid.UUID] = set()
+    rows = await db.execute(
+        select(Vendor.id, Vendor.name, Vendor.erp_vendor_id, Vendor.erp_link_realm).where(
+            Vendor.organization_id == organization_id
+        )
+    )
+    for vendor_id, name, erp_vendor_id, link_realm in rows:
+        if erp_vendor_id is None:
+            touches = _norm_name(name) in pulled_names
+        elif link_realm == stamp:
+            touches = erp_vendor_id in pulled_ids
+        else:
+            touches = realm is not None
+        if touches:
+            touched.add(vendor_id)
+    if realm is not None:
+        kept = await db.execute(
+            select(VendorErpLink.vendor_id).where(
+                VendorErpLink.organization_id == organization_id,
+                VendorErpLink.realm == realm,
+            )
+        )
+        touched.update(kept.scalars())
+    return touched
+
+
 async def _restore_kept_links(
     db: AsyncSession,
     organization_id: uuid.UUID,
     realm: str,
     audited: list,
     unlinked: list[str],
+    locked: Collection[uuid.UUID],
 ) -> int:
     """Put back every link kept for ``realm`` (``services/vendor_erp_links``)
     onto its vendor's row, keeping whatever link the row held under its own
     company in turn. Returns how many were restored; after this no link for
-    ``realm`` remains kept.
+    ``realm`` remains kept, bar one another company's sync filed since the run
+    took its locks (``locked``), which waits for the next run.
 
     A kept link was made in this company and left the row only because a sync
     ran under another one, so it is exactly as good as a link that never left:
@@ -774,6 +862,7 @@ async def _restore_kept_links(
         .scalars()
         .all()
     )
+    kept = [link for link in kept if link.vendor_id in locked]
     if not kept:
         return 0
     held = set(

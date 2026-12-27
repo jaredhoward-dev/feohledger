@@ -490,7 +490,8 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   also already excluded from future consolidation scans, which only see
   `active` / `unverified`.)
 - **Row-locks** the canonical + every duplicate (`SELECT … FOR UPDATE`, id order)
-  so two concurrent merges can't interleave.
+  so two concurrent merges can't interleave, and an ERP sync beside it locks in the same
+  order (`vendor-management.md` § Vendor lock order).
 - **Idempotent** — a re-run with the FKs already moved and the duplicates already
   inactive reassigns zero rows and re-deactivates nothing (200, empty counts).
 - **Audited** — a PII-free `vendor.merged` audit row on the canonical vendor
