@@ -123,7 +123,7 @@ So every lifecycle event writes an `audit_log` row through
 | Action | Written when | Actor |
 |---|---|---|
 | `exception.raised` | `services/exception_service.create_exception` opens a row | usually `NULL` — a detector, not a person |
-| `exception.resolved` | a human or an agent resolves it, or a refresh no longer finds its finding (a PO-match row, or an open advisory `billing_drift` / `price_variance` row, decisions §856) | the deciding user; `NULL` for a refresh (`via: po_match_refresh` / `finding_refresh`) |
+| `exception.resolved` | a human or an agent resolves it, or a refresh no longer finds its finding (a PO-match row, or an open advisory `billing_drift` / `price_variance` row, decisions §856), or an approval level is stuck for another reason, which has its own row (`approval_chain_conflict`, decisions §997) | the deciding user; `NULL` for a refresh (`via: po_match_refresh` / `finding_refresh` / `approval_chain_conflict`) |
 | `exception.escalated` | a human or an agent escalates it | the deciding user |
 | `exception.dismissed` | a human dismisses it | the deciding user |
 | `exception.superseded` | a save moved the facts of an open detector row; the finding was raised again on the invoice as it stands and this row retired (`via: finding_refresh`, `superseded_by`, decisions §705) | `NULL`: nobody decided it |
@@ -189,6 +189,12 @@ the row — **and enforces segregation of duties**. Every decider goes through i
 - `api/portal.py` — a supplier re-uploading a rejected invoice clears the
   `review_rejected` exception it supersedes, with `actor_id=None` (the actor is
   a tenant-scoped `VendorUser`, who holds no control-plane identity).
+- `services/approval_chain_conflict._close_answered` — resolves the invoice's
+  live row that gave another reason for a level open to everyone being short of
+  a CFO, as `"Approval chain check"`, `actor_id=None`, `via:
+  "approval_chain_conflict"`, once the row for the present reason is raised in
+  the same transaction (decisions §997). That row takes over an escalation and
+  its note, the assignee and the deadline. The type is not payment-blocking.
 - `services/invoice_warnings._withdraw_unsupported_rows` — resolves the
   invoice's OPEN `billing_drift` / `price_variance` rows as `"Invoice checks"`,
   `actor_id=None`, `via: "finding_refresh"`, only when the row's check ran
