@@ -109,6 +109,8 @@ export const messages = {
 	'refusal.sanctionsAdjudicationNoScreen': "Aucun contrôle enregistré à juger. Contrôlez d’abord à nouveau le fournisseur.",
 	'refusal.sanctionsAdjudicationSegregation': "Vous avez créé ce fournisseur ou mis en place ses coordonnées bancaires actuelles : un autre réviseur doit juger son contrôle.",
 	'refusal.sanctionsAdjudicationNotActive': "Le contrôle de ce fournisseur n’a aucune décision de faux positif active.",
+	'refusal.vendorScreenMerged': "Ce fournisseur a été fusionné avec {name}, qui détient maintenant ses factures. Contrôlez plutôt {name}.",
+	'refusal.vendorUnblockMergedScreen': "{name} a été fusionné avec ce fournisseur, et son contrôle de sanctions signale une correspondance ou reste à examiner. Tranchez dans la file d’examen des vérifications avant de lever ce blocage.",
 	'refusal.approvalMaxExceeded': "Le montant de la facture {amount} dépasse le maximum autorisé de {limit}.",
 	'refusal.approvalMaxMisconfigured': "L'étape d'approbation de ce workflow a un montant maximal de facture inutilisable. L'approbation est bloquée jusqu'à ce qu'un administrateur corrige la définition du workflow.",
 	'refusal.approvalCfoRequired': "Le montant de la facture {amount} dépasse {limit}. Approbation du CFO requise.",

@@ -408,6 +408,13 @@ const fixed =
 	(_params, t) =>
 		t(key);
 
+/** A sentence about another vendor, by its name. */
+function namingVendor(params: Params, t: Translate, key: MessageKey): string | null {
+	const name = params.vendor_name;
+	if (typeof name !== 'string' || !name.trim()) return null;
+	return t(key, { name });
+}
+
 /** `problem`, and what to do when an invoice's own copy of the steps holds it
  *  (`params.way_out`, `services/review._way_out`): correcting the workflow is
  *  not enough then (decisions §885, §945). Null for an import, a restore or a
@@ -885,6 +892,10 @@ const BUILDERS: Record<string, Builder> = {
 	sanctions_adjudication_no_screen: fixed('refusal.sanctionsAdjudicationNoScreen'),
 	sanctions_adjudication_segregation: fixed('refusal.sanctionsAdjudicationSegregation'),
 	sanctions_adjudication_not_active: fixed('refusal.sanctionsAdjudicationNotActive'),
+	// `services/merged_vendor_screen.py` — a vendor merged into another (decisions
+	// §988). Each names the other vendor; without a name the server's sentence stands.
+	vendor_screen_merged: (p, t) => namingVendor(p, t, 'refusal.vendorScreenMerged'),
+	vendor_unblock_merged_screen: (p, t) => namingVendor(p, t, 'refusal.vendorUnblockMergedScreen'),
 	// `services/review.py::_enforce_approval_thresholds`
 	approval_max_amount_exceeded: (p, t) => approvalGate(p, t, 'refusal.approvalMaxExceeded', null),
 	// `way_out` as on `workflow_approval_invalid`: only an invoice's own steps

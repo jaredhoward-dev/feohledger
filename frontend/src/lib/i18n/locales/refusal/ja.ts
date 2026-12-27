@@ -109,6 +109,8 @@ export const messages = {
 	'refusal.sanctionsAdjudicationNoScreen': "判定できるスクリーニング記録がありません。先に仕入先を再スクリーニングしてください。",
 	'refusal.sanctionsAdjudicationSegregation': "この仕入先を登録した方、または現在の口座情報を設定した方は判定できません。別のレビュー担当者が判定する必要があります。",
 	'refusal.sanctionsAdjudicationNotActive': "この仕入先のスクリーニングには有効な誤検知判定がありません。",
+	'refusal.vendorScreenMerged': "この仕入先は{name}に統合され、請求書も{name}に移っています。代わりに{name}をスクリーニングしてください。",
+	'refusal.vendorUnblockMergedScreen': "{name}はこの仕入先に統合されましたが、その制裁スクリーニングが「一致」または「要確認」のままです。ブロックを解除する前に、スクリーニング審査キューで判定してください。",
 	'refusal.approvalMaxExceeded': "請求額 {amount} が上限額 {limit} を超えています。",
 	'refusal.approvalMaxMisconfigured': "このワークフローの承認ステップの請求書上限額が使用できない値です。管理者がワークフロー定義を修正するまで承認はできません。",
 	'refusal.approvalCfoRequired': "請求額 {amount} が {limit} を超えています。CFO の承認が必要です。",

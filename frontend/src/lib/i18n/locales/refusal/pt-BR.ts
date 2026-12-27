@@ -109,6 +109,8 @@ export const messages = {
 	'refusal.sanctionsAdjudicationNoScreen': "Não há verificação registrada para julgar. Verifique o fornecedor novamente primeiro.",
 	'refusal.sanctionsAdjudicationSegregation': "Você cadastrou este fornecedor ou definiu os dados bancários atuais dele, então outro revisor deve julgar a verificação.",
 	'refusal.sanctionsAdjudicationNotActive': "A verificação deste fornecedor não tem um julgamento de falso positivo ativo.",
+	'refusal.vendorScreenMerged': "Este fornecedor foi mesclado a {name}, que agora tem as faturas dele. Verifique {name}.",
+	'refusal.vendorUnblockMergedScreen': "{name} foi mesclado a este fornecedor, e a triagem de sanções dele tem uma correspondência ou precisa de análise. Decida isso na fila de análise de triagem antes de remover este bloqueio.",
 	'refusal.approvalMaxExceeded': "O valor da fatura {amount} excede o máximo permitido de {limit}.",
 	'refusal.approvalMaxMisconfigured': "A etapa de aprovação deste fluxo tem um valor máximo de fatura inutilizável. A aprovação está bloqueada até que um administrador corrija a definição do fluxo.",
 	'refusal.approvalCfoRequired': "O valor da fatura {amount} excede {limit}. Aprovação do CFO necessária.",

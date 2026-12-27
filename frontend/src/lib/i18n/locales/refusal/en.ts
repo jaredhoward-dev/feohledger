@@ -106,6 +106,8 @@ export const enRefusal = {
 	'refusal.sanctionsAdjudicationNoScreen': "There is no recorded screen to adjudicate. Re-screen the vendor first.",
 	'refusal.sanctionsAdjudicationSegregation': "You onboarded this vendor or put its current bank details in place, so another reviewer must adjudicate its screen.",
 	'refusal.sanctionsAdjudicationNotActive': "This vendor's screen has no active false-positive adjudication.",
+	'refusal.vendorScreenMerged': "This vendor was merged into {name}, which now has its invoices. Screen {name} instead.",
+	'refusal.vendorUnblockMergedScreen': "{name} was merged into this vendor, and its sanctions screen is a match or needs review. Decide it in the Screening Review Queue before you lift this block.",
 	'refusal.approvalMaxExceeded': "Invoice amount {amount} exceeds the maximum allowed {limit}.",
 	'refusal.approvalMaxMisconfigured': "This workflow's approval step has an unusable maximum invoice amount. Approval is blocked until an admin corrects the workflow definition.",
 	'refusal.approvalCfoRequired': "Invoice amount {amount} exceeds {limit}. CFO approval required.",
