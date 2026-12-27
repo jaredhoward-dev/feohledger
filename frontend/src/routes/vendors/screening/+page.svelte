@@ -31,6 +31,7 @@
 	} from '#lib/types/vendor.ts';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
@@ -681,19 +682,21 @@
 						</RowLink>
 					</td>
 					<td>
-						<ScreeningBadge
-							screening={it.screening_status}
-							risk={it.risk_level}
-							blocked={it.payments_blocked}
-							adverseMedia={it.adverse_media}
-						/>
-						{#if it.adjudication}
-							<Badge tone="accent" variant="adjudicated">
-								<span data-testid="screening-row-adjudicated">
-									{m('vendors.screening.queue.adjudication.badge')}
-								</span>
-							</Badge>
-						{/if}
+						<BadgeRow>
+							<ScreeningBadge
+								screening={it.screening_status}
+								risk={it.risk_level}
+								blocked={it.payments_blocked}
+								adverseMedia={it.adverse_media}
+							/>
+							{#if it.adjudication}
+								<Badge tone="accent" variant="adjudicated">
+									<span data-testid="screening-row-adjudicated">
+										{m('vendors.screening.queue.adjudication.badge')}
+									</span>
+								</Badge>
+							{/if}
+						</BadgeRow>
 					</td>
 					<td class="muted">{it.latest_matched_list ?? '—'}</td>
 					<td class="muted">{it.latest_provider ?? '—'}</td>
@@ -735,13 +738,15 @@
 	{#if selected}
 		<h2>{selected.vendor_name}</h2>
 
-		<div class="badge-row">
-			<ScreeningBadge
-				screening={selected.screening_status}
-				risk={selected.risk_level}
-				blocked={selected.payments_blocked}
-				adverseMedia={selected.adverse_media}
-			/>
+		<div class="verdicts">
+			<BadgeRow>
+				<ScreeningBadge
+					screening={selected.screening_status}
+					risk={selected.risk_level}
+					blocked={selected.payments_blocked}
+					adverseMedia={selected.adverse_media}
+				/>
+			</BadgeRow>
 		</div>
 
 		<dl class="meta">
@@ -999,10 +1004,7 @@
 	}
 
 	/* --- Detail modal --- */
-	.badge-row {
-		display: flex;
-		gap: 6px;
-		flex-wrap: wrap;
+	.verdicts {
 		margin: 4px 0 14px;
 	}
 	.meta {

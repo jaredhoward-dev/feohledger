@@ -17,6 +17,7 @@
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import SortableHeader from '#lib/components/ui/SortableHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Tabs from '#lib/components/ui/Tabs.svelte';
@@ -1383,12 +1384,14 @@
 						{/if}
 					</td>
 					<td class="type-cell">
-						<span
-							class="type-badge"
-							style="background:var(--{exceptionTypeTone(exc.exception_type)}-tint);color:var(--{exceptionTypeTone(exc.exception_type)}-on-tint)"
-						>
-							{typeLabel(exc.exception_type, exc.type_label)}
-						</span>
+						<BadgeRow>
+							<span
+								class="type-badge"
+								style="background:var(--{exceptionTypeTone(exc.exception_type)}-tint);color:var(--{exceptionTypeTone(exc.exception_type)}-on-tint)"
+							>
+								{typeLabel(exc.exception_type, exc.type_label)}
+							</span>
+						</BadgeRow>
 						<!-- The description IS the triage datum — which invoice
 						     it duplicates, which PO line the price missed. It was
 						     reachable only by hovering the badge, so it existed
@@ -1953,13 +1956,8 @@
 		border-radius: 10px;
 		font-size: 0.75rem;
 		font-weight: 600;
-		white-space: nowrap;
-		/* A fixed column never grows to fit, so a long translated type name
-		   clips inside the pill rather than spilling into Sev. */
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		vertical-align: top;
+		/* No nowrap and no ellipsis: a type name longer than its column wraps
+		   inside the pill (`BadgeRow`), so the whole name is always readable. */
 	}
 
 	/* The type cell carries the badge plus the finding itself, so it is the

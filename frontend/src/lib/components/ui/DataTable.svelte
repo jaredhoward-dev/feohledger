@@ -190,6 +190,23 @@
 	table.fixed :global(td .badge) {
 		white-space: normal;
 	}
+	/* The same for every pill in a `BadgeRow`, whichever component styles it
+	   (a role name, a screening verdict): a page's own `nowrap` pill overran
+	   its column in de / es / fr / pt-BR (decisions §1028). The
+	   visually-hidden half of an `ExplainedBadge` keeps its own rule. */
+	table.fixed :global(td .badge-row span:not(.visually-hidden)) {
+		white-space: normal;
+	}
+	/* Column widths are px and text is rem, so a reader's 200% text size
+	   (WCAG 1.4.4) makes one word wider than its column. It breaks inside the
+	   pill then, instead of overprinting the next column. `anywhere`, not
+	   `break-word`: only that lets the pill shrink below its longest word.
+	   At the default size every word fits its column whole, which
+	   layout-stability.spec.ts measures with this rule switched off. */
+	table.fixed :global(td .badge),
+	table.fixed :global(td .badge-row) {
+		overflow-wrap: anywhere;
+	}
 	table.fixed :global(td.actions > *) {
 		margin-block: 2px;
 	}

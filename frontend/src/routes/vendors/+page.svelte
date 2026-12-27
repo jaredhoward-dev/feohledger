@@ -19,6 +19,7 @@
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import FilterChips from '#lib/components/ui/FilterChips.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import SortableHeader from '#lib/components/ui/SortableHeader.svelte';
 	import BulkBar from '#lib/components/ui/BulkBar.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
@@ -962,11 +963,13 @@
 						</Badge>
 					</td>
 					<td>
-						<ScreeningBadge
-							screening={v.screening_status}
-							risk={v.risk_level}
-							blocked={v.payments_blocked}
-						/>
+						<BadgeRow>
+							<ScreeningBadge
+								screening={v.screening_status}
+								risk={v.risk_level}
+								blocked={v.payments_blocked}
+							/>
+						</BadgeRow>
 					</td>
 					<td>
 						<span class="source-badge">{sourceLabel(v.source)}</span>

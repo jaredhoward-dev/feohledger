@@ -27,6 +27,7 @@
 	import type { RecurringTemplateSummary } from '#lib/types/recurring.ts';
 	import { formatCurrencyTotals } from '#lib/utils/currencyGroups.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import ExplainedBadge from '#lib/components/ui/ExplainedBadge.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
@@ -600,10 +601,7 @@
 					</td>
 					<td class="right mono">{formatCount(template.generated_count)}</td>
 					<td>
-						<!-- The 6px that used to live on `.badge.skipped`'s own margin now
-						     lives on this row: `<Badge>` owns colour and pill metrics, the
-						     caller owns placement. -->
-						<span class="badge-row">
+						<BadgeRow>
 							<Badge tone={STATUS_TONES[template.status]} variant={template.status}>
 								{statusLabel(template.status)}
 							</Badge>
@@ -631,7 +629,7 @@
 									explanation={m('recurring.glOffChart.title', { code: template.gl_account ?? '—' })}
 								/>
 							{/if}
-						</span>
+						</BadgeRow>
 					</td>
 					<td class="actions">
 						{#if canCreate}
@@ -758,16 +756,4 @@
 		font-size: 0.72rem;
 		color: var(--text-muted);
 	}
-
-	/* Both pills are `<Badge>` now — this file and `RecurringModal` used to
-	   tint the same three statuses at two different alphas. The tone per status
-	   lives beside the labels in `types/recurring`; only the placement of the
-	   two-pill row stays here. */
-	.badge-row {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		flex-wrap: wrap;
-	}
-
 </style>

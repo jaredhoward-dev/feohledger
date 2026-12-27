@@ -11,6 +11,7 @@
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { formatList } from '#lib/utils/list.ts';
@@ -819,30 +820,36 @@
 					<RowLink onclick={() => openEdit(user)} ariaLabel={m('admin.users.editAria', { name: user.full_name })}>
 						{user.full_name}
 					</RowLink>
-					{#if isSelf(user.id)}
-						<span class="you-badge">{m('admin.users.you')}</span>
+					{#if isSelf(user.id) || user.is_owner}
+						<span class="name-marks">
+							<BadgeRow>
+								{#if isSelf(user.id)}
+									<span class="you-badge">{m('admin.users.you')}</span>
+								{/if}
+								{#if user.is_owner}
+									<!-- The e2e hook rides a wrapper, as Badge takes no test id. -->
+									<span data-testid="owner-badge"
+										><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
+									>
+								{/if}
+							</BadgeRow>
+						</span>
 					{/if}
-					{#if user.is_owner}
-						<!-- The e2e hook rides a wrapper, as Badge takes no test id. -->
-						<span class="owner-mark" data-testid="owner-badge"
-							><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
-						>
-						{#if user.owner_named_by}
-							<span class="owner-named-by" data-testid="owner-named-by">
-								{m('admin.users.ownerNamedBy', { partner: user.owner_named_by })}
-							</span>
-						{/if}
+					{#if user.is_owner && user.owner_named_by}
+						<span class="owner-named-by" data-testid="owner-named-by">
+							{m('admin.users.ownerNamedBy', { partner: user.owner_named_by })}
+						</span>
 					{/if}
 				</td>
 				<td class="email-cell" title={user.email}>{user.email}</td>
 				<td>
-					<div class="role-badges">
+					<BadgeRow>
 						{#each user.roles as role}
 							<span class="role-badge">{roleLabel(role.name)}</span>
 						{:else}
 							<span class="no-roles">{m('admin.users.noRoles')}</span>
 						{/each}
-					</div>
+					</BadgeRow>
 				</td>
 				<td>
 					<!-- Added but not yet joined reads the same for a new account and an
@@ -1368,9 +1375,9 @@
 	.users-table {
 		min-width: 0;
 	}
-	.users-table :global(table) { min-width: 1280px; }
+	.users-table :global(table) { min-width: 1300px; }
 	.col-roles { width: 220px; }
-	.col-status { width: 110px; }
+	.col-status { width: 130px; } /* de "Eingeladen" with its dot, ≈98px in CI's font */
 	.col-created { width: 130px; }
 	.col-actions { width: 420px; }
 
@@ -1405,8 +1412,6 @@
 	   the class itself is an e2e hook: three specs locate the current user's
 	   row by it.) Only the colour literals are retired to the palette pair. */
 	.you-badge {
-		margin-left: 8px;
-		vertical-align: middle;
 		font-size: 0.68rem;
 		font-weight: 600;
 		padding: 1px 6px;
@@ -1415,11 +1420,9 @@
 		color: var(--accent-on-tint);
 	}
 
-	/* The owner marker is the shared `Badge`; its wrapper only spaces it
-	   from the name and carries the `owner-badge` e2e hook. */
-	.owner-mark {
-		margin-left: 8px;
-		vertical-align: middle;
+	/* The markers after the name: "You", then the owner's `Badge`. */
+	.name-marks {
+		margin-left: 4px;
 	}
 
 	.owner-named-by {
@@ -1439,12 +1442,6 @@
 	}
 
 	/* --- Roles --- */
-
-	.role-badges {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
 
 	/* Not `<Badge>`: a role NAME, not a status — sentence-cased at whatever
 	   capitalisation the role carries, several to a cell. Same call as the

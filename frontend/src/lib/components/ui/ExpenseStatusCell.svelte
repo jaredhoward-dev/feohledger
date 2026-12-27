@@ -14,6 +14,7 @@
 	 * hover for and gets neither.
 	 */
 	import Badge from './Badge.svelte';
+	import BadgeRow from './BadgeRow.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { policyViolationText } from '#lib/api/policyViolations.ts';
 	import {
@@ -42,7 +43,7 @@
 	let violations = $derived(expense.policy_violations ?? []);
 </script>
 
-<span class="status-cell">
+<BadgeRow>
 	<Badge tone={EXPENSE_STATUS_TONES[expense.status as ExpenseStatus]} variant={expense.status}
 		>{statusText}</Badge
 	>
@@ -65,19 +66,9 @@
 			>
 		</span>
 	{/if}
-</span>
+</BadgeRow>
 
 <style>
-	/* The 6px gap is the cell's placement, not the pills': `<Badge>` owns
-	   colour and metrics, the caller owns where they sit. Wraps so a narrow
-	   column stacks the chips rather than overflowing (WCAG 1.4.10). */
-	.status-cell {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		flex-wrap: wrap;
-	}
-
 	.preapproval-chip {
 		display: inline-flex;
 	}
