@@ -94,7 +94,7 @@ void main() {
 
     final data = await ApiClient().get('/invoices');
 
-    expect(data, {'ok': true});
+    expect(data, {'ok': true, 'items': <Object>[]});
     expect(trades(), hasLength(1));
     final trade = trades().single;
     // The credential is the authentication: no bearer token is sent, and the
@@ -117,7 +117,7 @@ void main() {
   test('a 401 on the token held trades once and sends again', () async {
     // The phone's clock reads the token as live; the server does not.
     final data = await ApiClient().get('/invoices');
-    expect(data, {'ok': true});
+    expect(data, {'ok': true, 'items': <Object>[]});
     expect(trades(), hasLength(1));
     expect(
       requests.where((r) => r.url.path.endsWith('/invoices')),
@@ -141,14 +141,20 @@ void main() {
 
     test('with an expired token trades first, then uploads once', () async {
       nowMs = aDayLater();
-      expect(await CameraCapture.uploadInvoice(photo), {'ok': true});
+      expect(await CameraCapture.uploadInvoice(photo), {
+        'ok': true,
+        'items': <Object>[],
+      });
       expect(trades(), hasLength(1));
       expect(uploads(), hasLength(1));
       expect(ApiClient().hasDeviceSession, isTrue);
     });
 
     test('answered 401 trades and sends the whole file again', () async {
-      expect(await CameraCapture.uploadInvoice(photo), {'ok': true});
+      expect(await CameraCapture.uploadInvoice(photo), {
+        'ok': true,
+        'items': <Object>[],
+      });
       expect(trades(), hasLength(1));
       expect(uploads(), hasLength(2));
       for (final upload in uploads()) {
@@ -298,7 +304,10 @@ void main() {
     expect(ApiClient().hasDeviceSession, isTrue);
 
     ApiClient().holdDeviceTrade(false);
-    expect(await ApiClient().get('/invoices'), {'ok': true});
+    expect(await ApiClient().get('/invoices'), {
+      'ok': true,
+      'items': <Object>[],
+    });
     expect(trades(), hasLength(1));
   });
 

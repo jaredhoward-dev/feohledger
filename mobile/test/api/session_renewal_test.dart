@@ -140,7 +140,10 @@ void main() {
     nowMs = (t0 + 6 * 60) * 1000;
 
     // Answered while the renewal is still unanswered.
-    expect(await ApiClient().get('/invoices'), {'ok': true});
+    expect(await ApiClient().get('/invoices'), {
+      'ok': true,
+      'items': <Object>[],
+    });
     await settle();
     expect(paths, hasLength(2));
     expect(paths.first, endsWith('/invoices'));
