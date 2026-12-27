@@ -20,7 +20,11 @@ from app.models.vendor import Vendor, VendorErpLink
 from app.models.vendor_change_request import VendorChangeRequest
 from app.models.workflow import AuditLog
 from app.services import vendor_row_locks, vendor_sync
-from app.services.vendor_merge import merge_vendors
+from app.services.vendor_merge import (
+    VENDOR_MERGE_ERP_LINK_CONFLICT,
+    VendorMergeError,
+    merge_vendors,
+)
 from app.services.vendor_sync import sync_vendors_from_erp
 
 TENANT = "a"
@@ -160,7 +164,7 @@ async def test_a_merge_beside_a_running_sync_does_not_deadlock(mk, org_id, realm
             await syncing.commit()
             # Both were linked in this company by the sync, so the merge now
             # has a conflict to refuse: it ran after the sync, on its result.
-            with pytest.raises(Exception) as refused:
+            with pytest.raises(VendorMergeError) as refused:
                 await asyncio.wait_for(merge, timeout=30)
             await merging.rollback()
         finally:
@@ -168,7 +172,7 @@ async def test_a_merge_beside_a_running_sync_does_not_deadlock(mk, org_id, realm
                 if task is not None and not task.done():
                     task.cancel()
 
-    assert getattr(refused.value, "code", None) == "vendor_merge_erp_link_conflict"
+    assert refused.value.code == VENDOR_MERGE_ERP_LINK_CONFLICT
     assert result["updated"] == 2
     async with mk() as s:
         for vendor_id in (low, high):
