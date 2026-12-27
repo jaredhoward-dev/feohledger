@@ -109,6 +109,7 @@ String formatMoneyCompact(
     locale: tag,
     name: code,
     symbol: _spacedSymbol(code, tag),
+    decimalDigits: _decimalDigits[code],
   ).format(amount);
 }
 
@@ -144,15 +145,23 @@ String formatMoneyString(
 /// `simpleCurrency`, whose one table writes `$` for CAD, AUD and USD alike.
 /// `name` still carries the code, which is what gives the currency its own
 /// minor-unit count: JPY renders `¥1,235` with no decimal places while USD
-/// renders `$1,234.56`.
+/// renders `$1,234.56`. [_decimalDigits] holds the ones `intl` gets wrong.
 NumberFormat _currencyFormat(String code, String? locale) {
   final tag = locale ?? activeFormatLocale;
   return NumberFormat.currency(
     locale: tag,
     name: code,
     symbol: _spacedSymbol(code, tag),
+    decimalDigits: _decimalDigits[code],
   );
 }
+
+/// Decimal places for the currencies `intl`'s table disagrees with the web's
+/// `Intl` on (CLDR 49): it gives both none, and the ledger holds two (decisions
+/// §1000). Every other code reads `intl`'s own count; `money_test.dart`
+/// compares all of them with the web's, so an `intl` upgrade that moves one
+/// fails there.
+const Map<String, int> _decimalDigits = {'PKR': 2, 'RSD': 2};
 
 final _endsInSign = RegExp(r'\p{S}$', unicode: true);
 
