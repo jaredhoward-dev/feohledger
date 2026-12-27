@@ -29,6 +29,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.database import get_control_db
 from app.models.exception import Exception as APException
 from app.models.expense import Expense, ExpenseReport
@@ -1696,7 +1697,7 @@ async def drill_dpo(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/export/{report}")
+@router.get("/export/{report}", responses=refusal_responses({404: "Unknown report."}))
 async def export_report(
     report: str,
     period_days: int = Query(90, ge=1, le=730),

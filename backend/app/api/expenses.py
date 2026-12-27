@@ -31,6 +31,7 @@ from app.api.deps import (
 )
 from app.api.file_proxy import serve_owned_file
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -771,7 +772,18 @@ async def list_expense_ids(
     return MatchingIdsResponse(ids=ids, total=total, truncated=total > len(ids))
 
 
-@router.post("", response_model=ExpenseResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ExpenseResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "Malformed report_id.",
+            404: "No such expense report.",
+            409: "The report is no longer a draft.",
+        }
+    ),
+)
 async def create_expense(
     body: ExpenseCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -903,7 +915,17 @@ async def _discard_upload(file_key: str) -> None:
         logger.warning("[expenses] refused receipt upload not removed: %s", type(exc).__name__)
 
 
-@router.post("/{expense_id}/receipt", response_model=ExpenseResponse)
+@router.post(
+    "/{expense_id}/receipt",
+    response_model=ExpenseResponse,
+    responses=refusal_responses(
+        {
+            400: "The receipt file was refused.",
+            404: "No such expense or report.",
+            409: "The expense moved to another report during the upload.",
+        }
+    ),
+)
 async def upload_receipt(
     expense_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -1079,7 +1101,11 @@ async def export_expenses(
     )
 
 
-@router.post("/bulk-gl-code", response_model=ExpenseBulkGlCodeResponse)
+@router.post(
+    "/bulk-gl-code",
+    response_model=ExpenseBulkGlCodeResponse,
+    responses=refusal_responses({400: "Malformed gl_account_id.", 404: "No such GL account."}),
+)
 async def bulk_gl_code(
     body: ExpenseBulkGlCode,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1262,7 +1288,17 @@ async def get_expense(
     return _to_response(await _get_expense_or_404(db, expense_id))
 
 
-@router.patch("/{expense_id}", response_model=ExpenseResponse)
+@router.patch(
+    "/{expense_id}",
+    response_model=ExpenseResponse,
+    responses=refusal_responses(
+        {
+            400: "Malformed report_id.",
+            404: "No such expense or report.",
+            409: "The expense's report is locked, or the target report is no longer a draft.",
+        }
+    ),
+)
 async def update_expense(
     expense_id: uuid.UUID,
     body: ExpenseUpdate,
@@ -1424,7 +1460,13 @@ async def update_expense(
     return _to_response(fresh)
 
 
-@router.delete("/{expense_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{expense_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such expense.", 409: "The expense is reconciled to a card transaction."}
+    ),
+)
 async def delete_expense(
     expense_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1770,7 +1812,17 @@ async def update_report(
     return _report_to_response(fresh)
 
 
-@reports_router.post("/{report_id}/expenses", response_model=ExpenseReportResponse)
+@reports_router.post(
+    "/{report_id}/expenses",
+    response_model=ExpenseReportResponse,
+    responses=refusal_responses(
+        {
+            400: "Malformed expense id.",
+            404: "No such expense report or expense.",
+            409: "The report is no longer a draft.",
+        }
+    ),
+)
 async def attach_expenses(
     report_id: uuid.UUID,
     body: ExpenseReportAttach,

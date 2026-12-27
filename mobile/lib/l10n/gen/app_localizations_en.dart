@@ -5629,6 +5629,33 @@ class AppLocalizationsEn extends AppLocalizations {
       'An extension email did not reach a person';
 
   @override
+  String get notificationEventCashShortfallProjected =>
+      'Projected cash shortfall';
+
+  @override
+  String get notificationEventAiInvoiceUsage => 'AI-read invoice usage';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'Accounting system connection needs reconnecting';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'Accounting system API allowance used';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'A partner now manages this workspace';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'A person\'s erasure is waiting on open records';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Workflow approvals handed to the owner';
+
+  @override
   String get adminUsersRolesRequired => 'Choose at least one role.';
 
   @override

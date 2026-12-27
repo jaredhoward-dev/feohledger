@@ -124,6 +124,29 @@ def is_post_commit_queued(session, factory: Callable[[], Awaitable[None]]) -> bo
     return any(queued is factory for _name, queued, _savepoint in jobs)
 
 
+def queued_post_commit_factories(session) -> list[Callable[[], Awaitable[None]]]:
+    """The factories queued on `session` now, oldest first: diff two of these
+    to find the jobs one call queued."""
+    return [factory for _name, factory, _savepoint in session.info.get(_JOBS_KEY) or []]
+
+
+def move_post_commit_jobs(source, target, factories: list[Callable[[], Awaitable[None]]]) -> None:
+    """Move the jobs `factories` still queued on `source` to `target`'s
+    transaction: they run when `target` commits instead, and are dropped if it
+    rolls back. For a request that commits two databases in turn, when what a
+    job tells someone is only true once the SECOND commit lands (the leave's
+    handover notice, decisions §962). A factory no longer queued on `source`
+    (dropped by a rolled-back savepoint) is not moved."""
+    wanted = {id(factory) for factory in factories}
+    jobs = source.info.get(_JOBS_KEY) or []
+    moving = [job for job in jobs if id(job[1]) in wanted]
+    if not moving:
+        return
+    source.info[_JOBS_KEY] = [job for job in jobs if id(job[1]) not in wanted]
+    for name, factory, _savepoint in moving:
+        enqueue_post_commit(target, factory, name=name)
+
+
 def _open_savepoint(session):
     """The innermost open SAVEPOINT of `session`, or None."""
     sync = getattr(session, "sync_session", session)

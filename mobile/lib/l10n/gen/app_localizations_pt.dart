@@ -5662,6 +5662,33 @@ class AppLocalizationsPt extends AppLocalizations {
       'Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa';
 
   @override
+  String get notificationEventCashShortfallProjected =>
+      'Déficit de caixa previsto';
+
+  @override
+  String get notificationEventAiInvoiceUsage => 'Uso de notas lidas por IA';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'A conexão com o sistema contábil precisa ser refeita';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'Cota de API do sistema contábil esgotada';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'Um parceiro agora gerencia este espaço de trabalho';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'A exclusão de uma pessoa aguarda registros em aberto';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Aprovações de fluxos de trabalho passadas ao proprietário';
+
+  @override
   String get adminUsersRolesRequired => 'Escolha pelo menos uma função.';
 
   @override
@@ -12064,6 +12091,33 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get notificationEventErasureExtensionUndelivered =>
       'Um e-mail sobre a prorrogação do prazo não chegou a uma pessoa';
+
+  @override
+  String get notificationEventCashShortfallProjected =>
+      'Déficit de caixa previsto';
+
+  @override
+  String get notificationEventAiInvoiceUsage => 'Uso de notas lidas por IA';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'A conexão com o sistema contábil precisa ser refeita';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'Cota de API do sistema contábil esgotada';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'Um parceiro agora gerencia este espaço de trabalho';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'A exclusão de uma pessoa aguarda registros em aberto';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Aprovações de fluxos de trabalho passadas ao proprietário';
 
   @override
   String get adminUsersRolesRequired => 'Escolha pelo menos uma função.';

@@ -5395,6 +5395,27 @@ class AppLocalizationsJa extends AppLocalizations {
       '期限延長のメールがご本人に届きませんでした';
 
   @override
+  String get notificationEventCashShortfallProjected => '資金不足の予測';
+
+  @override
+  String get notificationEventAiInvoiceUsage => 'AI読み取り請求書の利用状況';
+
+  @override
+  String get notificationEventErpConnectionExpiring => '会計システムへの再接続が必要';
+
+  @override
+  String get notificationEventErpCallQuota => '会計システム API の利用枠を使い切りました';
+
+  @override
+  String get notificationEventPartnerLinked => 'パートナーがこのワークスペースを管理するようになりました';
+
+  @override
+  String get notificationEventErasureDeferred => 'ある人物の消去が未完了のレコードを待っています';
+
+  @override
+  String get notificationEventApprovalsHandedOver => 'ワークフローの承認がオーナーに引き継がれました';
+
+  @override
   String get adminUsersRolesRequired => 'ロールを1つ以上選択してください。';
 
   @override

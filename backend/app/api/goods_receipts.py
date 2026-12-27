@@ -24,6 +24,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.models.organization import Organization
 from app.models.procurement import GoodsReceipt, PurchaseOrder
@@ -140,7 +141,7 @@ async def list_goods_receipts(
     )
 
 
-@router.get("/{gr_id}")
+@router.get("/{gr_id}", responses=refusal_responses({404: "No such goods receipt."}))
 async def get_goods_receipt(
     gr_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

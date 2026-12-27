@@ -7984,6 +7984,48 @@ abstract class AppLocalizations {
   /// **'An extension email did not reach a person'**
   String get notificationEventErasureExtensionUndelivered;
 
+  /// Notification event label: the cash forecast projects a period closing below the organization's minimum balance.
+  ///
+  /// In en, this message translates to:
+  /// **'Projected cash shortfall'**
+  String get notificationEventCashShortfallProjected;
+
+  /// Notification event label: the organization crossed a share of its monthly AI-read invoice allowance or its AI spending cap.
+  ///
+  /// In en, this message translates to:
+  /// **'AI-read invoice usage'**
+  String get notificationEventAiInvoiceUsage;
+
+  /// Notification event label: the organization's accounting system (ERP) connection expires soon or already needs reconnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounting system connection needs reconnecting'**
+  String get notificationEventErpConnectionExpiring;
+
+  /// Notification event label: the organization is near or past its share of the accounting system's (ERP's) API allowance.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounting system API allowance used'**
+  String get notificationEventErpCallQuota;
+
+  /// Notification event label: a partner linked this workspace as one of its client workspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'A partner now manages this workspace'**
+  String get notificationEventPartnerLinked;
+
+  /// Notification event label: a person's own erasure request is deferred by this workspace's open records.
+  ///
+  /// In en, this message translates to:
+  /// **'A person\'s erasure is waiting on open records'**
+  String get notificationEventErasureDeferred;
+
+  /// Notification event label: a departing or erased member's place in active approval workflows was handed to the workspace owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Workflow approvals handed to the owner'**
+  String get notificationEventApprovalsHandedOver;
+
   /// Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit).
   ///
   /// In en, this message translates to:

@@ -19,6 +19,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import PERM_PAYMENT_EXECUTE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal
@@ -857,7 +858,17 @@ async def card_dashboard(
     )
 
 
-@router.post("/generate", response_model=CardGenerateResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/generate",
+    response_model=CardGenerateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "Virtual cards are not enabled for this workspace.",
+            409: "An invoice is locked by another action.",
+        }
+    ),
+)
 async def generate_cards(
     body: GenerateCardsRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1268,7 +1279,11 @@ async def _mint_one_locked(
     return card
 
 
-@router.get("/{card_id}/details", response_model=CardDetailsResponse)
+@router.get(
+    "/{card_id}/details",
+    response_model=CardDetailsResponse,
+    responses=refusal_responses({404: "No such card."}),
+)
 async def get_card_details(
     card_id: uuid.UUID,
     response: Response,
@@ -1316,7 +1331,12 @@ async def get_card_details(
     )
 
 
-@router.post("/{card_id}/cancel")
+@router.post(
+    "/{card_id}/cancel",
+    responses=refusal_responses(
+        {404: "No such card.", 409: "The card cannot be cancelled in its current state."}
+    ),
+)
 async def cancel_card(
     card_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2791,7 +2811,13 @@ def _rebate_response(r: CardRebate, currency: str) -> RebateResponse:
     )
 
 
-@router.post("/rebates/{rebate_id}/confirm", response_model=RebateResponse)
+@router.post(
+    "/rebates/{rebate_id}/confirm",
+    response_model=RebateResponse,
+    responses=refusal_responses(
+        {404: "No such rebate.", 409: "The rebate cannot be confirmed from its status."}
+    ),
+)
 async def confirm_rebate(
     rebate_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2830,7 +2856,13 @@ async def confirm_rebate(
     return _rebate_response(rebate, currency)
 
 
-@router.post("/rebates/{rebate_id}/mark-paid", response_model=RebateResponse)
+@router.post(
+    "/rebates/{rebate_id}/mark-paid",
+    response_model=RebateResponse,
+    responses=refusal_responses(
+        {404: "No such rebate.", 409: "The rebate cannot be marked paid from its status."}
+    ),
+)
 async def mark_rebate_paid(
     rebate_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

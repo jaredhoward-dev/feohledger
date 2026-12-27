@@ -33,6 +33,7 @@ from app.api.deps import (
     ROLE_CFO,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.dates import IsoDate
@@ -101,7 +102,11 @@ async def list_country_rules(
     return [_rule_to_response(r) for _, r in sorted(COUNTRY_RULES.items())]
 
 
-@router.get("/rules/{country}", response_model=CountryRuleResponse)
+@router.get(
+    "/rules/{country}",
+    response_model=CountryRuleResponse,
+    responses=refusal_responses({404: "No tax rules for that country."}),
+)
 async def get_country_rules(
     country: str = Path(..., min_length=2, max_length=2),
     user: User = Depends(require_roles(*_READ_ROLES)),
@@ -153,7 +158,16 @@ def _require_rate_adapter(org: Organization):
         ) from None
 
 
-@router.get("/rate/{country}", response_model=TaxRateResponse)
+@router.get(
+    "/rate/{country}",
+    response_model=TaxRateResponse,
+    responses=refusal_responses(
+        {
+            400: "The rate lookup is not valid for that country.",
+            404: "No tax rules for that country.",
+        }
+    ),
+)
 async def lookup_tax_rate(
     country: str = Path(..., min_length=2, max_length=2),
     region: str | None = Query(None),
@@ -181,7 +195,16 @@ async def lookup_tax_rate(
 # ---------------------------------------------------------------------------
 # VAT
 # ---------------------------------------------------------------------------
-@router.post("/vat", response_model=VATResponse)
+@router.post(
+    "/vat",
+    response_model=VATResponse,
+    responses=refusal_responses(
+        {
+            400: "The computation is not valid for that country.",
+            404: "No tax rules for that country.",
+        }
+    ),
+)
 async def compute_vat_endpoint(
     body: VATRequest,
     org: Organization = Depends(get_tenant),
@@ -219,7 +242,16 @@ async def compute_vat_endpoint(
 # ---------------------------------------------------------------------------
 # GST
 # ---------------------------------------------------------------------------
-@router.post("/gst", response_model=GSTResponse)
+@router.post(
+    "/gst",
+    response_model=GSTResponse,
+    responses=refusal_responses(
+        {
+            400: "The computation is not valid for that country.",
+            404: "No tax rules for that country.",
+        }
+    ),
+)
 async def compute_gst_endpoint(
     body: GSTRequest,
     org: Organization = Depends(get_tenant),
@@ -255,7 +287,16 @@ async def compute_gst_endpoint(
 # ---------------------------------------------------------------------------
 # Withholding
 # ---------------------------------------------------------------------------
-@router.post("/withholding", response_model=WithholdingResponse)
+@router.post(
+    "/withholding",
+    response_model=WithholdingResponse,
+    responses=refusal_responses(
+        {
+            400: "The computation is not valid for that country.",
+            404: "No tax rules for that country.",
+        }
+    ),
+)
 async def compute_withholding_endpoint(
     body: WithholdingRequest,
     org: Organization = Depends(get_tenant),
@@ -279,7 +320,11 @@ async def compute_withholding_endpoint(
 # ---------------------------------------------------------------------------
 # Per-period tax report (tenant-scoped)
 # ---------------------------------------------------------------------------
-@router.get("/report", response_model=TaxReportResponse)
+@router.get(
+    "/report",
+    response_model=TaxReportResponse,
+    responses=refusal_responses({400: "period_end is before period_start."}),
+)
 async def tax_report(
     period_start: Annotated[IsoDate, Query()],
     period_end: Annotated[IsoDate, Query()],

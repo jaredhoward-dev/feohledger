@@ -42,6 +42,7 @@ from app.api.deps import (
     holds_any_role,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import ActionRefusal, role_not_permitted
 from app.models.adaptive_suggestion import WorkflowSuggestion
 from app.models.invoice import Invoice, InvoiceStatus
@@ -655,7 +656,7 @@ async def _time_in_review_days(
     return max(Decimal("0"), _decimal_days(datetime.now(UTC) - start))
 
 
-@router.get("/anomalies")
+@router.get("/anomalies", responses=refusal_responses({404: "No such invoice."}))
 async def anomalies(
     invoice_id: uuid.UUID | None = Query(None),
     db: AsyncSession = Depends(get_tenant_db),
@@ -930,7 +931,11 @@ async def suggestions(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/suggestions/{suggestion_id}/dismiss", response_model=SuggestionListResponse)
+@router.post(
+    "/suggestions/{suggestion_id}/dismiss",
+    response_model=SuggestionListResponse,
+    responses=refusal_responses({404: "No such suggestion."}),
+)
 async def dismiss_suggestion(
     suggestion_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1095,7 +1100,11 @@ async def _rank_for_invoice(
     )
 
 
-@router.get("/routing-suggestion", response_model=RoutingSuggestionResponse)
+@router.get(
+    "/routing-suggestion",
+    response_model=RoutingSuggestionResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def routing_suggestion(
     invoice_id: uuid.UUID = Query(...),
     days: int = Query(180, ge=1, le=730),
@@ -1132,7 +1141,13 @@ async def routing_suggestion(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/routing-suggestion/apply", response_model=ApplyRoutingResponse)
+@router.post(
+    "/routing-suggestion/apply",
+    response_model=ApplyRoutingResponse,
+    responses=refusal_responses(
+        {404: "No such invoice or approver.", 409: "The invoice is not ready for review."}
+    ),
+)
 async def apply_routing_suggestion(
     body: ApplyRoutingRequest,
     days: int = Query(180, ge=1, le=730),
@@ -1418,7 +1433,11 @@ async def threshold_recommendation(
     return ThresholdRecommendationResponse(**payload)
 
 
-@router.post("/threshold-recommendation/apply", response_model=ApplyThresholdResponse)
+@router.post(
+    "/threshold-recommendation/apply",
+    response_model=ApplyThresholdResponse,
+    responses=refusal_responses({409: "No workflow to update, or the recommendation changed."}),
+)
 async def apply_threshold_recommendation(
     body: ApplyThresholdRequest,
     days: int = Query(365, ge=1, le=730),

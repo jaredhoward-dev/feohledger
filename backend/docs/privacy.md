@@ -253,7 +253,14 @@ vendor a request is on does not say whose data it is (decisions §917).
   `request_id`, `vendor_id`, `change_type` and `status`, never the proposed
   value. The list is in the erasure's response and in its `privacy.erasure`
   audit row, and `record_counts.change_requests_origin_unknown` counts it on
-  the request history, a re-run that finds nothing else to erase included. A
+  the request history, a re-run that finds nothing else to erase included.
+  The history row keeps the list too (decisions §963): stored under
+  `record_counts.unattributed_change_requests` and returned by
+  `GET /privacy/requests` as the row's own `unattributed_change_requests`
+  (taken out of the `record_counts` it returns), so the privacy page shows
+  which requests to check after the page is left and reloaded, the same way
+  it shows them after the erasure. Ids and codes only, like the response. A
+  row written before §963 has no list (`null`) and the page shows its count. A
   person checks each against the supplier; if it was the duplicate's, reject
   the request, or erase the canonical when the two were the same supplier.
   The erasure does not clear them itself: any of them may be the canonical's
@@ -669,6 +676,9 @@ workspace's owner and proceed:
   level that now names the owner alone: an invoice the owner enters there is
   refused to its one approver by segregation of duties and waits until an
   admin adds another (`approvals_handed_over`, [notifications.md](notifications.md)).
+  On a leave the email goes only once the control plane has committed the leave
+  too; the in-app notice lands with the workspace's commit, beside the move it
+  describes (decisions §962).
 - **An owner cannot erase someone into their own seat.** When the owner is who
   asks for the workspace's erasure, a seat or a workflow refuses as above; an
   assignment still moves. Another admin may ask, or an admin reassigns it.

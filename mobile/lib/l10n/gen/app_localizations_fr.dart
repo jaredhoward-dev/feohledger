@@ -5677,6 +5677,34 @@ class AppLocalizationsFr extends AppLocalizations {
       'Un e-mail de prolongation n’est pas parvenu à une personne';
 
   @override
+  String get notificationEventCashShortfallProjected =>
+      'Déficit de trésorerie prévu';
+
+  @override
+  String get notificationEventAiInvoiceUsage =>
+      'Utilisation des factures lues par IA';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'La connexion au système comptable doit être renouvelée';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'Quota d\'API du système comptable épuisé';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'Un partenaire gère désormais cet espace de travail';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'L\'effacement d\'une personne attend des dossiers ouverts';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Approbations de workflows confiées au propriétaire';
+
+  @override
   String get adminUsersRolesRequired => 'Choisissez au moins un rôle.';
 
   @override

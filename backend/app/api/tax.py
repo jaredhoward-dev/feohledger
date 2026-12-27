@@ -38,6 +38,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings as app_settings
 from app.database import get_control_db
@@ -492,7 +493,13 @@ async def update_vendor_w9_fields(
     return _vendor_tax_response(vendor)
 
 
-@router.post("/vendors/{vendor_id}/w9", status_code=status.HTTP_200_OK)
+@router.post(
+    "/vendors/{vendor_id}/w9",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {400: "The file type is not allowed for a W-9.", 404: "No such vendor."}
+    ),
+)
 async def upload_vendor_w9(
     vendor_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -554,7 +561,11 @@ async def upload_vendor_w9(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/vendors/{vendor_id}/tin-verify", status_code=status.HTTP_200_OK)
+@router.post(
+    "/vendors/{vendor_id}/tin-verify",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({400: "The vendor has no TIN on file.", 404: "No such vendor."}),
+)
 async def verify_vendor_tin(
     vendor_id: uuid.UUID,
     body: TINVerifyRequest,
@@ -643,7 +654,17 @@ async def verify_vendor_tin(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/vendors/{vendor_id}/1099", status_code=status.HTTP_200_OK)
+@router.get(
+    "/vendors/{vendor_id}/1099",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "Unsupported form type, or nothing reportable for the year.",
+            404: "No such vendor.",
+            409: "Some payments have no US-dollar figure on record.",
+        }
+    ),
+)
 async def download_vendor_1099(
     vendor_id: uuid.UUID,
     year: int = Query(..., ge=2000, le=2100),
@@ -735,7 +756,16 @@ async def download_vendor_1099(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/1099/file", status_code=status.HTTP_200_OK)
+@router.post(
+    "/1099/file",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "Unsupported form type.",
+            409: "A filing for this key is in progress or was rejected.",
+        }
+    ),
+)
 async def file_1099_batch(
     body: FileBatchRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1019,7 +1049,16 @@ async def file_1099_batch(
     )
 
 
-@router.post("/1099/filings/{filing_id}/check-status", status_code=status.HTTP_200_OK)
+@router.post(
+    "/1099/filings/{filing_id}/check-status",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            404: "No such 1099 filing.",
+            409: "The filing's status cannot be read through the current provider.",
+        }
+    ),
+)
 async def check_1099_filing_status(
     filing_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

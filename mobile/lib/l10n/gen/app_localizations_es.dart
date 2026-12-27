@@ -5662,6 +5662,33 @@ class AppLocalizationsEs extends AppLocalizations {
       'Un correo sobre una ampliación del plazo no llegó a una persona';
 
   @override
+  String get notificationEventCashShortfallProjected =>
+      'Déficit de tesorería previsto';
+
+  @override
+  String get notificationEventAiInvoiceUsage => 'Uso de facturas leídas por IA';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'La conexión con el sistema contable debe renovarse';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'Cupo de API del sistema contable agotado';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'Un socio gestiona ahora este espacio de trabajo';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'La supresión de una persona espera registros abiertos';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Aprobaciones de flujos de trabajo entregadas al propietario';
+
+  @override
   String get adminUsersRolesRequired => 'Elija al menos un rol.';
 
   @override

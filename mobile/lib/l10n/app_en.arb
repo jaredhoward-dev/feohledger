@@ -5271,6 +5271,34 @@
   "@notificationEventErasureExtensionUndelivered": {
     "description": "Notification event label: the email telling a person that the time to answer their erasure request was extended bounced or was reported as spam, so an administrator must tell them."
   },
+  "notificationEventCashShortfallProjected": "Projected cash shortfall",
+  "@notificationEventCashShortfallProjected": {
+    "description": "Notification event label: the cash forecast projects a period closing below the organization's minimum balance."
+  },
+  "notificationEventAiInvoiceUsage": "AI-read invoice usage",
+  "@notificationEventAiInvoiceUsage": {
+    "description": "Notification event label: the organization crossed a share of its monthly AI-read invoice allowance or its AI spending cap."
+  },
+  "notificationEventErpConnectionExpiring": "Accounting system connection needs reconnecting",
+  "@notificationEventErpConnectionExpiring": {
+    "description": "Notification event label: the organization's accounting system (ERP) connection expires soon or already needs reconnecting."
+  },
+  "notificationEventErpCallQuota": "Accounting system API allowance used",
+  "@notificationEventErpCallQuota": {
+    "description": "Notification event label: the organization is near or past its share of the accounting system's (ERP's) API allowance."
+  },
+  "notificationEventPartnerLinked": "A partner now manages this workspace",
+  "@notificationEventPartnerLinked": {
+    "description": "Notification event label: a partner linked this workspace as one of its client workspaces."
+  },
+  "notificationEventErasureDeferred": "A person's erasure is waiting on open records",
+  "@notificationEventErasureDeferred": {
+    "description": "Notification event label: a person's own erasure request is deferred by this workspace's open records."
+  },
+  "notificationEventApprovalsHandedOver": "Workflow approvals handed to the owner",
+  "@notificationEventApprovalsHandedOver": {
+    "description": "Notification event label: a departing or erased member's place in active approval workflows was handed to the workspace owner."
+  },
   "adminUsersRolesRequired": "Choose at least one role.",
   "@adminUsersRolesRequired": {
     "description": "Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit)."

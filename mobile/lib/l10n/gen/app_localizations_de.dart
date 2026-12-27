@@ -5671,6 +5671,34 @@ class AppLocalizationsDe extends AppLocalizations {
       'Eine E-Mail zur Fristverlängerung hat eine Person nicht erreicht';
 
   @override
+  String get notificationEventCashShortfallProjected =>
+      'Prognostizierte Liquiditätslücke';
+
+  @override
+  String get notificationEventAiInvoiceUsage =>
+      'Nutzung KI-gelesener Rechnungen';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'Verbindung zum Buchhaltungssystem muss erneuert werden';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'API-Kontingent des Buchhaltungssystems verbraucht';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'Ein Partner verwaltet jetzt diesen Arbeitsbereich';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'Die Löschung einer Person wartet auf offene Datensätze';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Freigaben in Workflows an den Inhaber übergeben';
+
+  @override
   String get adminUsersRolesRequired => 'Wählen Sie mindestens eine Rolle.';
 
   @override

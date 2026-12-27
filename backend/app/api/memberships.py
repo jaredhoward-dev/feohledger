@@ -320,6 +320,11 @@ async def leave_workspace(
             tenant_db=handover.session if handover is not None else None,
         )
         if handover is not None:
+            # The admins' email says the member left, which is true only once
+            # the control plane commits below: it goes with that commit, and
+            # not at all if it fails. The in-app rows land with the move they
+            # describe (decisions §962).
+            handover.send_admin_notice_with(db)
             await handover.session.commit()
     except Exception:
         await db.rollback()

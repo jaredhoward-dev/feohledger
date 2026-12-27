@@ -51270,3 +51270,46 @@ Docs: `backend/docs/api-surface.md`.
 **Where it is pinned.** `backend/tests/test_session_management.py`: the predicate per method, and the revocation against a Redis stand-in (ends a bare password, an unrecorded method and a password device session in this workspace; spares the caller's, a `password+mfa`, an OIDC and a SAML session, and the same person's session in another workspace). `backend/tests/test_organization_mfa_enforcement.py`: the off → on save asks every member of this workspace and no other, spares only the caller's own session, writes one audit row with the count; a re-save and a save with the platform switch off end nothing; a revocation failure leaves the requirement stored and marks the row incomplete.
 
 Docs: `docs/authentication.md` § Org enforcement and the audit table.
+
+## 962. A leave's handover emails the admins only once the control plane has committed the leave; the in-app notice stays in the workspace's commit, beside the move it describes (amends §957 point 2)
+
+**Problem.** `POST /api/auth/memberships/leave` commits the workspace's database (the handover, its audit rows, the leave's own trail row, the `approvals_handed_over` in-app rows) before the control plane's (the membership's removal). §957 queued the admins' email and push on the workspace session, so they went out at the first commit. A control-plane commit that then failed left the person a member while every admin had been emailed that "a member named as an approver left". A retry finds nothing left to hand over, so no second notice corrects or repeats it.
+
+**Decision.**
+1. **The outbound legs follow the second commit.** `Handover._tell_admins` records which post-commit jobs its `notify_event` call queued (`post_commit.queued_post_commit_factories`, before and after), and `Handover.send_admin_notice_with(session)` moves exactly those onto another session's transaction (`post_commit.move_post_commit_jobs`): they run when that session commits and are dropped if it rolls back or closes, by the queue's existing rules (§821). The leave calls it with the control-plane session just before the workspace commits, so the email and push go with `db.commit()` and never for a leave that did not land.
+2. **The in-app rows stay in the workspace's transaction.** They are written beside the move they describe, and that move commits whether or not the control plane then does: the workflows do name the owner now, and a level naming the owner alone needs an admin's look either way. Moving the rows after the control-plane commit (a fresh workspace transaction) would lose the only notice of that move on exactly the failure this entry is about, since the retry hands over nothing and tells nobody. The row's wording ("left or was erased") is briefly early on that failure; the person's retry makes it true, and the alternative is silence about a real change to the workspace's approvals.
+3. **Only the leave moves them, for now.** A caller that never calls `send_admin_notice_with` sees no change. The erasure path (`privacy_erasure`'s handover across workspaces) commits each OTHER workspace's handover before its caller's own transaction ends, so the same early email is possible there; it has its own commit order and callers, and is a tracked follow-up rather than part of this change.
+4. **The owner's `invoice_assigned` notices are left where they are.** They announce an invoice now waiting on the owner, which is true from the workspace's commit on, whatever the control plane does.
+
+**Rejected.**
+- *Moving every job queued on the workspace session to the control plane.* It would also defer the owner's assignment emails and any audit-shipping job the workspace's commit owes, dropping them when the control plane fails although what they report did happen.
+- *Picking the jobs by name (`notify-approvals_handed_over`).* A second notice of the same event in the transaction would be swept up too; identity of the factories queued by this one call is exact.
+- *Committing the control plane first.* §868 ordered the commits so a control-plane failure leaves a member whose work the owner can act on; the reverse order can strand approvals on someone who is gone.
+
+**Also pinned: a departing admin is not among the recipients.** The earlier attempt at that test answered 409 because its leaver belonged to workspace a only: `membership_count_any_state <= 1` refuses the account's only workspace (`membership_leave_only_workspace`) before any handover. That refusal is correct; the test's leaver now also belongs to b, a's seeded admin keeps it off the last-admin guard, and the account is dropped in a `finally`.
+
+**Where it is pinned.** `backend/tests/test_approval_handover.py`: an admin who leaves is not told, in-app or by email, while a's other admin is told both; a control-plane commit that fails after the workspace committed sends no email, the person is still a member, and the in-app row stands (fails without the move: the admin is emailed). `backend/tests/test_post_commit_dispatch.py`: a moved job runs on the other session's commit and not on its rollback, and the jobs left behind run with their own session.
+
+Docs: `backend/docs/notifications.md` (`approvals_handed_over` row), `backend/docs/privacy.md` § the admins are told, `backend/docs/services-map.md` (`post_commit.py`).
+
+## 963. The erasure's history row keeps the change requests it could not attribute (follows §954)
+
+**Problem.** §954's erasure of a merged duplicate names the change requests it cannot attribute, in its response and its `privacy.erasure` audit row. The privacy page showed that list only until it was left. The request history kept a count (`record_counts.change_requests_origin_unknown`), and the page did not show even that, so an admin who came back could not tell which requests to check without reading the audit trail.
+
+**Decision.**
+1. **Stored on the request row, in `record_counts`.** `_erase_and_record` writes `unattributed_change_requests.history_record_counts(...)`: the erasure's counts plus, when there are any, the list under `record_counts.unattributed_change_requests`, each entry the same `request_id`, `vendor_id`, `change_type` and `status` the response and audit row carry. The response's own `record_counts` is unchanged. No migration: `record_counts` is a JSONB column of non-identifying processing metadata that already nests a deferral's `held_by` counts, and opaque ids and codes are processing metadata of the same kind.
+2. **Returned as its own field.** `GET /privacy/requests` splits it back out (`recorded_on_history`): `unattributed_change_requests` on the row, and `record_counts` without it, so a client reading the counts still reads counts. Only the four named fields are read back, as strings, and an entry without a `request_id` is dropped.
+3. **One presentation.** `UnattributedChangeRequests.svelte` renders the notice after an erasure (announced, `role="status"`) and on a `completed` or `noop` erasure's history row (not announced). A row written before this has no list (`null`): it shows the title and the count from `record_counts.change_requests_origin_unknown`, without lines.
+
+**Ids and codes only.** As §954: no proposed value, note or message. The test checks the account number is in neither the list response nor the stored row.
+
+**Rejected.**
+- *A new JSONB column (migration).* Same data, same privacy, plus a revision, tenant fan-out and a model to keep in parity, for no reader that `record_counts` does not already serve.
+- *Reading the list from the `privacy.erasure` audit row at list time.* The audit row is not reliably in the tenant database: with `FEOH_AUDIT_MODE=lambda` it is shipped through SQS, and the history would show the list or not depending on deployment. It would also add a query to every history read.
+- *Leaving the list inside the returned `record_counts`.* Every count reader would have to skip a non-count key; a typed field says what it is.
+
+**Not backfilled.** Rows written before this keep their count alone. The audit row still names their requests; copying them back would mean reading the audit trail per row on a migration, for rows an admin has already seen once.
+
+**Where it is pinned.** `backend/tests/test_erasure_unattributed_change_requests.py`: the history lists the requests after the erasure, ids and codes only and none of the account number, in neither the response's counts nor the returned row's counts as a key; a row from before keeps its count and lists `null`; the store helper adds the list only when there is one and leaves the response's counts alone; the reader takes only the named fields and drops malformed entries.
+
+Docs: `backend/docs/privacy.md` § Change requests after a vendor merge, `backend/docs/api-surface.md`.

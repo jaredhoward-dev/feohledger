@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, get_current_user, get_org_id, require_roles
 from app.api.goods_receipts import RECEIPT_ENTRY_ROLES
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.commerce import CommerceInventorySync, CommerceSkuMapping
@@ -295,7 +296,7 @@ async def delete_settings(
     return Response(status_code=204)
 
 
-@router.post("/test")
+@router.post("/test", responses=refusal_responses({400: "No commerce platform is configured."}))
 async def test_connection(
     body: dict | None = None,
     org: Organization = Depends(get_tenant),
@@ -351,7 +352,15 @@ async def test_connection(
     }
 
 
-@router.get("/oauth/{provider}/authorize")
+@router.get(
+    "/oauth/{provider}/authorize",
+    responses=refusal_responses(
+        {
+            404: "Unknown commerce platform.",
+            409: "The platform app is not configured by the operator.",
+        }
+    ),
+)
 async def oauth_authorize(
     provider: str,
     request: Request,
@@ -568,7 +577,7 @@ async def _revoke_oauth_grant(db: AsyncSession, org: Organization) -> str | None
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/locations")
+@router.get("/locations", responses=refusal_responses({409: "No commerce platform is configured."}))
 async def get_locations(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -601,7 +610,7 @@ async def get_locations(
     }
 
 
-@router.put("/locations")
+@router.put("/locations", responses=refusal_responses({409: "No commerce platform is configured."}))
 async def put_locations(
     body: CommerceLocationsUpdate,
     org: Organization = Depends(get_tenant),
@@ -699,7 +708,12 @@ async def list_sku_mappings(
     return {"provider": provider, "items": [_mapping_dict(m) for m in rows]}
 
 
-@router.put("/sku-mappings")
+@router.put(
+    "/sku-mappings",
+    responses=refusal_responses(
+        {409: "No platform is configured, or the SKU was mapped concurrently."}
+    ),
+)
 async def upsert_sku_mapping(
     body: CommerceSkuMappingUpsert,
     org: Organization = Depends(get_tenant),
@@ -761,7 +775,11 @@ async def upsert_sku_mapping(
     return _mapping_dict(existing)
 
 
-@router.delete("/sku-mappings/{mapping_id}", status_code=204)
+@router.delete(
+    "/sku-mappings/{mapping_id}",
+    status_code=204,
+    responses=refusal_responses({404: "No such SKU mapping."}),
+)
 async def delete_sku_mapping(
     mapping_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -820,7 +838,7 @@ def sync_dict(row: CommerceInventorySync) -> dict:
     }
 
 
-@router.get("/syncs")
+@router.get("/syncs", responses=refusal_responses({404: "No such goods receipt."}))
 async def list_syncs(
     goods_receipt_id: uuid.UUID = Query(...),
     db: AsyncSession = Depends(get_tenant_db),

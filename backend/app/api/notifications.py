@@ -22,6 +22,7 @@ from sqlalchemy import Text, cast, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ALL_ROLES, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
@@ -349,7 +350,11 @@ async def mark_all_read(
     return ReadAllResponse(updated=int(result.rowcount or 0))
 
 
-@router.post("/{notification_id}/read", response_model=MarkReadResponse)
+@router.post(
+    "/{notification_id}/read",
+    response_model=MarkReadResponse,
+    responses=refusal_responses({404: "No such notification."}),
+)
 async def mark_read(
     notification_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

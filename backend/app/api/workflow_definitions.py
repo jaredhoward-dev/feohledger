@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, get_current_user, get_org_id, require_roles
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.models.organization import Organization
 from app.models.user import User
@@ -428,6 +429,7 @@ async def list_workflow_templates(
     "/from-template",
     response_model=WorkflowDefinitionResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such template."}),
 )
 async def create_workflow_from_template(
     body: CreateFromTemplateRequest,
@@ -539,7 +541,11 @@ async def import_workflow(
     return await _shown(defn)
 
 
-@router.get("/{workflow_id}", response_model=WorkflowDefinitionResponse)
+@router.get(
+    "/{workflow_id}",
+    response_model=WorkflowDefinitionResponse,
+    responses=refusal_responses({404: "No such workflow."}),
+)
 async def get_workflow(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -812,7 +818,11 @@ async def create_version(
     return WorkflowVersionSchema.from_db(version)
 
 
-@router.post("/{workflow_id}/restore/{version_id}", response_model=WorkflowDefinitionResponse)
+@router.post(
+    "/{workflow_id}/restore/{version_id}",
+    response_model=WorkflowDefinitionResponse,
+    responses=refusal_responses({404: "No such workflow or version."}),
+)
 async def restore_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
@@ -883,7 +893,11 @@ async def restore_version(
     return await _shown(defn)
 
 
-@router.get("/{workflow_id}/versions/diff", response_model=WorkflowDiff)
+@router.get(
+    "/{workflow_id}/versions/diff",
+    response_model=WorkflowDiff,
+    responses=refusal_responses({404: "No such workflow or version."}),
+)
 async def diff_versions(
     workflow_id: uuid.UUID,
     from_: str = Query(..., alias="from"),
@@ -941,7 +955,11 @@ async def diff_versions(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{workflow_id}/simulate", response_model=SimulationResult)
+@router.post(
+    "/{workflow_id}/simulate",
+    response_model=SimulationResult,
+    responses=refusal_responses({404: "No such workflow or invoice."}),
+)
 async def simulate_workflow(
     workflow_id: uuid.UUID,
     body: SimulateRequest,
@@ -1060,7 +1078,16 @@ async def _audit_workflow_deleted(
     )
 
 
-@router.delete("/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{workflow_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such workflow.",
+            409: "The workflow is the default, active, or in use by invoices.",
+        }
+    ),
+)
 async def delete_workflow(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
