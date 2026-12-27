@@ -238,7 +238,11 @@ async def _standing_ids(db: AsyncSession, org_id: uuid.UUID) -> tuple[set, set]:
 
 
 def _invitation_to_response(
-    invitation: MembershipInvitation, roles: list[Role], *, via_partner: str | None = None
+    invitation: MembershipInvitation,
+    roles: list[Role],
+    *,
+    via_partner: str | None = None,
+    owner_invitation_held: bool = False,
 ) -> AdminUserResponse:
     """A pending invitation as a roster row, in exactly the shape of a member
     just added with a new address (#614 Phase 3, decisions §703).
@@ -260,6 +264,7 @@ def _invitation_to_response(
         pending=True,
         invite_expires_at=invitation.expires_at.isoformat() if invitation.expires_at else None,
         via_partner=via_partner,
+        owner_invitation_held=owner_invitation_held,
     )
 
 
@@ -483,6 +488,7 @@ async def list_users(
                     inv,
                     await membership_invitations.invited_roles(db, inv),
                     via_partner=partner_names.get(inv.id),
+                    owner_invitation_held=await _owner_invitation_held_from(db, inv, user),
                 )
             )
     return AdminUserListResponse(
@@ -1935,7 +1941,17 @@ async def _update_invitation(
     changed: list[str] = []
     previous_role_names = sorted(r.name for r in roles)
     was_active = invitation.is_active
-    if body.role_names is not None and sorted(r.name for r in new_roles) != previous_role_names:
+    roles_change = (
+        body.role_names is not None and sorted(r.name for r in new_roles) != previous_role_names
+    )
+    # Each stops the client's owner from joining, or puts the invitation
+    # outside the hold on its link (decisions §1003). The way back stays open:
+    # reactivating it, and giving it the role it was sent with.
+    if (body.is_active is False and was_active) or (
+        roles_change and not _is_owner_invitation_grant(new_roles)
+    ):
+        await _refuse_owner_invitation(db, invitation, current_user, ends_handover=False)
+    if roles_change:
         invitation.role_ids = [str(r.id) for r in new_roles]
         # Whoever chose these roles is whose authority acceptance re-checks
         # (money-path review 3).
@@ -1977,8 +1993,9 @@ async def _update_invitation(
                 status_code=503,
                 detail="The change could not be recorded in the audit trail, so it was not made.",
             ) from None
+    owner_held = await _owner_invitation_held_from(db, invitation, current_user)
     await db.commit()
-    return _invitation_to_response(invitation, new_roles)
+    return _invitation_to_response(invitation, new_roles, owner_invitation_held=owner_held)
 
 
 async def _invitation_to_account(
@@ -2113,6 +2130,7 @@ async def _resend_invitation(
             log_ref=f"invitation={invitation.id}",
         )
         await membership_invitations.note_mailed(db, invitation.id, token)
+    owner_held = await _owner_invitation_held_from(db, invitation, current_user)
     await db.commit()
     await dispatch_auth_audit(
         organization_id=org_id,
@@ -2125,7 +2143,7 @@ async def _resend_invitation(
             **restricted(account=ACCOUNT_EXISTING),
         },
     )
-    resp = _invitation_to_response(invitation, roles)
+    resp = _invitation_to_response(invitation, roles, owner_invitation_held=owner_held)
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=invitation.expires_at,
@@ -2135,35 +2153,64 @@ async def _resend_invitation(
     )
 
 
-async def _refuse_owner_invitation(
+def _is_owner_invitation_grant(roles: list[Role]) -> bool:
+    """What an owner invitation is sent with: the system ``admin`` role alone
+    (``api/partner._begin_owner_handover``)."""
+    return len(roles) == 1 and _grants_admin(roles)
+
+
+async def _owner_invitation_held_from(
     db: AsyncSession, invitation: MembershipInvitation, current_user: User
+) -> bool:
+    """Whether ``invitation`` is a waiting handover's owner invitation that
+    ``current_user`` may only re-send. The one rule for the refusal
+    (:func:`_refuse_owner_invitation`) and for what the roster offers
+    (``owner_invitation_held``, decisions §1003)."""
+    if not await workspace_owner.handover_invitation_pending(db, invitation):
+        return False
+    org_id = invitation.organization_id
+    parent = (
+        await db.execute(select(Organization.parent_org_id).where(Organization.id == org_id))
+    ).scalar_one_or_none()
+    membership = getattr(current_user, "membership", None)
+    return parent is not None or not await admin_independence.is_owner_or_independent_admin(
+        db, org_id, membership.id if membership is not None else None
+    )
+
+
+async def _refuse_owner_invitation(
+    db: AsyncSession,
+    invitation: MembershipInvitation,
+    current_user: User,
+    *,
+    ends_handover: bool = True,
 ) -> None:
     """The live owner invitation of a pending partner handover is never
-    withdrawn or moved to another address while the workspace is still the
-    partner's child, only re-sent (coded 409
-    ``workspace_owner_invitation_protected``, decisions §703, Owner model).
+    withdrawn, moved to another address, deactivated or given other roles
+    while the workspace is still the partner's child, only re-sent (coded 409
+    ``workspace_owner_invitation_protected``, decisions §703, Owner model,
+    and §1003).
 
     Once the partner has detached it, the workspace's owner-root or one of
-    its independent admins may withdraw or re-address it (money-path review
-    M1a): the partner chose that address, and the client may not want it.
-    Doing so ends the handover: nobody becomes owner by that invitation, and
-    an independent admin claims ownership the usual way."""
+    its independent admins may do all of these (money-path review M1a): the
+    partner chose that address, and the client may not want it. Withdrawing or
+    re-addressing it ends the handover: nobody becomes owner by that
+    invitation, and an independent admin claims ownership the usual way. A
+    deactivation or a change of roles can be undone, so it does not
+    (``ends_handover=False``)."""
     from app.tenant import lock_organization
 
     if not await workspace_owner.handover_invitation_pending(db, invitation):
         return
     org = await lock_organization(db, await _load_org(db, invitation.organization_id))
-    membership = getattr(current_user, "membership", None)
-    if org.parent_org_id is None and await admin_independence.is_owner_or_independent_admin(
-        db, org.id, membership.id if membership is not None else None
-    ):
+    if await _owner_invitation_held_from(db, invitation, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.invitation_protected_detail(),
+        )
+    if ends_handover:
         workspace_owner.end_handover(org)
         invitation.makes_owner = False
-        return
-    raise HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=workspace_owner.invitation_protected_detail(),
-    )
 
 
 async def _withdraw_invitation(

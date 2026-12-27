@@ -1834,6 +1834,7 @@ export const messages = {
 	'admin.users.ownership.hint': "Você é o proprietário deste espaço de trabalho e pode passá-lo para {name}.",
 	'admin.users.ownership.transfer': "Transferir propriedade",
 	'admin.users.ownerProtected': "O proprietário não pode ser removido nem desativado. Transfira a propriedade primeiro. Se o proprietário saiu, um administrador pode reivindicar a propriedade.",
+	'admin.users.ownerInvitationHeld': "Este convite torna a pessoa proprietária do espaço de trabalho. Você só pode enviá-lo novamente.",
 	'admin.users.ownerAdminLocked': "Só o proprietário pode tirar a própria função de administrador.",
 	'admin.users.ownerHelp': "O proprietário é a pessoa a quem este espaço de trabalho pertence. Ninguém mais pode removê-lo nem tirar a função de administrador dele, e ele sempre pode recuperar o acesso de administrador.",
 	'admin.users.ownerSelfTransferHint': "Para passar a propriedade, abra a linha da pessoa e escolha Transferir propriedade.",

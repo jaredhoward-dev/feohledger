@@ -1834,6 +1834,7 @@ export const messages = {
 	'admin.users.ownership.hint': "Usted es el propietario de este espacio de trabajo y puede cedérselo a {name}.",
 	'admin.users.ownership.transfer': "Transferir la propiedad",
 	'admin.users.ownerProtected': "No se puede quitar ni desactivar al propietario. Primero transfiera la propiedad. Si el propietario se ha ido, un administrador puede reclamar la propiedad.",
+	'admin.users.ownerInvitationHeld': "Esta invitación convierte a la persona en propietaria del espacio de trabajo. Solo puede volver a enviarla.",
 	'admin.users.ownerAdminLocked': "Solo el propietario puede quitarse su propio rol de administrador.",
 	'admin.users.ownerHelp': "El propietario es la persona a quien pertenece este espacio de trabajo. Nadie más puede quitarlo ni retirarle el rol de administrador, y siempre puede recuperar el acceso de administrador.",
 	'admin.users.ownerSelfTransferHint': "Para ceder la propiedad, abra la fila de esa persona y elija Transferir propiedad.",

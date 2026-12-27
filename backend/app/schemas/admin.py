@@ -105,6 +105,11 @@ class AdminUserResponse(BaseModel):
     #: (``POST /api/organization/owner/rehome``, decisions §949): a partner
     #: brought them in, and they no longer work for it.
     can_rehome: bool = False
+    #: The invitation of the owner a partner named, while the workspace waits
+    #: for them, and the caller may only re-send it: withdrawing, deactivating,
+    #: re-addressing it or changing its roles is ``409
+    #: workspace_owner_invitation_protected`` (decisions §1003).
+    owner_invitation_held: bool = False
 
     model_config = {"from_attributes": True}
 

@@ -1824,6 +1824,7 @@ export const messages = {
 	'admin.users.ownership.hint': "あなたはこのワークスペースのオーナーです。オーナー権限を {name} に譲渡できます。",
 	'admin.users.ownership.transfer': "オーナー権限を譲渡",
 	'admin.users.ownerProtected': "オーナーは削除も無効化もできません。先にオーナー権限を譲渡してください。オーナーが退職している場合は、管理者がオーナー権限を申請できます。",
+	'admin.users.ownerInvitationHeld': "この招待を受け取った人はワークスペースのオーナーになります。できる操作は再送のみです。",
 	'admin.users.ownerAdminLocked': "オーナーの管理者ロールを外せるのはオーナー本人だけです。",
 	'admin.users.ownerHelp': "オーナーはこのワークスペースの所有者です。他の人がオーナーを削除したり管理者ロールを外したりすることはできず、オーナーはいつでも管理者アクセスを取り戻せます。",
 	'admin.users.ownerSelfTransferHint': "オーナー権限を渡すには、相手の行を開いて「オーナー権限を譲渡」を選びます。",

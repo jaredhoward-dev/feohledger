@@ -580,7 +580,7 @@ export const messages = {
 	'refusal.ownerRecoveryInvalid': "Este link de confirmação não pode ser usado. Ele expirou, já foi usado ou é de outro espaço de trabalho ou outra conta.",
 	'refusal.accountStepUpRequired': "Confirme que é você para continuar: sua senha e, se sua conta tiver, um código atual do autenticador ou uma chave de acesso.",
 	'refusal.workspaceOwnerHandoverPending': "Este espaço de trabalho está aguardando que o proprietário indicado aceite. A propriedade passa para essa pessoa quando ela aceitar.",
-	'refusal.workspaceOwnerInvitationProtected': "Este convite torna a pessoa proprietária do espaço de trabalho, então não pode ser retirado nem passado para outro endereço. Envie-o novamente.",
+	'refusal.workspaceOwnerInvitationProtected': "Este convite torna a pessoa proprietária do espaço de trabalho, então não pode ser retirado, desativado, passado para outro endereço nem ter as funções alteradas. Envie-o novamente.",
 	'refusal.partnerOwnerEmailIsCaller': "Indique o proprietário do próprio cliente, não você.",
 	'refusal.ownerClaimOpen': "Já existe uma reivindicação de propriedade aberta para este espaço de trabalho. Só pode haver uma por vez.",
 	'refusal.ownerClaimNotAllowed': "Só um dos administradores do próprio espaço de trabalho pode reivindicar a propriedade. Um administrador adicionado pela equipe de um parceiro não pode.",

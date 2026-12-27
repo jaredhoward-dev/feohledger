@@ -580,7 +580,7 @@ export const messages = {
 	'refusal.ownerRecoveryInvalid': "Dieser Bestätigungslink kann nicht verwendet werden. Er ist abgelaufen, wurde bereits verwendet oder gilt für einen anderen Arbeitsbereich oder ein anderes Konto.",
 	'refusal.accountStepUpRequired': "Bestätigen Sie, dass Sie es sind: mit Ihrem Passwort und, falls Ihr Konto einen hat, einem aktuellen Authenticator-Code oder einem Passkey.",
 	'refusal.workspaceOwnerHandoverPending': "Dieser Arbeitsbereich wartet darauf, dass sein benannter Inhaber die Einladung annimmt. Dann geht die Inhaberschaft auf ihn über.",
-	'refusal.workspaceOwnerInvitationProtected': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs, daher kann sie nicht zurückgezogen oder an eine andere Adresse verschoben werden. Senden Sie sie stattdessen erneut.",
+	'refusal.workspaceOwnerInvitationProtected': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs, daher kann sie nicht zurückgezogen, deaktiviert, an eine andere Adresse verschoben oder mit anderen Rollen versehen werden. Senden Sie sie stattdessen erneut.",
 	'refusal.partnerOwnerEmailIsCaller': "Nennen Sie den eigenen Inhaber des Kunden, nicht sich selbst.",
 	'refusal.ownerClaimOpen': "Für diesen Arbeitsbereich ist bereits ein Anspruch auf die Inhaberschaft offen. Es kann jeweils nur einer offen sein.",
 	'refusal.ownerClaimNotAllowed': "Nur ein eigener Admin des Arbeitsbereichs kann die Inhaberschaft beanspruchen. Ein von Mitarbeitern eines Partners hinzugefügter Admin kann das nicht.",

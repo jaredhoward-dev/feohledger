@@ -219,7 +219,8 @@ on the roster, inactive, and it cannot be accepted until you reactivate it;
 changing its address runs the same checks a rename does, and a free address
 turns the row into that new account (same id, emailed its set-password link,
 the invitation withdrawn); **Reset password** sends it again with a fresh
-link; **Delete** withdraws it. An address with no account any more when you
+link; **Delete** withdraws it. The waiting invitation of a client's owner is
+the exception: it is only re-sent (§ below, decisions §1003). An address with no account any more when you
 add it again creates a new account and withdraws the old invitation. Every
 change locks the invitation row, so one made while the person is accepting
 waits, and an invitation accepted meanwhile is no longer there to change.
@@ -459,9 +460,20 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   A member whose access came through a partner, or whose admin role a
   partner's people gave them, is refused unless `--force-dependent
   "<why>"` (recorded too).
+* **While the workspace is attached, the owner's invitation is only
+  re-sent.** Withdrawing it (one at a time, in bulk, or past open records),
+  deactivating it, moving it to another address and changing its roles are all
+  `409 workspace_owner_invitation_protected`, for every caller. A deactivated
+  one would be outside the hour above, and one with edited roles would lapse
+  when the editor leaves (decisions §1003). Its typed name can change, and one
+  deactivated or given other roles before this rule can be activated and given
+  **Admin** again. The Users page says it can only be sent again and offers
+  nothing else (`owner_invitation_held` on the roster row). SCIM never reaches
+  it: an invitation is not a member. A refusal writes no audit row, as a
+  refused withdrawal never did.
 * **After a partner detaches the workspace**, its owner or an independent
-  admin may withdraw or re-address the owner invitation the partner sent;
-  that ends the handover. While attached, it is only re-sent.
+  admin may do all of these. Withdrawing or re-addressing it ends the
+  handover; deactivating it or changing its roles does not.
 
 **An invitation also stops working** when every role it named has been
 deleted, or while the workspace is being closed (`410 invitation_invalid`).
