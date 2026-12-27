@@ -461,6 +461,10 @@ Consequences worth knowing:
   never lag the ORM. Fresh provisioning (CI shards, a new slot) skips the
   rebuild — it's already current by construction. Guarded by
   `test_realdb_harness.py`.
+- **A test that EXPLAINs a query to prove an index serves it calls
+  `rewrite_without_hot_chains` (`tests/index_probe.py`) first**, in a
+  transaction it rolls back. Otherwise an open transaction in any database on
+  the server can make the planner ignore a freshly rebuilt index.
 - **Never hardcode a test tenant's slug or a seeded login** — they carry the slot
   number. Use `realdb.info("a").slug` / `realdb.email("a", "admin")`.
 - A control-plane row a test creates still needs a unique value per SESSION

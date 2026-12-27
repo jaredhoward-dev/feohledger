@@ -68,6 +68,7 @@ from app.services.enrichment_adapters import (
     list_available_providers,
 )
 from app.services.gl_chart import load_invoice_chart
+from app.services.invoice_warning_catalog import ANOMALY_CHECK_UNFINISHED
 from app.services.payment_runs import payable_currency_code, payable_currency_matches
 from app.services.vendor_card_revocation import revoke_vendor_cards
 from app.services.vendor_consolidation import (
@@ -414,7 +415,12 @@ def _vendor_caused_exception():
     other = tuple(t for t in DISPUTE_EXCEPTION_TYPES if t not in special)
     return or_(
         APException.exception_type.in_(other),
-        and_(APException.exception_type == "fraud_flag", APException.raised_by_user_id.is_(None)),
+        and_(
+            APException.exception_type == "fraud_flag",
+            APException.raised_by_user_id.is_(None),
+            # Nor one that only says our own check was not finished.
+            APException.description_code.is_distinct_from(ANOMALY_CHECK_UNFINISHED),
+        ),
         and_(APException.exception_type == "missing_data", ~extraction_failed),
         and_(
             APException.exception_type == "duplicate",

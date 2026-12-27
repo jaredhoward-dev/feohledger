@@ -3425,6 +3425,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'The automatic anomaly check could not be completed. Compare this invoice with the vendor\'s earlier ones';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'AI-flagged anomaly: $reason';
   }
@@ -4488,6 +4492,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'This invoice could not be changed to $status.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'This invoice\'s checks could not be completed: the data they depend on kept changing, or an outside service took too long. No change to it was saved. Please try again.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {

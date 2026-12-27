@@ -1353,7 +1353,7 @@ def test_every_door_onto_an_exception_row_locks_the_invoice_first():
 
     for helper in ("lock_invoice_then_exception", "lock_invoices_then_exceptions"):
         assert _locks_payments_then_invoice_before_the_row(_function(api, helper)), helper
-    assert _locks_payments_then_invoice_before_the_row(_function(coordinator, "run_agent"))
+    assert _locks_payments_then_invoice_before_the_row(_function(coordinator, "_run_once"))
 
     # The save: the invoice row before any exception row it marks or locks.
     for fn_name, exception_lock in (

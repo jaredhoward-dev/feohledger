@@ -229,9 +229,9 @@ In `local` mode a read waits as a row in the tenant table `extraction_jobs`
   the tenant engine's one connection: `run_extraction` commits before it calls
   the embedding provider or the model, so no transaction or row lock is held
   while either answers. The text is embedded once (`rag.embed_query`), and the
-  duplicate search under the invoice's lock is handed that vector. (An exchange
-  rate can still be looked up under the lock, by `refresh_warnings`.) A worker
-  that cannot renew for 120 s stops its read, before anyone else may start it.
+  duplicate search under the invoice's lock is handed that vector. The exchange
+  rate and the anomaly model are asked the same way (§ What a read asks for after
+  the document). A worker that cannot renew for 120 s stops its read, before anyone else may start it.
 - **A dead worker's job** is free when its lease runs out. The
   `extraction-queue` sweep (`FEOH_EXTRACTION_QUEUE_INTERVAL_SECONDS`, 30 s) hands
   every free job to the workers of whichever container is running. After three
@@ -362,6 +362,28 @@ still keeps the read off. A pass whose read was superseded does nothing.
 No door reaches this today (every payment follows an approval, and the engine
 refuses `→ pending` for a once-approved invoice, §374); it is the worker's own
 guard.
+
+### What a read asks for after the document
+
+Once the figures are on the invoice, its checks can need an exchange rate and
+the opt-in anomaly model's answer. `run_extraction` asks for both with the row
+unlocked and no tenant transaction open (`docs/decisions.md` §981):
+
+1. Lock the row, apply the read, compare what the checks need with the answers
+   in hand (`outside_answers.settle`). Nothing needed: carry on and commit.
+2. Something missing: roll back, ask, and apply **the same in-memory result**
+   again from the lock. The document is not read or billed again. An invoice that
+   moved meanwhile is left alone, and only the meter row is written.
+3. After three asks that did not settle, or when a question could not be asked
+   at all, the read still lands, for a person. An unanswered anomaly check raises
+   `anomaly_check_unfinished`, on a `fraud_flag` row of its own that blocks
+   payment until someone clears it. An unanswered rate leaves the
+   reporting fields empty, as when the provider is down. It never auto-approves,
+   and the read's audit row carries `outside_checks_unsettled: true`.
+
+Nothing before step 1's comparison may audit or send: that part can run up to
+four times. An invoice paused for its AI allowance (`_pause_ai_reading`) asks the
+same way.
 
 ### Date disambiguation (DD/MM vs MM/DD)
 
@@ -506,6 +528,7 @@ row itself, so it holds in both dispatch modes whoever dispatched the read:
 | `document_replaced_during_read` | `file_key` changed between the download and the decision — the approval would attach a file the figures were not read from. |
 | `workflow_created_late` | The invoice was stored without a workflow instance and given one later (`state_data.created_late`, decisions §891). Read from its instance, not from the row. |
 | `approval_steps_replaced` | An admin replaced the invoice's own approval steps because they could not be read, and those steps do not apply again after this read (decisions §945). A person signs it. |
+| `outside_checks_unsettled` | The exchange rate or the anomaly check never settled (§ What a read asks for after the document, decisions §981). |
 
 The first look is unlocked and the provider call sits between it and the
 decision, while a `pending` invoice is still inside a clerk's entry window. So

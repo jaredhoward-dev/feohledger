@@ -3449,6 +3449,10 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'Não foi possível concluir a verificação automática de anomalias. Compare esta fatura com as anteriores do fornecedor';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Anomalia sinalizada pela IA: $reason';
   }
@@ -4513,6 +4517,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'Não foi possível alterar esta fatura para $status.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Não foi possível concluir as verificações desta fatura: os dados de que elas dependem continuaram mudando ou um serviço externo demorou demais. Nenhuma alteração nela foi salva. Tente novamente.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
@@ -9992,6 +10000,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'Não foi possível concluir a verificação automática de anomalias. Compare esta fatura com as anteriores do fornecedor';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Anomalia sinalizada pela IA: $reason';
   }
@@ -11056,6 +11068,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'Não foi possível alterar esta fatura para $status.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Não foi possível concluir as verificações desta fatura: os dados de que elas dependem continuaram mudando ou um serviço externo demorou demais. Nenhuma alteração nela foi salva. Tente novamente.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {

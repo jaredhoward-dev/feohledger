@@ -55,6 +55,7 @@ from app.services.exception_agents.base import (
     ExceptionResolver,
 )
 from app.services.exception_agents.llm_rationale import build_rationale
+from app.services.outside_answers import NOTHING_ASKED, settle
 from app.services.po_matching import CURRENCY_DIFFERENT, CURRENCY_SAME, compare_currencies
 from app.utils.minor_units import input_step
 
@@ -285,7 +286,16 @@ class MissingPOResolver(ExceptionResolver):
         )
 
     async def apply(
-        self, db, *, exception, invoice, evaluation, actor_id, actor_roles=None, org_settings=None
+        self,
+        db,
+        *,
+        exception,
+        invoice,
+        evaluation,
+        actor_id,
+        actor_roles=None,
+        org_settings=None,
+        ahead=NOTHING_ASKED,
     ) -> None:
         """Re-point the invoice's po_number to the matched PO, refresh the match,
         and approve via the audited path. Idempotent + race-safe: re-locks the
@@ -374,6 +384,22 @@ class MissingPOResolver(ExceptionResolver):
         if locked.vendor_id is None and po.vendor_id is not None:
             locked.vendor_id = po.vendor_id
 
+        async def _require_clean_match() -> None:
+            # The link must produce a clean `matched`; anything else (a
+            # stale-amount mismatch, partial receipt) means a human should look
+            # — escalate.
+            post = await match_invoice_under_org_rules(db, locked, org_settings)
+            if post.status != "matched" or post.currency_check != CURRENCY_SAME:
+                raise _NotApprovable(locked.status)
+
+        # Judged before anything outside is asked, so a link that will escalate
+        # costs no call; judged again after the refresh, which is what counts.
+        await _require_clean_match()
+        # The rate and the anomaly answer are about the invoice as linked (the
+        # link can set its vendor). Missing one ends this attempt, and the
+        # coordinator asks with the row unlocked (decisions §982).
+        answers = await settle(db, locked, org_settings=org_settings, known=ahead)
+
         # Refresh the PO-match snapshot/warnings now that the link exists. This
         # re-runs match_invoice_to_po and persists invoice.po_match.
         #
@@ -384,13 +410,8 @@ class MissingPOResolver(ExceptionResolver):
         # so a stricter-than-default per-vendor tolerance the org had configured
         # was silently erased by the agent's own recompute — and a fraud rule the
         # org had DISABLED still opened a payment-blocking exception.
-        await refresh_warnings(db, locked, org_settings=org_settings)
-
-        # The link must produce a clean `matched`; anything else (a stale-amount
-        # mismatch, partial receipt) means a human should look — escalate.
-        post = await match_invoice_under_org_rules(db, locked, org_settings)
-        if post.status != "matched" or post.currency_check != CURRENCY_SAME:
-            raise _NotApprovable(locked.status)
+        await refresh_warnings(db, locked, org_settings=org_settings, ahead=answers)
+        await _require_clean_match()
 
         # A re-pointed PO (and an aligned payee) is a CHAIN_RESET_FIELDS
         # change: a level that signed while the invoice pointed at no PO did

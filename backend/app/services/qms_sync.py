@@ -492,6 +492,7 @@ async def _best_effort_rematch(
         org_settings=org_settings,
         caller="qms-sync",
         best_effort=True,
+        lock_invoices=True,
     )
 
 

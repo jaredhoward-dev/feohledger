@@ -60,6 +60,7 @@ from app.services.currency_conversion import (
     payment_reporting_amount_sql,
     resolve_reporting_currency,
 )
+from app.services.invoice_warning_catalog import ANOMALY_CHECK_UNFINISHED
 from app.services.sanctions_categories import (
     categories_from_raw_response,
     has_adverse_media,
@@ -143,6 +144,8 @@ async def _open_fraud_flag_count(db: AsyncSession, vendor_id: uuid.UUID) -> int:
         .where(
             Invoice.vendor_id == vendor_id,
             ExceptionModel.exception_type == "fraud_flag",
+            # A check we could not finish says nothing about the vendor.
+            ExceptionModel.description_code.is_distinct_from(ANOMALY_CHECK_UNFINISHED),
             ExceptionModel.status == "open",
         )
     )

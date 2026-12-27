@@ -736,6 +736,7 @@ export const messages = {
 	'invoices.warning.remitToChanged': 'この仕入先の前回承認済み請求書から送金先住所が変更されています',
 	'invoices.warning.amountAboveVendorMean': '金額 {amount} はこの仕入先の過去平均（{mean}）を{sigma}σ上回っています',
 	'invoices.warning.llmAnomaly': 'AI が検知した異常: {reason}',
+	'invoices.warning.anomalyCheckUnfinished': '自動の異常チェックを完了できませんでした。この請求書を仕入先の過去の請求書と比較してください',
 	'invoices.warning.lineTotalMismatch': '明細合計は {lineItemsTotal} ですが、請求金額は {headerAmount} です',
 	'invoices.warning.priceVarianceOver': '単価が{item}におけるこの仕入先の基準を{deltaPct}上回っています（{unitPrice} / 基準 {baselineUnitPrice}）',
 	'invoices.warning.priceVarianceUnder': '単価が{item}におけるこの仕入先の基準を{deltaPct}下回っています（{unitPrice} / 基準 {baselineUnitPrice}）',

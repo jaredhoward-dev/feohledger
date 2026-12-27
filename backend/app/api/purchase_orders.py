@@ -801,7 +801,7 @@ async def sync_pos_from_erp(
             retired += 1
 
     if rematch:
-        from app.services.invoice_warnings import refresh_invoices_citing_pos
+        from app.services.invoice_warnings import invoices_citing_pos, refresh_invoices_citing_pos
 
         await db.flush()
         # Not best-effort: the mark exists to RAISE a hold, and the payment gate
@@ -825,6 +825,13 @@ async def sync_pos_from_erp(
             row = await _sync_target(db, number, org_id, entity_id)
             if row is not None and row.entity_id is None:
                 org_wide.add(number)
+        # Both walks' invoices locked at once, in id order: taken walk by walk,
+        # the second could want an invoice another walk holds while that one
+        # waits on the first's.
+        citing = await invoices_citing_pos(db, org_id, rematch, skip_settled=True)
+        await db.execute(
+            citing.with_only_columns(Invoice.id).order_by(Invoice.id).with_for_update(of=Invoice)
+        )
         for numbers, scope in ((rematch - org_wide, entity_id), (org_wide, None)):
             await refresh_invoices_citing_pos(
                 db,
@@ -834,6 +841,7 @@ async def sync_pos_from_erp(
                 caller="erp_po_sync",
                 erp_po_sync={"erp_type": adapter.erp_type},
                 entity_id=scope,
+                lock_invoices=True,
             )
 
     # One PII-free summary row per sync (same shape as the GL chart sync): the

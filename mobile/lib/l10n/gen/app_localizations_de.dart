@@ -3443,6 +3443,10 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'Die automatische Anomalieprüfung konnte nicht abgeschlossen werden. Vergleichen Sie diese Rechnung mit früheren Rechnungen des Lieferanten';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Von der KI gemeldete Anomalie: $reason';
   }
@@ -4507,6 +4511,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'Diese Rechnung konnte nicht auf $status gesetzt werden.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Die Prüfungen dieser Rechnung konnten nicht abgeschlossen werden: Die zugrunde liegenden Daten haben sich immer wieder geändert oder ein externer Dienst hat zu lange gebraucht. An der Rechnung wurde nichts gespeichert. Bitte versuchen Sie es erneut.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {

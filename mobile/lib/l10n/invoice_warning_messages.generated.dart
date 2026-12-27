@@ -69,6 +69,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'currency': 'currency',
   },
   'llm_anomaly': {'reason': 'text'},
+  'anomaly_check_unfinished': {},
   'line_total_mismatch': {
     'lineItemsTotal': 'money',
     'headerAmount': 'money',
@@ -603,6 +604,9 @@ String? _localizeWarningCode(
       final reason = _text(p['reason'], currency);
       if (reason == null) return null;
       return l.invoiceWarningLlmAnomaly(reason);
+    // The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones
+    case 'anomaly_check_unfinished':
+      return l.invoiceWarningAnomalyCheckUnfinished;
     // Line items total {lineItemsTotal} {currency} but the invoice amount is {headerAmount} {currency}
     case 'line_total_mismatch':
       final lineItemsTotal = _money(p['lineItemsTotal'], currency);

@@ -745,6 +745,7 @@ export const messages = {
 	'invoices.warning.remitToChanged': 'O endereço de pagamento mudou desde a última nota aprovada deste fornecedor',
 	'invoices.warning.amountAboveVendorMean': 'O valor {amount} está {sigma}σ acima da média histórica deste fornecedor ({mean})',
 	'invoices.warning.llmAnomaly': 'Anomalia sinalizada pela IA: {reason}',
+	'invoices.warning.anomalyCheckUnfinished': 'Não foi possível concluir a verificação automática de anomalias. Compare esta fatura com as anteriores do fornecedor',
 	'invoices.warning.lineTotalMismatch': 'O total dos itens é {lineItemsTotal}, mas o valor da nota é {headerAmount}',
 	'invoices.warning.priceVarianceOver': 'Preço unitário {deltaPct} acima da referência deste fornecedor para {item} ({unitPrice} contra {baselineUnitPrice})',
 	'invoices.warning.priceVarianceUnder': 'Preço unitário {deltaPct} abaixo da referência deste fornecedor para {item} ({unitPrice} contra {baselineUnitPrice})',

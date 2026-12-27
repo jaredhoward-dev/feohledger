@@ -313,6 +313,12 @@ class InvoiceApi {
     return BulkResult.fromJson(data, countKey: 'deleted');
   }
 
+  /// How long [bulkStatus] waits. The server may spend 60 seconds asking for
+  /// exchange rates and anomaly answers (`bulk_outside_answers.py`,
+  /// `BATCH_ASK_SECONDS`) and then saves the batch: giving up sooner would call
+  /// a batch that was saved a failure.
+  static const bulkStatusTimeout = Duration(seconds: 120);
+
   /// Bulk status change — `POST /api/invoices/bulk/status`
   /// (admin / ap_manager / cfo). [status] is the target invoice status value
   /// (e.g. `approved`); immutable rows are skipped. The transition runs through
@@ -336,7 +342,7 @@ class InvoiceApi {
       'status': status,
       'reason': ?reason,
       'expected_updated_at': ?expectedUpdatedAt,
-    });
+    }, null, bulkStatusTimeout);
     return BulkResult.fromJson(data, countKey: 'updated');
   }
 

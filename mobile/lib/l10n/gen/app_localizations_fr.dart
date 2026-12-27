@@ -3458,6 +3458,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'La vérification automatique des anomalies n’a pas pu être terminée. Comparez cette facture avec les précédentes du fournisseur';
+
+  @override
   String invoiceWarningLlmAnomaly(String reason) {
     return 'Anomalie signalée par l’IA : $reason';
   }
@@ -4521,6 +4525,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'Cette facture n\'a pas pu passer au statut $status.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Les contrôles de cette facture n\'ont pas pu être terminés : les données dont ils dépendent changeaient sans cesse ou un service externe a mis trop de temps à répondre. Aucune modification de la facture n\'a été enregistrée. Veuillez réessayer.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {

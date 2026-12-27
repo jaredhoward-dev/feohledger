@@ -87,7 +87,7 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 | `invoice_once_approved_not_to_draft` | `→ new` for an invoice ever approved (§379) | — |
 | `invoice_once_approved_not_closed_from_draft` | `new → done` for an invoice ever approved (§379) | — |
 
-`POST /api/invoices/bulk/status` carries the code and `params` on the row's skip beside its English `reason` (`api/invoices._refused_skip`), as it does for every coded refusal a row meets (the approval gates, resubmit, the close rule of §357). The web registry is `frontend/src/lib/api/codedRefusals.ts`, whose vitest reads these constants from the engine and fails on one with no sentence.
+`POST /api/invoices/bulk/status` carries the code and `params` on the row's skip beside its English `reason` (`api/invoices._refused_skip`), as it does for every coded refusal a row meets (the approval gates, resubmit, the close rule of §357). The door judges every row first (`_bulk_status_refusal`), asks what the moved rows' checks need with nothing locked, judges again, then moves each row in a savepoint of its own (`_bulk_status_move`) and commits once (decisions §980). The web registry is `frontend/src/lib/api/codedRefusals.ts`, whose vitest reads these constants from the engine and fails on one with no sentence.
 
 ## Every invoice carries its workflow
 
