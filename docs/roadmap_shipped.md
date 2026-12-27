@@ -779,9 +779,9 @@ In-app communication between AP team and suppliers — no more email chains.
 Visual drag-and-drop workflow builder for non-technical users.
 
 - [x] Canvas UI — drag steps onto a flowchart
-- [x] Conditional branching — "if amount > $10K, route to CFO"
-- [x] Parallel paths — multiple approvers in parallel
-- [x] Custom step types — webhook, email notification, delay/wait
+- [x] Amount rules — "if amount > $10K, a CFO approves" (a limit on the approval step; condition steps never ran and are no longer offered, decisions §990)
+- [x] Several approvers — levels of the approval step (parallel steps were not enforced, decisions §944)
+- Webhook, email and delay steps were offered and never ran; withdrawn (decisions §990)
 - [x] Template library — pre-built workflows for common scenarios
 - [x] Version history — compare and rollback workflow changes
 - [x] Simulation mode — test a workflow with sample invoices before activating

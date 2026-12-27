@@ -90,9 +90,6 @@ const BASELINE: Record<string, number> = {
 	// different metrics is a different component, not a prop) — but it takes the
 	// palette tokens, so it is a keeper rather than a conversion target.
 	'lib/components/ui/ScreeningBadge.svelte': 3,
-	// TRUE/FALSE edge labels sized to sit on a canvas connector, where a status
-	// pill's metrics would swamp the node.
-	'lib/components/workflow-builder/WorkflowCanvas.svelte': 2,
 	// `.priors-badge` is an inline extraction-PROVENANCE annotation
 	// ("RAG·2·cache·3") sitting beside the vendor NAME in a fixed-width
 	// `overflow: hidden` cell — the `.you-badge` case again. A status pill's

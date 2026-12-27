@@ -149,6 +149,7 @@ export const messages = {
 	'refusal.workflowApprovalEnterAgain': "{problem} Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, exclua a fatura e insira-a novamente.",
 	'refusal.workflowSecondApprovalStep': "A etapa {step} é uma segunda etapa de aprovação e não é aplicada: as faturas seguem apenas a primeira, a etapa {first}. Remova a etapa {step} e adicione seus aprovadores como um nível da etapa {first} (Atribuição do aprovador: Cadeia).",
 	'refusal.workflowParallelApprovalStep': "Etapa {step}: uma etapa de aprovação paralela não é aplicada. Remova-a e adicione seus aprovadores como níveis da etapa de aprovação do fluxo de trabalho (Atribuição do aprovador: Cadeia).",
+	'refusal.workflowStepNotRun': "Etapa {step}: uma etapa de condição, webhook, e-mail ou espera não é executada nas faturas, portanto não é possível adicionar uma nova. Remova-a.",
 	'refusal.workflowApprovalReplaceSteps': "{problem} Esta fatura mantém as etapas com que foi inserida, então corrigir o fluxo de trabalho não as altera. Quando o fluxo de trabalho estiver correto, um administrador pode escolher “Substituir etapas de aprovação” nesta fatura.",
 	'refusal.approvalMaxUnusable': "A etapa de aprovação tem um valor máximo de fatura inutilizável.",
 	'refusal.stepsNotReplaceable': "As etapas de aprovação de uma fatura só são substituídas enquanto ela está em revisão e as próprias etapas não podem ser lidas.",

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { WorkflowStep } from '#lib/types/workflow.ts';
 	import { STEP_TYPE_LABELS } from '#lib/types/workflow.ts';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import { notRun } from '#lib/utils/workflowSteps.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 
 	type Props = {
@@ -95,6 +97,9 @@
 	<div class="node-info">
 		<div class="node-name">{step.name}</div>
 		<div class="node-type">{STEP_TYPE_LABELS[step.type]}</div>
+		{#if notRun(step)}
+			<Badge tone="warning" variant="not-run">{m('workflows.builder.notRun.badge')}</Badge>
+		{/if}
 	</div>
 
 	<div class="node-actions">

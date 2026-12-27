@@ -74,7 +74,7 @@
 	// reduced motion, a crawler and a failed bundle all read the real figure.
 	const stats = $derived([
 		{ value: '12', label: m('marketing.stats.rails') },
-		{ value: '9', label: m('marketing.stats.stepTypes') },
+		{ value: '3', label: m('marketing.stats.stepTypes') },
 		{ value: '6', label: m('marketing.stats.languages') },
 		{ value: m('marketing.stats.rebateValue'), label: m('marketing.stats.rebate') }
 	]);

@@ -5,6 +5,8 @@ is approved as before."""
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from app.models.workflow import WorkflowDefinition
@@ -185,7 +187,7 @@ async def test_the_dual_approval_template_takes_two_people(realdb):
 
 
 @pytest.mark.parametrize("config", [TWO, FAN])
-async def test_a_dry_run_says_which_approval_is_not_enforced(config):
-    result = await simulate(config, {})
+def test_a_dry_run_says_which_approval_is_not_enforced(config):
+    result = simulate(config, Decimal("1"))
     assert result["warnings"] == [p["message"] for p in gate_problems(config["steps"])]
     assert "not enforced" in result["warnings"][0]

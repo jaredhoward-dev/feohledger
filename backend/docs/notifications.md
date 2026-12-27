@@ -523,7 +523,7 @@ A send site has two ways in:
   `EmailMessage.locale`), indented `Label: value` lines become a set-off panel,
   four or more lines stay monospace, and each button's raw URL is repeated at the
   end for a client that won't follow it. Most senders — invites, password
-  resets, sign-in codes, scheduled reports, workflow email steps — take this
+  resets, sign-in codes, scheduled reports — take this
   path, and a new send site gets it for free.
 - **Hand-write the body** from the layout's blocks (`email_paragraph`,
   `email_button`, `email_note`, `email_credentials`, `email_fallback_link`), as
@@ -606,15 +606,13 @@ refresh it, and nothing fetches it at run time.
 | A supplier's name | `vendor_name_for_email`: every word kept, a web address in it defanged |
 | A white-label product name (From name, header, footer, `<title>`, default button) | `branding.brand_name_in_mail`: every word kept, a web address in it defanged (decisions §937, `docs/white-label.md` § Emails) |
 | A reason, or a reviewer's message to a supplier | `free_text_for_email` with `MAX_REASON_LENGTH`: every word kept |
-| A workflow email step's body, a scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
+| A scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
 
-The app shows typed text as typed, except the workflow simulation, whose email
-step previews the subject the mail would carry. So a `RenderedNotification` carries both
-copies: `title` / `body_text` are the in-app row (and the push line), and a sender
-of mail uses `mail_subject`, `mail_text` and `body_html`. The last two rows of the
-table are an admin's own words, filtered because their recipients can be anyone:
-`to_addresses` and a schedule's `recipients` are free-form addresses, and both
-carry what suppliers typed. A new mail that prints typed text any other way
+The app shows typed text as typed and a mail does not. So a
+`RenderedNotification` carries both copies: `title` / `body_text` are the in-app row (and the push line), and a sender
+of mail uses `mail_subject`, `mail_text` and `body_html`. The last row of the
+table is filtered because its recipients can be anyone: a schedule's
+`recipients` are free-form addresses, and the rows carry what suppliers typed. A new mail that prints typed text any other way
 fails `tests/test_email_names_static.py`, whose exemptions each state a reason;
 `tests/test_email_typed_text.py` builds the mails with hostile values.
 

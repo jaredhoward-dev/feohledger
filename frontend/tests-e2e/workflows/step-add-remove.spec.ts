@@ -3,6 +3,7 @@ import {
 	authedTenantHeaders,
 	deleteWorkflowsWhere,
 	expect,
+	tenantPsql,
 	test
 } from '../fixtures/helpers';
 
@@ -157,6 +158,55 @@ test.describe('/workflows/[id] add/remove steps', () => {
 
 			await page.reload();
 			await expect(page.locator('.canvas .node')).toHaveCount(1);
+		} finally {
+			await deleteWorkflow(page, id);
+		}
+	});
+
+	test('a stored step nothing runs is marked, saves as it is, and can be removed', async ({
+		page
+	}) => {
+		const id = await createWorkflow(page);
+
+		try {
+			// No door stores a new one (decisions §990), so this is written as a
+			// workflow saved before that holds it: a delay after the last step.
+			tenantPsql(
+				`UPDATE workflow_definitions SET steps_config = jsonb_set(steps_config::jsonb, '{steps}',
+				(steps_config::jsonb -> 'steps') || jsonb_build_array(jsonb_build_object(
+				'number', jsonb_array_length(steps_config::jsonb -> 'steps') + 1, 'type', 'delay',
+				'name', 'Old wait', 'enabled', true,
+				'config', jsonb_build_object('duration_seconds', 60, 'until_field', null))))
+				WHERE id = '${id}'`
+			);
+			await page.reload();
+			const nodes = page.locator('.canvas .node');
+			await expect(nodes.last()).toContainText('Old wait');
+			const count = await nodes.count();
+			await expect(nodes.last()).toContainText('Not run on invoices');
+			await expect(nodes.first()).not.toContainText('Not run on invoices');
+			const notice = page.getByTestId('workflow-not-run-notice');
+			await expect(notice).toBeVisible();
+
+			// Its stored settings are shown, with nothing to edit.
+			await nodes.last().click();
+			await expect(page.locator('.stored-settings')).toContainText('"duration_seconds": 60');
+
+			// Left alone it saves with the rest.
+			const save = page.locator('button.btn-save');
+			await page.locator('input.desc-input').fill('Edited');
+			await save.click();
+			await expect(save).toBeDisabled();
+			expect((await getWorkflow(page, id)).steps_config.steps.at(-1)?.type).toBe('delay');
+
+			await notice.getByRole('button', { name: 'Remove these steps' }).click();
+			await expect(nodes).toHaveCount(count - 1);
+			await expect(notice).toHaveCount(0);
+			await save.click();
+			await expect(save).toBeDisabled();
+			const types = (await getWorkflow(page, id)).steps_config.steps.map((s) => s.type);
+			expect(types).toHaveLength(count - 1);
+			expect(types).not.toContain('delay');
 		} finally {
 			await deleteWorkflow(page, id);
 		}

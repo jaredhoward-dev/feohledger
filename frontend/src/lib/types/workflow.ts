@@ -21,15 +21,15 @@ export const STEP_TYPE_LABELS: Record<WorkflowStepType, string> = {
 	delay: 'Delay',
 };
 
-export const STEP_TYPE_DESCRIPTIONS: Record<WorkflowStepType, string> = {
+/** The steps the builder offers: the ones that run on an invoice. A workflow
+ *  stored with another kind still opens, to be read and removed (decisions §944
+ *  for `parallel`, §990 for the rest). */
+export type OfferedStepType = 'extraction' | 'approval' | 'erp_export';
+
+export const STEP_TYPE_DESCRIPTIONS: Record<OfferedStepType, string> = {
 	extraction: 'AI-powered data extraction from uploaded invoices',
 	approval: 'Human review and approval of invoice data',
 	erp_export: 'Export approved invoices to your ERP system',
-	condition: 'Branch the workflow based on invoice attributes',
-	parallel: 'Fan out to several approver groups and join the results',
-	webhook: 'Call an external HTTP endpoint',
-	email: 'Send a notification email',
-	delay: 'Pause the workflow for a fixed duration',
 };
 
 export interface ExtractionStepConfig {
@@ -120,55 +120,9 @@ export interface ErpExportStepConfig {
 
 // ── Builder step types (stored in steps_config JSONB, no enum migration) ──
 
-export type ConditionField =
-	| 'amount'
-	| 'currency'
-	| 'vendor_id'
-	| 'gl_account'
-	| 'cost_center'
-	| 'department';
-
-export type ConditionOperator =
-	| 'gt'
-	| 'gte'
-	| 'lt'
-	| 'lte'
-	| 'eq'
-	| 'ne'
-	| 'in'
-	| 'not_in'
-	| 'starts_with';
-
-export const CONDITION_FIELD_LABELS: Record<ConditionField, string> = {
-	amount: 'Amount',
-	currency: 'Currency',
-	vendor_id: 'Vendor',
-	gl_account: 'GL account',
-	cost_center: 'Cost center',
-	department: 'Department',
-};
-
-export const CONDITION_OPERATOR_LABELS: Record<ConditionOperator, string> = {
-	gt: 'greater than',
-	gte: 'greater than or equal',
-	lt: 'less than',
-	lte: 'less than or equal',
-	eq: 'equals',
-	ne: 'does not equal',
-	in: 'is one of',
-	not_in: 'is not one of',
-	starts_with: 'starts with',
-};
-
-export interface ConditionRule {
-	field: ConditionField;
-	operator: ConditionOperator;
-	value: number | string | string[];
-}
-
+/** Only what the builder still touches: renumbering steps keeps a stored
+ *  condition's targets on the same steps. */
 export interface ConditionStepConfig {
-	rules: ConditionRule[];
-	match: 'all' | 'any';
 	on_true_goto: number | null;
 	on_false_goto: number | null;
 }
@@ -184,39 +138,13 @@ export interface ParallelStepConfig {
 	min_approvals: number | null;
 }
 
-export type WebhookMethod = 'POST' | 'GET' | 'PUT';
-
-export interface WebhookStepConfig {
-	url: string;
-	method: WebhookMethod;
-	headers: Record<string, string>;
-	body_template: string | null;
-	timeout_seconds: number;
-}
-
-export type EmailRecipientKind = 'approver' | 'vendor' | 'custom';
-
-export interface EmailStepConfig {
-	to: EmailRecipientKind;
-	to_addresses: string[];
-	subject: string;
-	body_template: string;
-}
-
-export interface DelayStepConfig {
-	duration_seconds: number;
-	until_field: string | null;
-}
-
 export type StepConfig =
 	| ExtractionStepConfig
 	| ApprovalStepConfig
 	| ErpExportStepConfig
 	| ConditionStepConfig
 	| ParallelStepConfig
-	| WebhookStepConfig
-	| EmailStepConfig
-	| DelayStepConfig;
+	| Record<string, unknown>;
 
 export interface WorkflowStep {
 	number: number;
@@ -274,48 +202,10 @@ export const DEFAULT_ERP_CONFIG: ErpExportStepConfig = {
 	include_attachments: false,
 };
 
-export const DEFAULT_CONDITION_CONFIG: ConditionStepConfig = {
-	rules: [{ field: 'amount', operator: 'gt', value: 0 }],
-	match: 'all',
-	on_true_goto: null,
-	on_false_goto: null,
-};
-
-export const DEFAULT_PARALLEL_CONFIG: ParallelStepConfig = {
-	branches: [{ name: 'Branch 1', approver_ids: [] }],
-	join: 'all',
-	min_approvals: null,
-};
-
-export const DEFAULT_WEBHOOK_CONFIG: WebhookStepConfig = {
-	url: '',
-	method: 'POST',
-	headers: {},
-	body_template: null,
-	timeout_seconds: 30,
-};
-
-export const DEFAULT_EMAIL_CONFIG: EmailStepConfig = {
-	to: 'approver',
-	to_addresses: [],
-	subject: '',
-	body_template: '',
-};
-
-export const DEFAULT_DELAY_CONFIG: DelayStepConfig = {
-	duration_seconds: 3600,
-	until_field: null,
-};
-
-export const DEFAULT_STEP_CONFIGS: Record<WorkflowStepType, () => StepConfig> = {
+export const DEFAULT_STEP_CONFIGS: Record<OfferedStepType, () => StepConfig> = {
 	extraction: () => ({ ...DEFAULT_EXTRACTION_CONFIG }),
 	approval: () => ({ ...DEFAULT_APPROVAL_CONFIG, approver_ids: [], approval_chain: [] }),
 	erp_export: () => ({ ...DEFAULT_ERP_CONFIG }),
-	condition: () => structuredClone(DEFAULT_CONDITION_CONFIG),
-	parallel: () => structuredClone(DEFAULT_PARALLEL_CONFIG),
-	webhook: () => structuredClone(DEFAULT_WEBHOOK_CONFIG),
-	email: () => structuredClone(DEFAULT_EMAIL_CONFIG),
-	delay: () => structuredClone(DEFAULT_DELAY_CONFIG),
 };
 
 // ── Management interfaces (templates, versioning, simulation, import/export) ──
@@ -361,10 +251,6 @@ export interface SimInvoice {
 	 */
 	amount: MoneyString;
 	currency: string;
-	vendor_id: string | null;
-	gl_account: string | null;
-	cost_center: string | null;
-	department: string | null;
 }
 
 export interface SimulationPathEntry {

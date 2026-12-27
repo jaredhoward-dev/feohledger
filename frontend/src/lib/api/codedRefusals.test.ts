@@ -818,8 +818,10 @@ describe('codedRefusalText', () => {
 		}
 	});
 
-	it('states a parallel approval step nobody would be asked for (decisions §944)', () => {
-		const code = 'workflow_parallel_approval_step';
+	it.each([
+		'workflow_parallel_approval_step', // decisions §944
+		'workflow_step_not_run' // decisions §990
+	])('names the step %s is about, in all six locales', (code) => {
 		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
 			const text = codedRefusalText(code, { step: 7 }, translator(catalogue as typeof en, loc));
 			expect(text, loc).toContain('7');

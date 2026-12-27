@@ -385,6 +385,19 @@ names each such step above the canvas and does not send a save until it is
 removed. If it was active it stays active, and an invoice on it keeps being
 approved by its first approval step alone.
 
+**A step nothing runs is not taken anew** (decisions §990,
+`services/workflow_unrun_steps.py`). A `condition`, `webhook`, `email` or
+`delay` step does nothing on an invoice, so adding one answers 422
+`workflow_step_not_run` (`params.step`) on create, edit, import (`errors` lists
+every one), and when an experiment is created or edited. "Adding" is counted by
+kind against what is stored: the workflow's own steps for an edit and for a new
+experiment's arms, the experiment's arms for an edit of one. So a stored step can
+be moved, renamed, edited, switched off or saved as it is. Stored steps are never
+refused: a workflow holding one switches on, starts as an experiment, takes the
+adaptive threshold and is restored from a version as before. The editor marks
+each one "Not run on invoices", shows its settings without editing them, and
+offers to remove them all.
+
 **Levels nobody could complete are refused at the same doors** (decisions §921,
 `services/workflow_signability.py`). Every value can be sound and the chain
 still impossible. Refused, with `params.step`, for a `chain` step:
@@ -1180,7 +1193,8 @@ step type the platform recognises, and for what may be done with each:
 | Name | Meaning |
 |------|---------|
 | `CANONICAL_STEP_TYPES` | The four pipeline steps that drive the invoice state machine. **Order is load-bearing** — a `WorkflowStep.step_number` is this tuple's 1-based index, and `complete_current_step` finds the open step by ordering on that number. Nothing may be appended, reordered, or removed without migrating the rows already carrying those numbers. |
-| `BUILDER_STEP_TYPES` | The five no-code builder types below. Orchestration config only: they have **no** step number and are never persisted as a `WorkflowStep`. |
+| `BUILDER_STEP_TYPES` | The five no-code builder types below. Nothing runs them: they have **no** step number and are never persisted as a `WorkflowStep`. |
+| `UNRUN_STEP_TYPES` | Four of those five, all but `parallel`: no door takes a new one (decisions §990). |
 | `KNOWN_STEP_TYPES` | The union — everything a persisted `steps_config` may legally name. |
 | `STEP_TYPE_ALIASES` | The three legacy names, resolved before persisting so a query filtering on `"approval"` can never miss an alias-named row. |
 | `is_known_step_type()` | The gate the definition-save chokepoint runs. |
@@ -1274,29 +1288,30 @@ At most one `is_default = true` definition may exist per `(organization_id, enti
 
 ## No-Code Builder step types
 
-The visual **No-Code Workflow Builder** lets an admin compose a workflow out of
-the four canonical pipeline steps above plus five NEW builder step types. They are
-stored in the **same** `steps_config` JSONB (`{ "steps": [ <step>, ... ] }`) — no
-enum migration is needed. Each step keeps the standard shape:
+The visual **No-Code Workflow Builder** offers the three steps an admin
+configures: extraction, approval and ERP export. Five more types are stored in
+the **same** `steps_config` JSONB (`{ "steps": [ <step>, ... ] }`), in workflows
+saved while the builder still offered them. Each step has the standard shape:
 
 ```json
 { "number": 1, "type": "<type>", "name": "...", "enabled": true, "config": { ... } }
 ```
 
-The builder types **orchestrate and branch**; they do **not** alter the invoice
-state machine (`VALID_TRANSITIONS` is unchanged). The engine recognises them via
-`workflow_engine.KNOWN_STEP_TYPES` / `is_known_step_type()` so a definition that
-contains them is accepted rather than rejected. All builder logic lives in
-`services/workflow_builder.py` and is consumed by the simulation service and the
-import/create validation path.
+**No code runs any of the five on an invoice**, and they do not alter the state
+machine. The engine recognises them (`is_known_step_type()`), so a definition
+that holds one is used as if the step were not there.
 
-| Type | What it does |
-|------|--------------|
-| `condition` | Branch the path on invoice field rules — jump (`goto`) to another step or fall through. |
-| `parallel` | Fan an approval out to multiple branches. **Not enforced, so refused at every save** (decisions §944) and not in the step library: use approval levels. Only a workflow stored before can hold one. |
-| `webhook` | Call an external URL. **Recorded-not-sent by default** (local-first). |
-| `email` | Send a notification through the existing email adapter (`console` default). |
-| `delay` | Wait for a duration / until an invoice date field. **Never sleeps** — records intent. |
+| Type | What it says | What happens |
+|------|--------------|--------------|
+| `condition` | Go to another step, by a rule on the invoice. | Nothing: no step is skipped, so approval is still asked for. For small invoices use the approval step's `auto_approve_below`; for large ones, `require_cfo_above` or a chain level's amounts. |
+| `parallel` | Fan an approval out to several groups. | Nobody is asked. Refused at every save (decisions §944): use approval levels. |
+| `webhook` | Call an external URL. | Nothing is sent. The workspace's outbound webhooks (`/admin/webhooks`) report invoice events. |
+| `email` | Send an email. | Nothing is sent. |
+| `delay` | Wait. | Nothing waits. |
+
+A new one of these is refused (above, decisions §944 and §990). The shape of a
+stored one's config is still checked when it is saved
+(`workflow_builder.validate_builder_steps`), as it always was.
 
 ### Config shapes
 
@@ -1330,66 +1345,27 @@ import/create validation path.
   { "duration_seconds": 3600, "until_field": "due_date|null" }
   ```
 
-### Condition goto / branching semantics
+A `goto` must name a step in the workflow. The editor keeps it on the same step
+when steps are renumbered, and clears it when that step is removed.
 
-`evaluate_condition(config, ctx)` evaluates every rule against the invoice
-context, then combines them with `match`:
+### The dry run
 
-- `match: "all"` (default) — every rule must pass (a rule-less condition is
-  vacuously **true**).
-- `match: "any"` — at least one rule must pass (a rule-less condition is
-  vacuously **false**).
+`POST /api/workflows/{id}/simulate` says what the engine would do with an invoice
+of an amount, and nothing it would not (`services/workflow_simulation.py`,
+decisions §990). It changes nothing and sends nothing.
 
-`amount` rules compare on `Decimal` (so `"100"` equals `100.00`); every other
-field compares as a string. Numeric operators (`gt`/`gte`/`lt`/`lte`) always
-coerce both sides to `Decimal`. The result carries the resolved branch target:
-`goto = on_true_goto` when matched, else `on_false_goto`. A `null` goto means
-"fall through to the next step." `validate_builder_steps` rejects a `goto` that
-points at a step number not present in the workflow.
-
-### Parallel join semantics
-
-`resolve_parallel(config)` turns the join rule into a concrete `required`
-approval count:
-
-- `join: "all"` → every branch must approve (`required == len(branches)`).
-- `join: "any"` → one approval clears the join (`required == 1`).
-- `min_approvals` (when set) overrides the join, clamped to `[1, len(branches)]`.
-
-The returned dict — `{branches, join, min_approvals, required}` — is what the
-simulation describes. Nothing at runtime collects a branch's approvals, which is
-why no save takes a `parallel` step (decisions §944); a dry run of a stored one
-says so in `warnings`.
-
-### Local-first executor behavior
-
-`execute_custom_step(step, ctx, *, dry_run=False)` runs the `webhook` / `email` /
-`delay` steps and returns `{"type", "status": "ok"|"skipped"|"error", "detail"}`.
-**`dry_run=True` (simulation) has zero side effects.** Per rail 7 (local-first),
-every executor runs on a dev laptop with no cloud and no network:
-
-- **webhook** — defaults to a no-network **recorded** result; the actual HTTP
-  send belongs to deployed orchestration. Even when `config.enabled` is set, the
-  engine records intent rather than calling out from the dev/simulation path. A
-  missing `url` returns `status: "error"`.
-- **email** — sends via the existing email adapter (`console` by default). A link
-  in the rendered subject or body is defanged (`https[://]pay[.]example`), since
-  `to_addresses` may name anyone and `{vendor_name}` is a supplier's text
-  (decisions §882). The simulation shows the subject the mail would carry, so the
-  admin sees the brackets before anyone else does.
-  `to: "custom"` with no addresses returns `skipped`; `approver`/`vendor`
-  recipients are resolved by the caller at runtime (the engine records the kind
-  only, never an address — PII-free). Adapter failures degrade to `error`,
-  never raise.
-- **delay** — **never sleeps**; it records the intended wait (`duration_seconds`
-  or `until_field`). A deployed scheduler consumes the intent; dev + simulation
-  proceed immediately.
-
-`condition` and `parallel` are **not** executed through `execute_custom_step` —
-they branch the path, so they're resolved via `evaluate_condition` /
-`resolve_parallel` instead. `build_invoice_context(invoice)` maps an Invoice ORM
-object (or a plain dict / SimInvoice) to the evaluation context, keeping `amount`
-as a `Decimal` (never float).
+- Each step is listed in order. One the engine does not run is `not_run`: the five
+  types above, and a step after the first of its kind.
+- The approval step is answered by `extraction.decide_auto_approve`, the rule the
+  engine asks, on the amount in the reporting currency: `auto_approved` under
+  `auto_approve_below` when no CFO or maximum amount stops it, else
+  `approval_required`.
+- A real invoice uses the rate locked on it. A sample in another currency has
+  none, so the limit is not applied and `warnings` says so.
+- Not asked, because each depends on more than the steps and an amount: the
+  confidence trigger, segregation of duties, an open PO or quality hold, and the
+  same vendor's other recent invoices. Any of them can still send an invoice shown
+  as `auto_approved` to a person.
 
 ### WorkflowInstance
 

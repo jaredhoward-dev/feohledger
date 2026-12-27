@@ -331,8 +331,9 @@ def test_experiment_create_rejects_dangling_condition_goto():
 
 
 def test_experiment_create_accepts_builder_step_types():
-    """The builder types are legitimate in a variant — only UNKNOWN types are
-    refused, so the gate must not narrow what an experiment may test."""
+    """The schema knows the builder types: an arm copied from a workflow stored
+    with one keeps it. Whether it is a new one is the endpoint's to ask, which
+    can see the workflow (`test_workflow_unrun_steps`, decisions §990)."""
     from app.schemas.workflow_experiments import ExperimentCreate
 
     exp = ExperimentCreate(

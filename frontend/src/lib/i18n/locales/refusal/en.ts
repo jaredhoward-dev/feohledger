@@ -146,6 +146,7 @@ export const enRefusal = {
 	'refusal.workflowApprovalEnterAgain': "{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, delete the invoice and enter it again.",
 	'refusal.workflowSecondApprovalStep': "Step {step} is a second approval step and is not enforced: invoices follow only the first, step {first}. Remove step {step}, and add its approvers as a level of step {first} (Approver Assignment: Chain).",
 	'refusal.workflowParallelApprovalStep': "Step {step}: a parallel approval step is not enforced. Remove it, and add its approvers as levels of the workflow’s approval step (Approver Assignment: Chain).",
+	'refusal.workflowStepNotRun': "Step {step}: a condition, webhook, email or delay step is not run on invoices, so a new one cannot be added. Remove it.",
 	'refusal.workflowApprovalReplaceSteps': "{problem} This invoice keeps the steps it was entered with, so correcting the workflow doesn't change them. Once the workflow is right, an admin can choose Replace Approval Steps on this invoice.",
 	'refusal.approvalMaxUnusable': "The approval step has an unusable maximum invoice amount.",
 	'refusal.stepsNotReplaceable': "An invoice's approval steps are replaced only while it is in review and its own steps can't be read.",

@@ -64,6 +64,7 @@ from app.services.workflow_experiments import (
     compute_experiment_results,
 )
 from app.services.workflow_signability import refuse_unsignable_levels
+from app.services.workflow_unrun_steps import refuse_added_unrun_steps
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -353,6 +354,9 @@ async def create_experiment(
     ).scalar_one_or_none()
     if defn is None:
         raise HTTPException(status_code=404, detail="Workflow definition not found.")
+    # An arm starts as a copy of the workflow's steps, so it may keep what they have.
+    for arm in (body.config_a, body.config_b):
+        refuse_added_unrun_steps(arm, defn.steps_config)
 
     exp = WorkflowExperiment(
         organization_id=user.workspace_id,
@@ -447,6 +451,8 @@ async def update_experiment(
                 status_code=422,
                 detail=f"primary_metric must be one of {sorted(PRIMARY_METRICS)}.",
             )
+        for arm in (body.config_a, body.config_b):
+            refuse_added_unrun_steps(arm, exp.config_a, exp.config_b)
         approvers.refuse_added([body.config_a, body.config_b], before=[exp.config_a, exp.config_b])
         # Applied and named only when the value differs from the stored one — a
         # field merely present in the body is not a change (#575).
