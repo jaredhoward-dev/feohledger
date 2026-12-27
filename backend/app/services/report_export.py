@@ -25,10 +25,11 @@ import csv
 import io
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.branding import BrandContext
 from app.utils.dates import utc_today
+from app.utils.minor_units import MONEY_COLUMN_SCALE, input_step
 
 
 def brand_provenance_header(
@@ -140,10 +141,24 @@ def _writer(headers: list[str]) -> tuple[io.StringIO, _SafeCsvWriter]:
     return buf, w
 
 
-def _fmt_money(x) -> str:
-    if x is None:
-        return ""
-    return f"{Decimal(str(x)).quantize(Decimal('0.01'))}"
+def money_text(value, currency: str | None = None) -> str:
+    """A money figure as an exact string, on the grid of the currency it is in:
+    three places for a dinar, two for every other (`minor_units.input_step`,
+    decisions §1022).
+
+    With no currency (a row that records none, or a total its builder already
+    rounded) the figure is written as it is: two places, and the third only
+    when it carries one, so a fils is never dropped for want of a code."""
+    figure = Decimal(str(value))
+    rounded = figure.quantize(input_step(currency), rounding=ROUND_HALF_UP)
+    if not currency and rounded != figure:
+        rounded = figure.quantize(Decimal(1).scaleb(-MONEY_COLUMN_SCALE), rounding=ROUND_HALF_UP)
+    return str(rounded)
+
+
+def _fmt_money(x, currency: str | None = None) -> str:
+    """:func:`money_text`, with a blank cell for a missing figure."""
+    return "" if x is None else money_text(x, currency)
 
 
 def _fmt_date(x) -> str:
@@ -181,7 +196,7 @@ def export_invoice_register(invoices: Iterable) -> str:
                 str(getattr(inv, "id", "")),
                 getattr(inv, "invoice_number", "") or "",
                 getattr(inv, "vendor_name", "") or "",
-                _fmt_money(getattr(inv, "amount", None)),
+                _fmt_money(getattr(inv, "amount", None), getattr(inv, "currency", None)),
                 # Blank when the invoice records no currency: never a guessed USD.
                 getattr(inv, "currency", "") or "",
                 status or "",
@@ -306,7 +321,7 @@ def export_payment_register(payments_with_invoice: Iterable) -> str:
                 str(getattr(payment, "invoice_id", "")),
                 getattr(invoice, "invoice_number", "") if invoice else "",
                 getattr(invoice, "vendor_name", "") if invoice else "",
-                _fmt_money(getattr(payment, "amount", None)),
+                _fmt_money(getattr(payment, "amount", None), getattr(invoice, "currency", None)),
                 getattr(invoice, "currency", "USD") if invoice else "USD",
                 getattr(payment, "method", "") or "",
                 getattr(payment, "status", "") or "",
@@ -358,12 +373,12 @@ def export_aging_snapshot(aging_buckets: dict, *, snapshot_date: date | None = N
     w.writerow(
         [
             _fmt_date(snapshot_date or utc_today()),
-            _fmt_money(current),
-            _fmt_money(d30),
-            _fmt_money(d60),
-            _fmt_money(d90),
-            _fmt_money(d90plus),
-            _fmt_money(total),
+            _fmt_money(current, reporting_currency),
+            _fmt_money(d30, reporting_currency),
+            _fmt_money(d60, reporting_currency),
+            _fmt_money(d90, reporting_currency),
+            _fmt_money(d90plus, reporting_currency),
+            _fmt_money(total, reporting_currency),
             reporting_currency,
             unconverted,
         ]
@@ -460,7 +475,7 @@ def export_expense_register(rows: Iterable) -> str:
                 _fmt_date(getattr(e, "expense_date", None)),
                 getattr(e, "merchant", "") or "",
                 getattr(e, "category", "") or "",
-                _fmt_money(getattr(e, "amount", None)),
+                _fmt_money(getattr(e, "amount", None), getattr(e, "currency", None)),
                 getattr(e, "currency", "") or "USD",
                 gl_code or "",
                 payment_method or "",

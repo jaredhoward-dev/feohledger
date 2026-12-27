@@ -954,3 +954,55 @@ async def test_date_bucket_on_a_real_date_column_is_unshifted(realdb):
         result = await run_report(s, spec, entity_id=None)
         await s.rollback()
     assert result["rows"] == [{"invoice_date": "2026-03-01", "id_count": 1}]
+
+
+# --------------------------------------------------------------------------- #
+# A money figure keeps its currency's places
+# --------------------------------------------------------------------------- #
+async def test_money_measures_are_on_their_rows_currency_grid(realdb):
+    """Each row names its currency, so a dinar row reads in fils and a dollar
+    row in cents. Every figure used to be cut to the cent (decisions §1022)."""
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        for amount, currency in (
+            ("10.005", "KWD"),
+            ("20.010", "KWD"),
+            ("10.01", "USD"),
+            ("10.02", "USD"),
+        ):
+            s.add(
+                Invoice(
+                    organization_id=realdb.info("a").org_id,
+                    invoice_number=f"GRID-{uuid.uuid4().hex[:8]}",
+                    vendor_name="Gulf Trading",
+                    amount=Decimal(amount),
+                    currency=currency,
+                    status=InvoiceStatus.approved,
+                    invoice_date=_TODAY,
+                )
+            )
+        await s.commit()
+
+    async with realdb.client(key="a", role="cfo") as c:
+        resp = await c.post(
+            "/api/reports/run",
+            json={
+                "data_source": "invoices",
+                "dimensions": [{"key": "vendor_name"}],
+                "measures": [{"key": "amount", "agg": agg} for agg in ("sum", "avg", "min", "max")]
+                + [{"key": "tax_amount", "agg": "sum"}],
+            },
+        )
+    assert resp.status_code == 200, resp.text
+    rows = {r["currency"]: r for r in resp.json()["rows"]}
+    assert {k: v for k, v in rows["KWD"].items() if k.startswith(("amount", "tax"))} == {
+        "amount_sum": "30.015",
+        # 15.0075, half-up onto the fils.
+        "amount_avg": "15.008",
+        "amount_min": "10.005",
+        "amount_max": "20.010",
+        "tax_amount_sum": "0.000",
+    }
+    assert rows["USD"]["amount_sum"] == "20.03"
+    # 10.015, half-up onto the cent.
+    assert rows["USD"]["amount_avg"] == "10.02"

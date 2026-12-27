@@ -245,6 +245,73 @@ def test_invoice_register_missing_fields_emit_empty_not_none():
 
 
 # ---------------------------------------------------------------------------
+# Money keeps its currency's places (decisions §1022)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("amount", "currency", "cell"),
+    [
+        ("12.345", "KWD", "12.345"),
+        ("12.500", "KWD", "12.500"),
+        ("12.340", "USD", "12.34"),
+        ("1000.000", "JPY", "1000.00"),
+        # No currency recorded: the stored figure, never a rounded one.
+        ("12.345", None, "12.345"),
+        ("12.340", None, "12.34"),
+    ],
+)
+def test_registers_export_an_amount_on_its_own_currencys_grid(amount, currency, cell):
+    """A dinar has three decimals and the column stores them; the registers cut
+    every amount to the cent, so the file did not add up to the ledger."""
+    invoice = SimpleNamespace(amount=Decimal(amount), currency=currency)
+    payment = SimpleNamespace(amount=Decimal(amount))
+    expense = SimpleNamespace(
+        amount=Decimal(amount), currency=currency, expense_date=date(2026, 5, 1)
+    )
+
+    invoices = _read(export_invoice_register([invoice]))
+    payments = _read(export_payment_register([(payment, invoice)]))
+    expenses = _read(EXPORTERS["expense_register"]([(expense, None, None)]))
+    assert [r[1][r[0].index("amount")] for r in (invoices, payments, expenses)] == [cell] * 3
+
+
+def test_reporting_currency_reports_keep_the_fils():
+    """The three reports in the reporting currency arrive already on its grid
+    (decisions §837, §840); the file must not cut them again."""
+    from app.services.currency_conversion import VendorSpendEntry
+
+    spend = _read(
+        export_vendor_spend(
+            [
+                VendorSpendEntry(
+                    vendor="Gulf", amount=Decimal("300.125"), invoice_count=1, currencies=["KWD"]
+                )
+            ]
+        )
+    )
+    assert spend[1][2] == "300.125"
+
+    forecast = _read(
+        export_cashflow_forecast([{"period": "2026-06", "scheduled_amount": Decimal("10.005")}])
+    )
+    assert forecast[1][3] == "10.005"
+
+    aging = _read(
+        export_aging_snapshot(
+            {
+                "current": Decimal("1.005"),
+                "days_30": Decimal("2.500"),
+                "reporting_currency": "KWD",
+                "unconverted_count": 0,
+            }
+        )
+    )
+    assert aging[1][1:3] == ["1.005", "2.500"]
+    assert aging[1][6] == "3.505"
+
+
+# ---------------------------------------------------------------------------
 # vendor_spend
 # ---------------------------------------------------------------------------
 
