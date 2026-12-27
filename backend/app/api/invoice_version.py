@@ -60,6 +60,28 @@ def matches_loaded_version(invoice: Invoice, expected: datetime) -> bool:
     return expected == invoice.updated_at
 
 
+class ApprovedVersion:
+    """The version of the invoice one approve request signs.
+
+    The client's token when it sent one, otherwise what the first attempt read
+    under its lock. An approval with corrections can stop to ask outside with
+    the row unlocked and then run again (decisions §994); whatever changed the
+    invoice meanwhile, this approver has not seen, so the rerun is refused."""
+
+    def __init__(self, expected: datetime | None) -> None:
+        self._expected = expected
+
+    def hold(self, invoice: Invoice) -> None:
+        """409 unless ``invoice``, just read under its lock, is that version."""
+        if self._expected is None:
+            self._expected = invoice.updated_at
+        elif not matches_loaded_version(invoice, self._expected):
+            raise HTTPException(
+                status_code=409,
+                detail=coded_refusal(INVOICE_STALE_APPROVAL, STALE_APPROVAL_MESSAGE),
+            )
+
+
 class ReviewStateSeen:
     """The status and review round a door's first attempt acted on.
 

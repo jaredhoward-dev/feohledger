@@ -135,15 +135,16 @@ outside answer is missing: see the next section.
 A run holds the invoice's live payments, the invoice and the exception row from
 its first statement to its commit. Three answers can come from an outside
 service: an exchange rate, the opt-in `llm_anomaly` rule's verdict, and the
-optional wording of the rationale. The wording, for every agent, and the checks
-of `missing_po_v1` and `multi_po_split_v1` are asked for with nothing held
-(`docs/decisions.md` §982, extending §934; the other two agents are below):
+optional wording of the rationale. All three are asked for with nothing held,
+for every agent (`docs/decisions.md` §982 and §994, extending §934):
 
 1. The resolver raises when it lacks an answer. `missing_po_v1` and
    `multi_po_split_v1` do so at `outside_answers.settle`: after the link is made
    (it can set the vendor, and with it what the model is shown), after their own
    refusals and a first check that the link matches cleanly, and before anything
-   is audited. `build_rationale` raises `RationaleNeeded` from `evaluate`.
+   is audited. `amount_mismatch_v1` and `gl_coding_v1` approve with a
+   correction and raise at the `settle` inside `review.approve_invoice`, once
+   the correction is applied. `build_rationale` raises `RationaleNeeded` from `evaluate`.
 2. `run_agent` rolls the **whole transaction** back. A savepoint would keep the
    locks. It is safe because the route has written nothing before the run.
 3. It asks with no transaction open, then starts again from the locks. The
@@ -156,10 +157,10 @@ still keeps changing, or a question cannot be put at all, the run escalates; it 
 unchecked and never answers 503. A wording already asked for is reused by the
 later attempts, and after 3 different wordings the template is used.
 
-**Not covered:** `amount_mismatch_v1` and `gl_coding_v1` approve with
-corrections, and `review.approve_invoice` re-checks those itself, still asking
-for the rate and the verdict inline, under the locks (`docs/followups.md`). A new resolver that calls `refresh_warnings` takes
-`ahead`, calls `settle`, and passes its result on.
+A new resolver that calls `refresh_warnings` takes `ahead`, calls `settle`, and
+passes its result on. One that approves with `corrections` passes `ahead` to
+`review.approve_invoice` instead; left out, the run raises rather than calling
+anything under its locks.
 
 ### Every refusal ends in a decision row
 

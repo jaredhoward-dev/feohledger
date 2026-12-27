@@ -381,6 +381,9 @@ class GLCodingResolver(ExceptionResolver):
             # defaults — same value every HTTP approval door threads in.
             org_settings=org_settings,
             corrections=corrections,
+            # A missing one ends this attempt; the coordinator asks with nothing
+            # held and runs again (decisions §994).
+            ahead=ahead,
         )
         # Re-point the caller's reference (coordinator commits).
         invoice.gl_account = locked.gl_account

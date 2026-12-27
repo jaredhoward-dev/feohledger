@@ -1,8 +1,10 @@
 """No outside call while an exception agent holds a lock (decisions §982).
 
 The ``missing_po`` and ``multi_po_split`` resolvers link an invoice to its
-purchase order(s) and re-check it, which can need an exchange rate and the LLM
-anomaly rule's answer; the rationale's optional wording is a model call too.
+purchase order(s) and re-check it, and ``amount_mismatch`` and ``gl_coding``
+approve with a correction, which re-checks it too (§994). That can need an
+exchange rate and the LLM anomaly rule's answer; the rationale's optional
+wording is a model call too.
 The coordinator holds the payments', the invoice's and the exception's locks
 throughout, so it ends its transaction, asks, and judges again from the top.
 Real Postgres; the provider and the model are fakes that can look at, and
@@ -24,6 +26,7 @@ from app.config import settings
 from app.models.agent_decision import AgentDecision
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
+from app.models.gl_account import GLAccount
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
 from app.models.procurement import GoodsReceipt, GRLineItem, POLineItem, PurchaseOrder
@@ -503,3 +506,185 @@ async def test_a_rationale_whose_settings_cannot_be_read_uses_the_template(monke
         question = llm_rationale.RationaleQuestion(uuid.uuid4(), "The template.", "{}")
         await asked.ask(question, org_settings={})
         assert asked.answers == {question: "The template."}
+
+
+# ---------------------------------------------------------------------------
+# The agents that approve with a correction (decisions §994): the ask is inside
+# `review.approve_invoice`, which raises through the resolver's savepoint.
+# ---------------------------------------------------------------------------
+
+correcting = pytest.mark.parametrize("agent", ["amount_mismatch_v1", "gl_coding_v1"])
+
+
+async def _correctable(realdb, agent, *, currency="EUR", uploader=None):
+    """An invoice one correction from approval: 10.00 over its purchase order,
+    or without the GL code its vendor's approved bills carry."""
+    mk, org_id = realdb.sessionmaker("a"), realdb.info("a").org_id
+    over_po = agent == "amount_mismatch_v1"
+    async with mk() as s:
+        entity_id = (
+            await s.execute(select(Entity.id).where(Entity.is_default.is_(True)).limit(1))
+        ).scalar_one()
+        vendor = Vendor(organization_id=org_id, name="Outside Agents Co", entity_id=entity_id)
+        s.add_all([vendor, GLAccount(organization_id=org_id, code="6100", name="Hosting")])
+        await s.flush()
+
+        def bill(**fields):
+            return Invoice(
+                organization_id=org_id,
+                entity_id=entity_id,
+                vendor_name="Outside Agents Co",
+                vendor_id=vendor.id,
+                currency=currency,
+                **fields,
+            )
+
+        if over_po:
+            s.add(
+                PurchaseOrder(
+                    organization_id=org_id,
+                    entity_id=entity_id,
+                    po_number="PO-OUT-0",
+                    vendor_id=vendor.id,
+                    total=Decimal("1000.00"),
+                    currency=currency,
+                    status="open",
+                )
+            )
+        invoice = bill(
+            invoice_number="OUT-1",
+            amount=Decimal("1010.00"),
+            invoice_date=date.today(),
+            status=InvoiceStatus.ready_for_review,
+            po_number="PO-OUT-0" if over_po else None,
+            uploaded_by_id=uploader,
+        )
+        s.add_all(
+            bill(
+                invoice_number=f"OLD-{i}",
+                amount=Decimal("512.34") + i,
+                gl_account="6100",
+                status=InvoiceStatus.approved,
+            )
+            for i in range(12)
+        )
+        s.add(invoice)
+        await s.flush()
+        await create_workflow_instance(s, invoice)
+        exc = APException(
+            organization_id=org_id,
+            invoice_id=invoice.id,
+            exception_type="po_mismatch" if over_po else "missing_data",
+            severity="error",
+            description="One correction away",
+            status="open",
+        )
+        s.add(exc)
+        await s.commit()
+        return mk, invoice.id, exc.id
+
+
+def _assert_not_corrected(invoice, exc, decisions, actions):
+    assert (invoice.status, invoice.gl_account) == (InvoiceStatus.ready_for_review, None)
+    assert invoice.approved_by is None
+    assert exc.status == "escalated"
+    assert [d.action_taken for d in decisions] == ["escalated"]
+    assert "invoice.approved" not in actions
+
+
+@correcting
+async def test_nothing_is_held_while_a_correcting_agent_asks(realdb, monkeypatch, agent):
+    mk, invoice_id, exc_id = await _correctable(realdb, agent)
+    free: list[str] = []
+    sent: list[str] = []
+    from app.services import audit
+
+    log_action = audit.log_action
+
+    async def _log(db, **kwargs):
+        sent.append(kwargs["action"])
+        return await log_action(db, **kwargs)
+
+    monkeypatch.setattr(audit, "log_action", _log)
+
+    async def probe(name):
+        await _assert_nothing_held(mk, invoice_id, exc_id)
+        assert sent == []
+        free.append(name)
+
+    asked = _provider(monkeypatch, during=lambda _n: probe("rate"))
+    fake = _model(monkeypatch, FLAGGED, during=lambda _n: probe("model"))
+    decision = await _run(realdb, mk, exc_id, _settings())
+    assert (decision.action_taken, decision.agent_type) == ("auto_resolved", agent)
+    assert free == ["rate", "model"]
+    assert asked == [("EUR", "USD")]
+    assert len(fake.calls) == 1
+
+    invoice, exc, decisions, actions = await _state(mk, invoice_id, exc_id)
+    over_po = agent == "amount_mismatch_v1"
+    assert invoice.status == InvoiceStatus.approved
+    assert invoice.amount == Decimal("1000.00" if over_po else "1010.00")
+    assert invoice.reporting_amount == Decimal("1100.00" if over_po else "1111.00")
+    assert invoice.gl_account == (None if over_po else "6100")
+    assert (exc.status, len(decisions)) == ("resolved", 1)
+    assert actions.count("invoice.approved") == 1
+    assert "llm_anomaly" in json.dumps(invoice.warnings)
+
+
+@correcting
+async def test_a_correction_that_no_longer_holds_after_the_ask_is_not_made(
+    realdb, monkeypatch, agent
+):
+    """The order's total, or the coding the vendor's bills agree on, moved."""
+    mk, invoice_id, exc_id = await _correctable(realdb, agent)
+
+    async def move(s):
+        if agent == "amount_mismatch_v1":
+            (await s.execute(select(PurchaseOrder))).scalar_one().total = Decimal("5000.00")
+        else:
+            old = await s.execute(select(Invoice).where(Invoice.gl_account == "6100"))
+            for i, bill in enumerate(old.scalars()):
+                bill.gl_account = f"70{i:02}"
+
+    asked = _provider(monkeypatch, during=lambda _n: _change(mk, move))
+    _model(monkeypatch, CLEAN)
+    decision = await _run(realdb, mk, exc_id, _settings())
+    assert decision.action_taken == "escalated"
+    assert asked == [("EUR", "USD")]
+    state = await _state(mk, invoice_id, exc_id)
+    _assert_not_corrected(*state)
+    assert state[0].amount == Decimal("1010.00")
+
+
+@correcting
+async def test_a_correcting_agent_whose_answers_never_settle_escalates(realdb, monkeypatch, agent):
+    mk, invoice_id, exc_id = await _correctable(realdb, agent)
+    limit = outside_answers.OUTSIDE_ASK_ATTEMPTS
+    _provider(monkeypatch)
+
+    def reprice(n):
+        async def write(s):
+            # All of them: the model is shown only the latest few.
+            old = await s.execute(select(Invoice).where(Invoice.invoice_number != "OUT-1"))
+            for i, bill in enumerate(old.scalars()):
+                bill.amount = Decimal(600 + 20 * n + i)
+
+        return write
+
+    fake = _model(monkeypatch, *[CLEAN] * (limit + 1), during=lambda n: _change(mk, reprice(n)))
+    decision = await _run(realdb, mk, exc_id, _settings())
+    assert decision.action_taken == "escalated"
+    assert "kept changing" in decision.rationale
+    assert len(fake.calls) == limit
+    state = await _state(mk, invoice_id, exc_id)
+    _assert_not_corrected(*state)
+    assert state[0].amount == Decimal("1010.00")
+
+
+async def test_a_correcting_run_its_uploader_triggers_asks_nothing(realdb, monkeypatch):
+    uploader = realdb.info("a").users["ap_manager"]
+    mk, invoice_id, exc_id = await _correctable(realdb, "amount_mismatch_v1", uploader=uploader)
+    asked, fake = _provider(monkeypatch), _model(monkeypatch)
+    await _run(realdb, mk, exc_id, _settings())
+    assert (asked, fake.calls) == ([], [])
+    _assert_not_corrected(*await _state(mk, invoice_id, exc_id))
