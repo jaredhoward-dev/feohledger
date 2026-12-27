@@ -46,19 +46,21 @@ downgraded plan, is `backend/docs/billing.md` § Entitlement gating
   walks the route table and no body field is loose any more (its
   `LOOSE_BODY_FIELDS` is empty and stays so); SCIM booleans stay lax on
   purpose, because identity providers send them as text.
-- **A route declares the 400 / 404 / 409 its handler raises.** FastAPI does
-  not document a status a handler raises itself, so the route lists it:
+- **A route declares the 400 / 404 / 409 it refuses with.** FastAPI does not
+  document a status the code raises itself, so the route lists it:
   `responses=refusal_responses({404: "No such contract."})`
   (`app/api/openapi_refusals.py`; the body is `HTTPRefusal`).
-  `tests/test_refusal_declarations.py` (no database) parses each handler's own
-  body for `raise HTTPException(<literal status>, ...)` and fails when that
-  status is missing from the operation's `responses`. It cannot see a refusal
-  raised in a dependency, a service or a helper the handler calls (a
-  `_get_or_404`, `get_tenant`, `require_permission`), nor a status held in a
-  variable, so declare those by reading the code. The routes that owed a
-  declaration when it landed are in its `BASELINE`, which only shrinks: a new
-  undeclared refusal fails, and so does a baselined entry that is now declared
-  and still listed (decisions §960). `/api/v1` has no baseline entry: every
+  `tests/test_refusal_declarations.py` (no database) fails when one is missing.
+  It reads the handler, the helpers and dependencies defined in the same
+  module, transitively, with the arguments each call passes, and whatever
+  function built the exception (`raise refusal.http()`), and it resolves a
+  status held in a constant, a variable or a table (`tests/refusal_scanner.py`,
+  decisions §960, §993). A status it cannot resolve (`exc.status_code` of a
+  service's error) is `?` and fails too: read the code and record the answer
+  for that route in `READ_BY_HAND`. It does not see a refusal raised inside
+  another module (`get_tenant`, `ensure_in_entity_scope`, a `services/`
+  function), so declare those by reading the code. `BASELINE` holds the routes
+  that still owe a declaration and only shrinks. `/api/v1` has no entry: every
   refusal it raises is declared (`app/api/v1/responses.py`).
 - **Response headers.** `main.SecurityHeadersMiddleware` sets
   `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,

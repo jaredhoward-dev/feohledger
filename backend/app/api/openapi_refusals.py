@@ -90,7 +90,7 @@ def refusal_responses(described: dict[int, str]) -> dict[int | str, dict[str, An
 
     FastAPI does not document a status the code raises, so each route lists its
     own, a same-module helper's included; ``tests/test_refusal_declarations.py``
-    fails when one is missing (decisions §960, §993). The body is ``HTTPRefusal``: the text or coded refusal the
-    ``HTTPException`` carries.
+    fails when one is missing (decisions §960, §993). The body is ``HTTPRefusal``:
+    the text or coded refusal the ``HTTPException`` carries.
     """
     return {code: {"model": HTTPRefusal, "description": text} for code, text in described.items()}
