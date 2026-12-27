@@ -4227,13 +4227,16 @@ export const messages = {
 		'Die Rechnungswährung ist kein gültiger ISO-4217-Währungscode.',
 	'invoices.modal.einvoice.rule.brCl14':
 		'Der Ländercode ist kein gültiger ISO-3166-1-alpha-2-Code.',
-	'invoices.modal.einvoice.rule.brCl16': 'Der Zahlungsartcode ist kein gültiger UNCL4461-Code.',
+	'invoices.modal.einvoice.rule.brCl16':
+		'Der Zahlungsartcode steht nicht in der Liste UNCL4461. Wählen Sie auf der Rechnung eine andere Zahlungsart.',
 	'invoices.modal.einvoice.rule.brCl17':
 		'Der Umsatzsteuerkategorie-Code der Steueraufstellung liegt außerhalb der EN-16931-Teilmenge von UNCL5305.',
 	'invoices.modal.einvoice.rule.brCl18':
 		'Der Umsatzsteuerkategorie-Code dieser Position liegt außerhalb der EN-16931-Teilmenge von UNCL5305.',
 	'invoices.modal.einvoice.rule.brCl23':
-		'Die Maßeinheit ist kein gültiger Code nach UN/ECE-Empfehlung 20.',
+		'Die Maßeinheit ist kein Code nach UN/ECE-Empfehlung 20 oder 21, etwa C62 (Stück) oder KGM (Kilogramm). Korrigieren Sie die Einheit dieser Position.',
+	'invoices.modal.einvoice.rule.brCl25':
+		'Das Schema der elektronischen Adresse steht nicht in der EAS-Codeliste. Beim Verkäufer prüfen Sie das eingegebene Empfängerschema; beim Käufer bitten Sie einen Administrator, das PEPPOL-Absenderschema zu korrigieren.',
 	'invoices.modal.einvoice.rule.brCo09':
 		'Die USt-IdNr. muss mit dem zweistelligen Ländercode des ausstellenden Landes beginnen.',
 	'invoices.modal.einvoice.rule.brCo10':

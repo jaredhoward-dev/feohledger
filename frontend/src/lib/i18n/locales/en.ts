@@ -4399,13 +4399,16 @@ export const en = {
 		'The invoice currency is not a valid ISO 4217 currency code.',
 	'invoices.modal.einvoice.rule.brCl14':
 		'The country code is not a valid ISO 3166-1 alpha-2 code.',
-	'invoices.modal.einvoice.rule.brCl16': 'The payment means code is not a valid UNCL4461 code.',
+	'invoices.modal.einvoice.rule.brCl16':
+		'The payment means code is not on the UNCL4461 list. Choose another payment method on the invoice.',
 	'invoices.modal.einvoice.rule.brCl17':
 		'The VAT category code on the tax breakdown is outside the EN 16931 subset of UNCL5305.',
 	'invoices.modal.einvoice.rule.brCl18':
 		'The VAT category code on this line is outside the EN 16931 subset of UNCL5305.',
 	'invoices.modal.einvoice.rule.brCl23':
-		'The unit of measure is not a valid UN/ECE Recommendation 20 code.',
+		'The unit of measure is not a UN/ECE Recommendation 20 or 21 code, such as C62 (one) or KGM (kilogram). Correct the unit on this line.',
+	'invoices.modal.einvoice.rule.brCl25':
+		'The electronic address scheme is not on the EAS code list. For the seller, check the receiver scheme you entered; for the buyer, ask an admin to correct the PEPPOL sender scheme.',
 	'invoices.modal.einvoice.rule.brCo09':
 		'The VAT identifier must start with the two-letter country code of the country that issued it.',
 	'invoices.modal.einvoice.rule.brCo10':

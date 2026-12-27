@@ -4225,13 +4225,15 @@ export const messages = {
 	'invoices.modal.einvoice.rule.brCl14':
 		'O código do país não é um código ISO 3166-1 alfa-2 válido.',
 	'invoices.modal.einvoice.rule.brCl16':
-		'O código do meio de pagamento não é um código UNCL4461 válido.',
+		'O código do meio de pagamento não está na lista UNCL4461. Escolha outra forma de pagamento na fatura.',
 	'invoices.modal.einvoice.rule.brCl17':
 		'O código da categoria de IVA do detalhamento fiscal está fora do subconjunto UNCL5305 da EN 16931.',
 	'invoices.modal.einvoice.rule.brCl18':
 		'O código da categoria de IVA desta linha está fora do subconjunto UNCL5305 da EN 16931.',
 	'invoices.modal.einvoice.rule.brCl23':
-		'A unidade de medida não é um código válido da Recomendação 20 da UN/ECE.',
+		'A unidade de medida não é um código da Recomendação 20 ou 21 da UN/ECE, como C62 (unidade) ou KGM (quilograma). Corrija a unidade desta linha.',
+	'invoices.modal.einvoice.rule.brCl25':
+		'O esquema do endereço eletrônico não está na lista de códigos EAS. Para o vendedor, verifique o esquema do destinatário informado; para o comprador, peça a um administrador que corrija o esquema do remetente PEPPOL.',
 	'invoices.modal.einvoice.rule.brCo09':
 		'O identificador de IVA deve começar com o código de duas letras do país que o emitiu.',
 	'invoices.modal.einvoice.rule.brCo10':

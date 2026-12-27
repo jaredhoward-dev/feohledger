@@ -4169,10 +4169,14 @@ export const messages = {
 		'請求書タイプコードが EN 16931 規格 (UNTDID 1001) で認められているものではありません。',
 	'invoices.modal.einvoice.rule.brCl03': '請求書の通貨が有効な ISO 4217 通貨コードではありません。',
 	'invoices.modal.einvoice.rule.brCl14': '国コードが有効な ISO 3166-1 alpha-2 コードではありません。',
-	'invoices.modal.einvoice.rule.brCl16': '支払手段コードが有効な UNCL4461 コードではありません。',
+	'invoices.modal.einvoice.rule.brCl16':
+		'支払手段コードが UNCL4461 の一覧にありません。請求書で別の支払方法を選択してください。',
 	'invoices.modal.einvoice.rule.brCl17': '税内訳の VAT 区分コードが EN 16931 の UNCL5305 サブセットに含まれていません。',
 	'invoices.modal.einvoice.rule.brCl18': 'この明細行の VAT 区分コードが EN 16931 の UNCL5305 サブセットに含まれていません。',
-	'invoices.modal.einvoice.rule.brCl23': '単位が有効な UN/ECE 勧告 20 のコードではありません。',
+	'invoices.modal.einvoice.rule.brCl23':
+		'単位が UN/ECE 勧告 20 または 21 のコード（C62（個）、KGM（キログラム）など）ではありません。この明細行の単位を修正してください。',
+	'invoices.modal.einvoice.rule.brCl25':
+		'電子アドレスのスキームが EAS コード一覧にありません。売り手の場合は入力した受信者スキームを確認し、買い手の場合は PEPPOL 送信者スキームの修正を管理者に依頼してください。',
 	'invoices.modal.einvoice.rule.brCo09': 'VAT 識別番号は、発行した国の 2 文字の国コードで始まる必要があります。',
 	'invoices.modal.einvoice.rule.brCo10': '明細行の正味金額の合計が、請求書の明細合計と一致しません。',
 	'invoices.modal.einvoice.rule.brCo13': 'VAT 抜き合計は、明細合計から値引きを差し引き、諸掛りを加えた金額と一致する必要があります。',

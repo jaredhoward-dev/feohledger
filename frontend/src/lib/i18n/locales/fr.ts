@@ -4230,13 +4230,15 @@ export const messages = {
 	'invoices.modal.einvoice.rule.brCl14':
 		'Le code pays n’est pas un code ISO 3166-1 alpha-2 valide.',
 	'invoices.modal.einvoice.rule.brCl16':
-		'Le code de moyen de paiement n’est pas un code UNCL4461 valide.',
+		'Le code de moyen de paiement ne figure pas dans la liste UNCL4461. Choisissez un autre mode de paiement sur la facture.',
 	'invoices.modal.einvoice.rule.brCl17':
 		'Le code de catégorie de TVA de la ventilation fiscale est hors du sous-ensemble UNCL5305 de l’EN 16931.',
 	'invoices.modal.einvoice.rule.brCl18':
 		'Le code de catégorie de TVA de cette ligne est hors du sous-ensemble UNCL5305 de l’EN 16931.',
 	'invoices.modal.einvoice.rule.brCl23':
-		'L’unité de mesure n’est pas un code valide de la recommandation 20 de l’UN/ECE.',
+		'L’unité de mesure n’est pas un code de la recommandation 20 ou 21 de l’UN/ECE, comme C62 (unité) ou KGM (kilogramme). Corrigez l’unité de cette ligne.',
+	'invoices.modal.einvoice.rule.brCl25':
+		'Le schéma de l’adresse électronique ne figure pas dans la liste de codes EAS. Pour le vendeur, vérifiez le schéma du destinataire saisi ; pour l’acheteur, demandez à un administrateur de corriger le schéma de l’émetteur PEPPOL.',
 	'invoices.modal.einvoice.rule.brCo09':
 		'Le numéro de TVA doit commencer par le code pays à deux lettres du pays qui l’a délivré.',
 	'invoices.modal.einvoice.rule.brCo10':

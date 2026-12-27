@@ -13,9 +13,8 @@ Membership is only asserted where we hold the *complete* list. A partial list
 turns a legitimate rare code into a false refusal, and the BIS gate is not
 advisory: :func:`app.services.peppol_send.send_invoice_over_peppol` calls
 ``assert_bis3_conformant`` and 422s. Refusing a valid document is a worse
-failure than the gap it would close, so a list we can only hold partially gets a
-*structural* check (could this string be a member at all?) and no membership
-claim.
+failure than the gap it would close. The three long lists come whole from the
+European Commission's published release (decisions §1010).
 
 ============================  ==========  ==================================
 Field                         Rule        Status here
@@ -27,18 +26,11 @@ Country code (BT-40 / BT-55)  BR-CL-14    Enforced — ISO 3166-1 alpha-2.
 VAT category, breakdown       BR-CL-17    Enforced — UNCL5305 EN 16931 subset.
   (BT-118)
 VAT category, line (BT-151)   BR-CL-18    Enforced — same subset.
-Unit of measure (BT-130)      BR-CL-23    **Shape only.** UN/ECE Rec 20 + 21
-                                          is thousands of codes; we hold no
-                                          complete copy (the official code
-                                          list is deliberately not vendored),
-                                          so an unrecognised-but-well-formed
-                                          code is accepted.
-Payment means (BT-81)         BR-CL-16    **Shape only**, same reason —
-                                          ``payment_means.py`` holds the seven
-                                          UNCL4461 codes we map, not the list.
-EAS scheme id (BT-34-1)       BR-CL-25    **Not checked.** The CEF EAS list is
-                                          maintained outside the standard and
-                                          changes between releases.
+Unit of measure (BT-130)      BR-CL-23    Enforced — UN/ECE Rec 20 + Rec 21,
+                                          ``official_code_lists.UNIT_CODES``.
+Payment means (BT-81)         BR-CL-16    Enforced — UNCL4461, full list.
+EAS scheme id (BT-34-1 /      BR-CL-25    Enforced — CEF EAS, active schemes.
+  BT-49-1)
 ============================  ==========  ==================================
 
 The currency and country tables lean deliberately **inclusive**: recently
@@ -53,7 +45,11 @@ field path and the rule id only.
 
 from __future__ import annotations
 
-import re
+from app.services.e_invoice.official_code_lists import (
+    CEF_EAS_SCHEMES,
+    UNCL4461_PAYMENT_MEANS,
+    UNIT_CODES,
+)
 
 # ---------------------------------------------------------------------------
 # ISO 4217 — alphabetic currency codes (BR-CL-03).
@@ -169,20 +165,6 @@ UNTDID_1001_DOCUMENT_TYPES: frozenset[str] = frozenset(
     """.split()
 )
 
-# ---------------------------------------------------------------------------
-# Shape-only guards for the lists we do not hold.
-# ---------------------------------------------------------------------------
-
-#: UN/ECE Recommendation 20 / 21 unit codes are 1-3 characters drawn from
-#: upper-case letters and digits (``C62``, ``HUR``, ``KGM``, ``H87``, ``MTK``,
-#: and the Rec 21 ``X``-prefixed packaging codes). Anything else cannot be a
-#: member of the list at all, whatever the list's exact contents.
-_UNIT_CODE_SHAPE = re.compile(r"^[A-Z0-9]{1,3}$")
-
-#: UNCL4461 payment-means codes are 1-3 digits, plus the ``ZZZ`` mutually-
-#: defined escape.
-_PAYMENT_MEANS_SHAPE = re.compile(r"^(\d{1,3}|ZZZ)$")
-
 
 def _norm(value: str | None) -> str | None:
     """Upper-case + strip. ``None``/blank in, ``None`` out (the caller decides
@@ -217,16 +199,22 @@ def is_valid_document_type(code: str | None) -> bool:
     return normalized is None or normalized in UNTDID_1001_DOCUMENT_TYPES
 
 
-def is_plausible_unit_code(code: str | None) -> bool:
-    """Shape check only — see the module docstring. Absent → True."""
+def is_valid_unit_code(code: str | None) -> bool:
+    """UN/ECE Rec 20 / Rec 21 membership. Absent → True."""
     normalized = _norm(code)
-    return normalized is None or bool(_UNIT_CODE_SHAPE.match(normalized))
+    return normalized is None or normalized in UNIT_CODES
 
 
-def is_plausible_payment_means(code: str | None) -> bool:
-    """Shape check only — see the module docstring. Absent → True."""
+def is_valid_payment_means(code: str | None) -> bool:
+    """UNCL4461 membership. Absent → True."""
     normalized = _norm(code)
-    return normalized is None or bool(_PAYMENT_MEANS_SHAPE.match(normalized))
+    return normalized is None or normalized in UNCL4461_PAYMENT_MEANS
+
+
+def is_valid_eas_scheme(code: str | None) -> bool:
+    """CEF Electronic Address Scheme membership. Absent → True."""
+    normalized = _norm(code)
+    return normalized is None or normalized in CEF_EAS_SCHEMES
 
 
 def vat_category_rule(code: str | None, suffix: str) -> str:
