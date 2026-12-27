@@ -18,7 +18,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import false, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -29,7 +29,7 @@ from app.api.deps import (
 )
 from app.api.pagination import MAX_PAGE
 from app.api.v1.responses import API_KEY_RESPONSES, NOT_FOUND
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, InvoiceStatus
 from app.schemas.public_v1 import V1Invoice, V1InvoiceList
 from app.services.billing.plan_catalog import FEATURE_PUBLIC_API
 
@@ -132,7 +132,10 @@ async def list_invoices(
 
     query = select(Invoice)
     if status_filter is not None:
-        query = query.where(Invoice.status == status_filter)
+        # A value no invoice can hold is an empty list, answered without asking
+        # Postgres: text with a NUL byte in it fails the query (decisions §1023).
+        known = status_filter in InvoiceStatus.__members__
+        query = query.where(Invoice.status == status_filter if known else false())
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
 

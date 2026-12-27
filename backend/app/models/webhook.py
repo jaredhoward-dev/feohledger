@@ -41,6 +41,7 @@ DELIVERY_PENDING = "pending"  # queued, not yet attempted (or awaiting retry)
 DELIVERY_DELIVERED = "delivered"  # target returned 2xx
 DELIVERY_FAILED = "failed"  # attempt failed, retries remain
 DELIVERY_DEAD = "dead"  # retries exhausted — dead-letter
+DELIVERY_STATUSES = (DELIVERY_PENDING, DELIVERY_DELIVERED, DELIVERY_FAILED, DELIVERY_DEAD)
 
 # Event types an org may subscribe to. Kept as plain strings (mirrors the
 # notification EVENT_* constants) so adding one needs no migration.

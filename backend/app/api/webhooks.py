@@ -31,6 +31,7 @@ from app.models.webhook import (
     DELIVERY_DEAD,
     DELIVERY_FAILED,
     DELIVERY_PENDING,
+    DELIVERY_STATUSES,
     WEBHOOK_EVENT_TYPES,
     WebhookDelivery,
     WebhookSubscription,
@@ -532,6 +533,8 @@ async def list_deliveries(
     if subscription_id is not None:
         stmt = stmt.where(WebhookDelivery.subscription_id == subscription_id)
     if status_filter is not None:
+        if status_filter not in DELIVERY_STATUSES:
+            return []  # none can match, and a NUL byte would fail the query
         stmt = stmt.where(WebhookDelivery.status == status_filter)
     stmt = (
         stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id.desc())
