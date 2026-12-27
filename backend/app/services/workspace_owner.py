@@ -103,8 +103,8 @@ HANDOVER_PENDING_MESSAGE = (
     "This workspace is waiting for its named owner to accept. Ownership moves to them when they do."
 )
 INVITATION_PROTECTED_MESSAGE = (
-    "This invitation makes the person the workspace's owner, so it cannot be withdrawn "
-    "or moved to another address. Send it again instead."
+    "This invitation makes the person the workspace's owner, so it cannot be withdrawn, "
+    "deactivated, moved to another address or given other roles. Send it again instead."
 )
 RECOVERY_INVALID_MESSAGE = (
     "This recovery link is no longer valid. Request a new one from the notice in the app."
@@ -508,9 +508,10 @@ def end_handover(org: Organization) -> None:
 
 async def handover_invitation_pending(db: AsyncSession, invitation) -> bool:
     """Whether ``invitation`` is the live owner invitation of a handover its
-    workspace still waits for: it is never withdrawn or moved to another
-    address (``409 workspace_owner_invitation_protected``), only re-sent, so
-    the handover cannot be lost."""
+    workspace still waits for: it is never withdrawn, moved to another
+    address, deactivated or given other roles (``409
+    workspace_owner_invitation_protected``, decisions §1003), only re-sent,
+    so the handover cannot be lost."""
     if not getattr(invitation, "makes_owner", False):
         return False
     email = (

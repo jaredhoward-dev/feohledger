@@ -579,7 +579,7 @@ export const messages = {
 	'refusal.ownerRecoveryInvalid': "この確認リンクは使用できません。期限切れか使用済みであるか、別のワークスペースまたはアカウント用のリンクです。",
 	'refusal.accountStepUpRequired': "続行するには本人確認が必要です。パスワードと、アカウントに設定されていれば認証アプリの現在のコードまたはパスキーを使用してください。",
 	'refusal.workspaceOwnerHandoverPending': "このワークスペースは、指定されたオーナーが招待を承諾するのを待っています。承諾するとオーナー権限がその人に移ります。",
-	'refusal.workspaceOwnerInvitationProtected': "この招待は受け取った人をワークスペースのオーナーにするため、取り消したり別のアドレスに変更したりできません。代わりに再送してください。",
+	'refusal.workspaceOwnerInvitationProtected': "この招待は受け取った人をワークスペースのオーナーにするため、取り消し、無効化、別のアドレスへの変更、ロールの変更はできません。代わりに再送してください。",
 	'refusal.partnerOwnerEmailIsCaller': "ご自身ではなく、クライアント側のオーナーを指定してください。",
 	'refusal.ownerClaimOpen': "このワークスペースには、すでにオーナー権限の申請が出ています。同時に出せる申請は 1 件だけです。",
 	'refusal.ownerClaimNotAllowed': "オーナー権限を申請できるのは、ワークスペース自身の管理者だけです。パートナーのスタッフが追加した管理者は申請できません。",

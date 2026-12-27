@@ -579,7 +579,7 @@ export const messages = {
 	'refusal.ownerRecoveryInvalid': "Este enlace de confirmación no se puede usar. Ha caducado, ya se usó o es para otro espacio de trabajo u otra cuenta.",
 	'refusal.accountStepUpRequired': "Confirme que es usted para continuar: su contraseña y, si su cuenta lo tiene, un código actual de autenticación o una llave de acceso.",
 	'refusal.workspaceOwnerHandoverPending': "Este espacio de trabajo está esperando a que su propietario designado acepte. La propiedad pasa a esa persona cuando lo haga.",
-	'refusal.workspaceOwnerInvitationProtected': "Esta invitación convierte a la persona en propietaria del espacio de trabajo, así que no se puede retirar ni pasar a otra dirección. Vuelva a enviarla en su lugar.",
+	'refusal.workspaceOwnerInvitationProtected': "Esta invitación convierte a la persona en propietaria del espacio de trabajo, así que no se puede retirar, desactivar, pasar a otra dirección ni cambiar de roles. Vuelva a enviarla en su lugar.",
 	'refusal.partnerOwnerEmailIsCaller': "Indique al propietario del propio cliente, no a usted.",
 	'refusal.ownerClaimOpen': "Ya hay una reclamación de propiedad abierta para este espacio de trabajo. Solo puede haber una a la vez.",
 	'refusal.ownerClaimNotAllowed': "Solo uno de los administradores propios del espacio de trabajo puede reclamar la propiedad. Un administrador añadido por el personal de un socio no puede.",

@@ -2302,3 +2302,300 @@ async def test_a_held_owner_cannot_reach_a_no_op_recovery(realdb, redis, owners)
             r = await c.post("/api/organization/owner/recover/confirm", json={"token": token})
         assert r.status_code == 410 and _code(r) == "owner_recovery_invalid"
     assert await _last_audit(realdb, "b", "workspace.admin_recovered") is None
+
+
+async def _interim_admin(realdb, child, slug):
+    """A client for the partner's staffer acting as the child's interim admin."""
+    staffer = realdb.info("a").users["admin"]
+    token = create_access_token(staffer, child.id, await _mid(realdb, staffer, child.id))
+    c = _token_client(realdb, "a", token)
+    c.headers["X-Tenant-Slug"] = slug
+    return c
+
+
+def _row_state(invitation: MembershipInvitation) -> tuple:
+    return (
+        invitation.id,
+        invitation.token_hash,
+        invitation.is_active,
+        invitation.email,
+        list(invitation.role_ids),
+        invitation.roles_set_by_id,
+        invitation.expires_at,
+        invitation.mail_sent_at,
+        invitation.accepted_at,
+    )
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_no_door_of_the_client_workspace_disables_the_owner_invitation(realdb, monkeypatch):
+    """While the handover waits, the interim admin (the partner's staffer)
+    can only re-send the owner's invitation: every door that would withdraw,
+    deactivate, re-address or demote it is refused and leaves the row, its
+    link and the trail as they were (decisions §1003)."""
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"dd{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+            before = await _owner_invitation(realdb, child.id)
+            sent.clear()
+            async with realdb.control_sessionmaker()() as s:
+                custom = Role(
+                    name=f"viewer-{slug}", organization_id=child.id, permissions=["invoice.approve"]
+                )
+                s.add(custom)
+                await s.commit()
+                custom_name = custom.name
+            url = f"/api/admin/users/{before.id}"
+            async with await _interim_admin(realdb, child, slug) as c:
+                listed = (await c.get("/api/admin/users")).json()["items"]
+                held = {u["id"]: u["owner_invitation_held"] for u in listed}
+                assert held.pop(str(before.id)) is True and not any(held.values())
+
+                doors = {
+                    "deactivate": c.patch(url, json={"is_active": False}),
+                    "deactivate and rename": c.patch(
+                        url, json={"is_active": False, "full_name": "X"}
+                    ),
+                    "demote": c.patch(url, json={"role_names": ["ap_clerk"]}),
+                    "re-address": c.patch(url, json={"email": "moved@example.test"}),
+                    "delete": c.delete(url),
+                    "bulk delete": c.post(
+                        "/api/admin/users/bulk-delete", json={"user_ids": [str(before.id)]}
+                    ),
+                }
+                for door, call in doors.items():
+                    r = await call
+                    assert (r.status_code, _code(r)) == (
+                        409,
+                        "workspace_owner_invitation_protected",
+                    ), (door, r.text)
+                    assert _row_state(await _owner_invitation(realdb, child.id)) == _row_state(
+                        before
+                    ), door
+                # Nobody has signed in through it, so there is nothing to end.
+                r = await c.post(f"{url}/revoke-sessions")
+                assert r.status_code == 200 and r.json() == {"revoked": 0}, r.text
+                assert _row_state(await _owner_invitation(realdb, child.id)) == _row_state(before)
+                # A role that grants a permission asks for the second factor
+                # first; whatever the answer, the row does not change.
+                for names in ([custom_name], ["admin", "cfo"]):
+                    r = await c.patch(url, json={"role_names": names})
+                    assert r.status_code in (403, 409), (names, r.text)
+                # The address cannot be added a second time over it.
+                r = await c.post(
+                    "/api/admin/users",
+                    json={
+                        "email": before.email,
+                        "full_name": "Again",
+                        "role_names": ["ap_clerk"],
+                    },
+                )
+                assert r.status_code == 409, r.text
+                assert _row_state(await _owner_invitation(realdb, child.id)) == _row_state(before)
+                for action in ("user.updated", "user.deleted"):
+                    assert await _last_audit_in(realdb, child.db_name, action) is None
+
+                # What stays open: the typed name, and the same values again.
+                r = await c.patch(
+                    url,
+                    json={"full_name": "Dana Client", "is_active": True, "role_names": ["admin"]},
+                )
+                assert r.status_code == 200, r.text
+                assert r.json()["owner_invitation_held"] is True
+            assert sent == []
+            # And the first link still makes them the owner.
+            assert (await _accept_in_b_admin(realdb, mail)).status_code == 200
+            assert await _owner_mid(realdb, child.id) == await _mid(
+                realdb, realdb.info("b").users["admin"], child.id
+            )
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.plan("scale")
+@pytest.mark.usefixtures("cleanup", "session_redis")
+async def test_scim_neither_sees_nor_ends_the_owner_invitation(realdb, owners):
+    """An IdP manages members. The invitation is none: its id is not found,
+    and its address cannot be added over it (decisions §1003)."""
+    from app.services import membership_invitations
+
+    a, b = realdb.info("a"), realdb.info("b")
+    address = realdb.email("b", "admin")
+    await _set_handover(realdb, a.org_id, address)
+    async with realdb.control_sessionmaker()() as s:
+        admin_role = (
+            await s.execute(
+                select(Role).where(Role.name == "admin", Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        await membership_invitations.issue(
+            s,
+            organization_id=a.org_id,
+            email=address,
+            full_name="Client Owner",
+            roles=[admin_role],
+            invited_by_id=a.users["admin"],
+            via="admin",
+            invited_user_id=b.users["admin"],
+        )
+        await s.commit()
+    before = await _owner_invitation(realdb, a.org_id)
+    inactive = {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        "Operations": [{"op": "replace", "path": "active", "value": False}],
+    }
+    resource = {
+        "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+        "userName": address,
+        "active": False,
+    }
+    async with _scim_client(realdb, await _scim_token(realdb, "a")) as c:
+        for target in (before.id, b.users["admin"]):
+            url = f"/api/scim/v2/Users/{target}"
+            assert (await c.get(url)).status_code == 404
+            assert (await c.patch(url, json=inactive)).status_code == 404
+            assert (await c.put(url, json=resource)).status_code == 404
+            assert (await c.delete(url)).status_code == 404
+        r = await c.post("/api/scim/v2/Users", json=resource)
+        assert r.status_code == 409, r.text
+    assert _row_state(await _owner_invitation(realdb, a.org_id)) == _row_state(before)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_a_step_up_does_not_open_the_owner_invitation(realdb, monkeypatch):
+    """The two doors behind a second factor. Adding a role is a demotion in
+    effect: the invitation would then stand
+    on the editor's authority, and lapse when the partner's staffer leaves
+    (``membership_invitations._grant_as_issued``)."""
+    from app.api import admin as admin_api
+    from tests.partner_capability_helpers import granted_partner
+
+    async def proved(*args, **kwargs):
+        return "totp"
+
+    capture_outbox(monkeypatch)
+    slug = f"da{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            before = await _owner_invitation(realdb, child.id)
+            monkeypatch.setattr(admin_api, "_require_role_grant_step_up", proved)
+            monkeypatch.setattr(admin_api, "require_sensitive_step_up", proved)
+            url = f"/api/admin/users/{before.id}"
+            async with await _interim_admin(realdb, child, slug) as c:
+                for r in (
+                    await c.patch(url, json={"role_names": ["admin", "cfo"]}),
+                    await c.post(
+                        f"{url}/delete-override", json={"reason": "They no longer work here."}
+                    ),
+                ):
+                    assert (r.status_code, _code(r)) == (
+                        409,
+                        "workspace_owner_invitation_protected",
+                    ), r.text
+            assert _row_state(await _owner_invitation(realdb, child.id)) == _row_state(before)
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_an_owner_invitation_disabled_before_can_be_put_back(realdb, monkeypatch):
+    """One deactivated or demoted before the refusal existed is reactivated
+    and given ``admin`` again; it cannot be disabled a second time."""
+    from app.api import admin as admin_api
+    from tests.partner_capability_helpers import granted_partner
+
+    async def proved(*args, **kwargs):
+        return "totp"
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"db{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+            async with realdb.control_sessionmaker()() as s:
+                clerk = (
+                    await s.execute(
+                        select(Role.id).where(
+                            Role.name == "ap_clerk", Role.organization_id.is_(None)
+                        )
+                    )
+                ).scalar_one()
+            await _set_owner_invitation(realdb, child.id, is_active=False, role_ids=[str(clerk)])
+            url = f"/api/admin/users/{(await _owner_invitation(realdb, child.id)).id}"
+            monkeypatch.setattr(admin_api, "_require_role_grant_step_up", proved)
+            async with await _interim_admin(realdb, child, slug) as c:
+                r = await c.patch(url, json={"role_names": ["admin"]})
+                assert r.status_code == 200, r.text
+                r = await c.patch(url, json={"is_active": True})
+                assert r.status_code == 200 and r.json()["is_active"] is True, r.text
+                r = await c.patch(url, json={"is_active": False})
+                assert (r.status_code, _code(r)) == (409, "workspace_owner_invitation_protected")
+            assert (await _accept_in_b_admin(realdb, mail)).status_code == 200
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "session_redis")
+async def test_a_detached_workspaces_own_admin_may_deactivate_the_owner_invitation(realdb, owners):
+    """Once detached, the client's own admin decides; a deactivation can be
+    undone, so the handover still waits. A dependent admin may not."""
+    from app.services import membership_invitations
+
+    a = realdb.info("a")
+    address = "client-owner@example.test"
+    await _set_handover(realdb, a.org_id, address)
+    async with realdb.control_sessionmaker()() as s:
+        admin_role = (
+            await s.execute(
+                select(Role).where(Role.name == "admin", Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        invitation, _ = await membership_invitations.issue(
+            s,
+            organization_id=a.org_id,
+            email=address,
+            full_name="Client Owner",
+            roles=[admin_role],
+            invited_by_id=a.users["admin"],
+            via="admin",
+        )
+        await s.commit()
+        url = f"/api/admin/users/{invitation.id}"
+    # An owner a partner named and who has not confirmed is not the client's own.
+    await _set_owner(realdb, a.org_id, a.users["admin"], confirmed=False)
+    monkey = pytest.MonkeyPatch()
+    try:
+        from app.services import admin_independence
+
+        async def dependent(*args, **kwargs):
+            return False
+
+        monkey.setattr(admin_independence, "is_owner_or_independent_admin", dependent)
+        async with realdb.client(key="a", role="admin") as c:
+            r = await c.patch(url, json={"is_active": False})
+            assert (r.status_code, _code(r)) == (409, "workspace_owner_invitation_protected")
+    finally:
+        monkey.undo()
+    await _set_owner(realdb, a.org_id, a.users["admin"])
+    async with realdb.client(key="a", role="admin") as c:
+        for active in (False, True):
+            r = await c.patch(url, json={"is_active": active})
+            assert r.status_code == 200, r.text
+            assert r.json()["is_active"] is active and r.json()["owner_invitation_held"] is False
+        r = await c.patch(url, json={"role_names": ["ap_clerk"]})
+        assert r.status_code == 200, r.text
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(Organization, a.org_id)).owner_handover_email == address

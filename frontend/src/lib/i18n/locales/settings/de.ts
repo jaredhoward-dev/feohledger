@@ -1822,6 +1822,7 @@ export const messages = {
 	'admin.users.ownership.hint': "Sie sind Inhaber dieses Arbeitsbereichs und können die Inhaberschaft an {name} übergeben.",
 	'admin.users.ownership.transfer': "Inhaberschaft übertragen",
 	'admin.users.ownerProtected': "Der Inhaber kann nicht entfernt oder deaktiviert werden. Übertragen Sie zuerst die Inhaberschaft. Wenn der Inhaber gegangen ist, kann ein Admin die Inhaberschaft beanspruchen.",
+	'admin.users.ownerInvitationHeld': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs. Sie können sie nur erneut senden.",
 	'admin.users.ownerAdminLocked': "Nur der Inhaber kann sich selbst die Admin-Rolle entziehen.",
 	'admin.users.ownerHelp': "Der Inhaber ist die Person, der dieser Arbeitsbereich gehört. Niemand sonst kann ihn entfernen oder ihm die Admin-Rolle entziehen, und er kann den Admin-Zugang jederzeit zurückerhalten.",
 	'admin.users.ownerSelfTransferHint': "Um die Inhaberschaft weiterzugeben, öffnen Sie die Zeile der Person und wählen Sie „Inhaberschaft übertragen“.",

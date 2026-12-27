@@ -1839,6 +1839,7 @@ export const enSettings = {
 	'admin.users.ownership.hint': "You own this workspace and can hand it to {name}.",
 	'admin.users.ownership.transfer': "Transfer ownership",
 	'admin.users.ownerProtected': "The owner can't be removed or deactivated. Transfer ownership first. If the owner has left, an admin can claim ownership.",
+	'admin.users.ownerInvitationHeld': "This invitation makes the person the workspace's owner. You can only send it again.",
 	'admin.users.ownerAdminLocked': "Only the owner can take away their own admin role.",
 	'admin.users.ownerHelp': "The owner is who this workspace belongs to. Nobody else can remove them or take away their admin role, and they can always get admin access back.",
 	'admin.users.ownerSelfTransferHint': "To hand ownership to someone, open their row and choose Transfer ownership.",

@@ -394,10 +394,18 @@
 	 *  (`own_email_change_elsewhere`, decisions §973). */
 	const ownEmailElsewhere = $derived(editingUser !== null && editingUser.id === auth.user?.id);
 
-	// Bulk delete refuses the whole batch when it names the owner, so the
-	// owner's row has no checkbox either.
+	/** A row the server refuses to deactivate, remove or re-address: the
+	 *  owner's, or the waiting invitation of the owner a partner named, which
+	 *  can only be sent again (decisions §1003). */
+	function rowProtected(user: AdminUser): boolean {
+		return !!user.is_owner || !!user.owner_invitation_held;
+	}
+	const invitationHeld = $derived(editingUser?.owner_invitation_held === true);
+
+	// Bulk delete refuses the whole batch when it names a protected row, so
+	// that row has no checkbox either.
 	let selectableIds = $derived(
-		adminStore.users.filter((u) => u.id !== auth.user?.id && !u.is_owner).map((u) => u.id)
+		adminStore.users.filter((u) => u.id !== auth.user?.id && !rowProtected(u)).map((u) => u.id)
 	);
 	let allSelected = $derived(
 		selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id))
@@ -806,7 +814,7 @@
 				}}
 			>
 				<td class="checkbox-col">
-					{#if !isSelf(user.id) && !user.is_owner}
+					{#if !isSelf(user.id) && !rowProtected(user)}
 						<input
 							type="checkbox"
 							checked={selectedIds.has(user.id)}
@@ -921,7 +929,9 @@
 								: m('admin.users.row.confirmHeld')}
 						</RowAction>
 					{/if}
-					{#if !user.is_owner}
+					<!-- An owner's invitation deactivated earlier can still be
+					     activated: that is the way back. -->
+					{#if !rowProtected(user) || (user.owner_invitation_held && !user.is_active)}
 						<RowAction onclick={() => toggleActive(user)}>
 							{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
 						</RowAction>
@@ -929,7 +939,7 @@
 					<!-- Not on yourself (that is Sign out) nor on an inactive account
 					     (deactivating already ended its sessions). The panel only
 					     mounts for `user.manage`, the route's own permission. -->
-					{#if !isSelf(user.id) && user.is_active && !user.is_owner}
+					{#if !isSelf(user.id) && user.is_active && !rowProtected(user)}
 						<RowAction
 							variant="danger"
 							armed={confirmRevokeId === user.id}
@@ -957,6 +967,10 @@
 								>{m('admin.users.ownerSelfTransferHint')}</span
 							>
 						{/if}
+					{:else if user.owner_invitation_held}
+						<span class="sub-note" data-testid="owner-invitation-held"
+							>{m('admin.users.ownerInvitationHeld')}</span
+						>
 					{:else if !isSelf(user.id)}
 						<RowAction
 							variant="danger"
@@ -1088,18 +1102,25 @@
 					type="email"
 					bind:value={editEmail}
 					required
-					readonly={ownerAccountLocked || ownEmailElsewhere}
+					readonly={ownerAccountLocked || ownEmailElsewhere || invitationHeld}
 					aria-describedby={ownerAccountLocked
 						? 'owner-account-locked'
 						: ownEmailElsewhere
 							? 'own-email-elsewhere'
-							: undefined}
+							: invitationHeld
+								? 'owner-invitation-locked'
+								: undefined}
 				/>
 			</label>
 			{#if ownEmailElsewhere}
 				<p class="modal-hint" id="own-email-elsewhere" data-testid="own-email-elsewhere">
 					{m('admin.users.ownEmailElsewhere')}
 					<a href="/profile">{m('admin.users.ownEmailElsewhere.link')}</a>
+				</p>
+			{/if}
+			{#if invitationHeld}
+				<p class="modal-hint" id="owner-invitation-locked" data-testid="owner-invitation-locked">
+					{m('admin.users.ownerInvitationHeld')}
 				</p>
 			{/if}
 			{#if ownerAccountLocked}
@@ -1146,7 +1167,7 @@
 							<input
 								type="checkbox"
 								checked={editRoles.includes(role.name)}
-								disabled={roleLocked(role) || adminRoleLocked(role)}
+								disabled={roleLocked(role) || adminRoleLocked(role) || invitationHeld}
 								onchange={() => (editRoles = toggleRole(role.name, editRoles))}
 							/>
 							{roleLabel(role.name)}

@@ -578,7 +578,7 @@ export const enRefusal = {
 	'refusal.ownerRecoveryInvalid': "This confirmation link can't be used. It has expired, was already used, or is for another workspace or account.",
 	'refusal.accountStepUpRequired': "Confirm it's you to continue: your password, and a current authenticator code or a passkey if your account has one.",
 	'refusal.workspaceOwnerHandoverPending': "This workspace is waiting for its named owner to accept. Ownership moves to them when they do.",
-	'refusal.workspaceOwnerInvitationProtected': "This invitation makes the person the workspace's owner, so it can't be withdrawn or moved to another address. Send it again instead.",
+	'refusal.workspaceOwnerInvitationProtected': "This invitation makes the person the workspace's owner, so it can't be withdrawn, deactivated, moved to another address or given other roles. Send it again instead.",
 	'refusal.partnerOwnerEmailIsCaller': "Name the client's own owner, not yourself.",
 	'refusal.ownerClaimOpen': "An ownership claim is already open for this workspace. Only one can be open at a time.",
 	'refusal.ownerClaimNotAllowed': "Only one of the workspace's own admins can claim ownership. An admin added by a partner's staff cannot.",
