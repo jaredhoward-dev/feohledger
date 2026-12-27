@@ -82,11 +82,17 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              in lib/types/payment.ts, the run-retry wording, the USD-figure
 //              dialogs /tax opens, the help PaymentRun diagram) stays in the
 //              main catalogue.
+//   expenses — the /expenses screens: expenses, reports, pre-approvals,
+//              policies and corporate cards (`expenses.*`). Loaded by
+//              /expenses' `+layout.ts` and by /help's (§998). The status
+//              and method labels in lib/types/expense.ts, which the
+//              coded-refusal registry reads, stay in the main catalogue,
+//              as do the dialogs' own `expenseModal.*` / `policyModal.*`.
 //
 // Every slice is lazy in EVERY locale, English included: keeping English out of
 // the entry chunk is half of what the split buys. A route-scoped slice
-// (settings, portal, marketing, audit, workspaces, vendors, tax, payments) is awaited by
-// the route's `+layout.ts` before it renders, so nothing ever reads it unloaded.
+// (settings, portal, marketing, audit, workspaces, vendors, tax, payments,
+// expenses) is awaited by the route's `+layout.ts` before it renders, so nothing ever reads it unloaded.
 // A HelpTip renders on any page with no route load to wait on, so it shows the
 // term in plain words, and says its definition is loading, until help lands.
 //
@@ -174,6 +180,14 @@ export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<Sli
 		'pt-BR': () => import('./locales/payments/pt-BR').then((m) => m.messages),
 		ja: () => import('./locales/payments/ja').then((m) => m.messages),
 	},
+	expenses: {
+		en: () => import('./locales/expenses/en').then((m) => m.enExpenses),
+		de: () => import('./locales/expenses/de').then((m) => m.messages),
+		fr: () => import('./locales/expenses/fr').then((m) => m.messages),
+		es: () => import('./locales/expenses/es').then((m) => m.messages),
+		'pt-BR': () => import('./locales/expenses/pt-BR').then((m) => m.messages),
+		ja: () => import('./locales/expenses/ja').then((m) => m.messages),
+	},
 };
 
 /**
@@ -195,6 +209,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	vendors: ['vendors.', 'vendorStatements.'],
 	tax: ['tax.filedMarks.', 'tax.filings.', 'tax.usdFigures.'],
 	payments: ['payments.', 'paymentRuns.'],
+	expenses: ['expenses.'],
 };
 
 /**

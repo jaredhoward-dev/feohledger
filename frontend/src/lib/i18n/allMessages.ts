@@ -9,6 +9,7 @@ import { enWorkspaces } from './locales/workspaces/en';
 import { enVendors } from './locales/vendors/en';
 import { enTax } from './locales/tax/en';
 import { enPayments } from './locales/payments/en';
+import { enExpenses } from './locales/expenses/en';
 import { CATALOGUE_LOADERS, SLICE_LOADERS, SLICE_NAMES } from './catalogues';
 import type { Locale } from './locale';
 import type { MessageKey, SliceMessages, SliceName } from './messages';
@@ -31,6 +32,7 @@ export const EN_SLICES: { [S in SliceName]: SliceMessages[S] } = {
 	vendors: enVendors,
 	tax: enTax,
 	payments: enPayments,
+	expenses: enExpenses,
 };
 
 /** Every English string, by any key `m()` accepts. */

@@ -438,6 +438,16 @@ env:
   # /payments has grown 58.6 → 66.8 KB since 2026-12-23 with the US-dollar
   # figure work. Next trims: /payments' own code, then the English main
   # catalogue.
+  # 2026-12-26 — no ceiling change. The /expenses copy (218 expenses.* keys;
+  # the 21 that shared code renders stay in main) moved into a route-loaded
+  # `expenses` slice in all six locales, and six /payments dialogs are fetched
+  # when their action is pressed (ui/LazyDialog.svelte, decisions §998).
+  # Measured locally before and after: gated 480,889 → 468,736 bytes (458 KB
+  # of 480, 22,784 left); shell 189,198 → 186,670; heaviest route /payments
+  # 66,738 → 56,378, then /organization 55,913, /expenses 53,913; largest
+  # chunk 81 KB (the ja main catalogue, 82,046). The slice nets only ~1.8 KB
+  # of that: its own largest catalogue (3,705) is counted as one more kind.
+  # Next trims: the English main catalogue, or the next three routes together.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 

@@ -5,15 +5,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { en } from '../i18n/locales/en';
-import { messages as de } from '../i18n/locales/de';
-import { messages as fr } from '../i18n/locales/fr';
-import { messages as es } from '../i18n/locales/es';
-import { messages as ptBR } from '../i18n/locales/pt-BR';
-import { messages as ja } from '../i18n/locales/ja';
+import { EN_ALL as en, loadAllMessages } from '../i18n/allMessages';
+import { SUPPORTED_LOCALES } from '../i18n/locale';
 import { interpolate } from '../i18n/interpolate';
 import { setActiveFormatLocale } from '../i18n/formatLocale';
-import type { MainMessageKey, MessageKey } from '../i18n/messages';
+import type { MessageKey } from '../i18n/messages';
 import type { PolicyViolation } from '../types/expense';
 import { formatMoney } from '../utils/money';
 import { POLICY_VIOLATION_CODES, policyViolationText } from './policyViolations';
@@ -23,14 +19,11 @@ const translator =
 	(key: MessageKey, params?: Record<string, string | number>) =>
 		interpolate(messages[key], params, locale);
 
-const LOCALES = [
-	['en', en],
-	['de', de],
-	['fr', fr],
-	['es', es],
-	['pt-BR', ptBR],
-	['ja', ja]
-] as const;
+// The sentences live in the expenses slice (decisions §998), so each locale is
+// read with its slices, as /expenses has them.
+const LOCALES = await Promise.all(
+	SUPPORTED_LOCALES.map(async (locale) => [locale, await loadAllMessages(locale)] as const)
+);
 
 const enT = translator(en, 'en');
 
@@ -58,7 +51,7 @@ const UNRESOLVED = {
 const MILEAGE = { miles: '120.00', rate: '0.6700' };
 
 /** Every (code, params) → key the module must state, one row per sentence. */
-const CASES: [string, Record<string, unknown>, MainMessageKey][] = [
+const CASES: [string, Record<string, unknown>, MessageKey][] = [
 	['category_limit', { ...RESOLVED, category: 'travel' }, 'expenses.violation.categoryLimit'],
 	['category_limit', { ...RESOLVED, category: null }, 'expenses.violation.categoryLimitUncategorised'],
 	['category_limit', { ...UNRESOLVED, category: 'travel' }, 'expenses.violation.categoryLimitUnresolved'],
@@ -138,7 +131,7 @@ describe('policyViolationText', () => {
 		}
 	});
 
-	it('states the money in the reader’s format, in the currency each figure is in', () => {
+	it('states the money in the reader’s format, in the currency each figure is in', async () => {
 		setActiveFormatLocale('de');
 		const text = policyViolationText(
 			violation('category_limit', {
@@ -147,7 +140,7 @@ describe('policyViolationText', () => {
 				amount_currency: 'EUR',
 				category: null
 			}),
-			translator(de as Record<string, string>, 'de')
+			translator(await loadAllMessages('de'), 'de')
 		);
 		expect(text).toContain(formatMoney('1250.50', { currency: 'EUR', locale: 'de' }));
 		expect(text).toContain(formatMoney('50.00', { currency: 'USD', locale: 'de' }));
