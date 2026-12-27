@@ -2125,15 +2125,23 @@ async def _recall_approver_refusal(
 ) -> dict | None:
     """The refusal of a recall that would leave the invoice waiting for nobody:
     its approval step cannot be read, which the approval would refuse whoever
-    asks (decisions §885), or an approver it names is gone (§873)."""
+    asks (decisions §885), and no admin could replace it once back in review
+    (§1006), or an approver it names is gone (§873)."""
     from app.services.approval_chain import refuse_unapprovable_step
-    from app.services.approval_steps_repair import replaced_config_in_force
+    from app.services.approval_steps_repair import (
+        recall_can_be_repaired,
+        replaced_config_in_force,
+    )
     from app.services.workflow_approvers import nobody_left_to_approve
 
     approval_config = await resolve_approval_config(db, invoice, instance)
     try:
         refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
     except UnreadableApprovalStep as exc:
+        if await recall_can_be_repaired(
+            db, invoice, instance, recaller_id=actor.id, org_settings=org_settings
+        ):
+            return None
         refusal = await _unreadable_refusal(db, invoice, instance, exc, org_settings=org_settings)
         return refusal.detail
     # The next approval would put these back first (decisions §945).
@@ -2194,7 +2202,9 @@ async def recall_refusal(
        (:func:`_intercompany_recall_refusal`) — the other side holds a copy of
        the approved figures and segregation set (§573);
     8. nobody could approve it again: its approval step holds a value no
-       approval can be decided on (``workflow_approval_invalid``, §885), or
+       approval can be decided on and no admin could replace its steps with the
+       active workflow's afterwards (``workflow_approval_invalid``, §885,
+       §1006), or
        (``invoice_recall_no_approver``)
        someone its frozen steps name can no longer approve here (§873). Last:
        its way out can be a delete, which 3 to 7 would refuse. The door holds
@@ -2247,6 +2257,24 @@ async def recall_refusal(
     return await _recall_approver_refusal(
         db, invoice, instance, actor=actor, org_settings=org_settings
     )
+
+
+async def recall_verdicts(
+    db: AsyncSession, invoice: Invoice, *, actor, org_settings: dict | None
+) -> dict:
+    """:func:`recall_refusal` as ``recall_approval`` for ``GET
+    /review-actions``. With it, only while the recall is allowed and leads to
+    steps nobody can approve under, ``recall_needs_new_steps: True``: an admin
+    has to replace them before anyone can approve again (decisions §1006)."""
+    from app.services.approval_steps_repair import recall_leaves_it_stuck
+
+    refusal = await recall_refusal(db, invoice, actor=actor, org_settings=org_settings)
+    verdicts: dict = {"recall_approval": refusal}
+    if refusal is None:
+        instance = await get_workflow_instance(db, invoice.id)
+        if recall_leaves_it_stuck(invoice, instance, org_settings=org_settings):
+            verdicts["recall_needs_new_steps"] = True
+    return verdicts
 
 
 async def recall_approval(

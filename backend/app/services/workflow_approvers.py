@@ -183,6 +183,7 @@ async def nobody_left_to_approve(
     recaller_id: uuid.UUID,
     approval_config: dict,
     org_settings: dict | None,
+    also_refused: Collection[str] = (),
 ) -> Literal["recaller", "departed"] | None:
     """Why ``invoice``, its approval recalled by ``recaller_id``, could not be
     approved again because someone its frozen steps name can no longer approve
@@ -206,6 +207,8 @@ async def nobody_left_to_approve(
     routing rule, since the corrected invoice may not route to it; and a chain
     only segregation strands, which stays a recall that opens an
     ``approval_chain_conflict`` (§606).
+
+    ``also_refused``: user ids segregation of duties will refuse by then too.
 
     The caller has asked ``approval_chain.refuse_unapprovable_step`` first, so
     the steps can be read.
@@ -257,7 +260,7 @@ async def nobody_left_to_approve(
             approval_config,
             await receipt_recorders(db, invoice),
             await inspection_recorders(db, invoice),
-        )
+        ) | set(also_refused)
         with_recaller = others | {str(recaller_id)}
 
     def stranded(refused: Collection[str]) -> bool:

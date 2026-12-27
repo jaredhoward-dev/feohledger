@@ -2813,7 +2813,8 @@ level, `params.level`, needs this approver, who may sign it only once; decisions
 approval step holds a value no approval can be decided on, with
 `params.way_out` when it is in the invoice's own frozen steps: `replace_steps`
 while an admin can replace them, whoever does joining the segregation set
-(§945), else `reenter`; the recall answers it too; decisions §885), and
+(§945), else `reenter`; the recall answers it too, unless an admin could replace
+them once the invoice is back in review, §1006; decisions §885), and
 the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose

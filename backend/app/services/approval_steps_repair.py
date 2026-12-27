@@ -24,6 +24,10 @@ steps named would be gone. So the replaced steps are kept on the instance, and
 :func:`restore_replaced_steps` puts them back as soon as an approval under them
 is no longer refused, whoever edited and in whatever order.
 
+**A recall may lead here.** :func:`recall_can_be_repaired` lets an approval be
+recalled into steps that cannot be read when an admin could then replace them
+(§1006).
+
 **No signature carries over.** The chain is cleared and starts at the first
 level; the signatures it held are listed on the audit row, and every Approve
 link sent for it stops working.
@@ -138,6 +142,65 @@ def approval_is_stuck(invoice: Invoice, instance, *, org_settings: dict | None) 
     return False
 
 
+def recall_leaves_it_stuck(invoice: Invoice, instance, *, org_settings: dict | None) -> bool:
+    """Whether ``invoice``, its approval recalled, would be stuck in the sense
+    of :func:`approval_is_stuck`: a recall clears the chain, so it is asked of
+    the steps alone."""
+    from app.services.approval_chain import clear_chain_state
+
+    if instance is None:
+        return False
+    state = copy.deepcopy(instance.state_data or {})
+    clear_chain_state(state)
+    recalled = SimpleNamespace(
+        steps_config_snapshot=instance.steps_config_snapshot, state_data=state
+    )
+    return approval_is_stuck(invoice, recalled, org_settings=org_settings)
+
+
+async def recall_can_be_repaired(
+    db: AsyncSession, invoice: Invoice, instance, *, recaller_id: uuid.UUID, org_settings
+) -> bool:
+    """Whether an approval of ``invoice`` recalled by ``recaller_id`` could be
+    given again once an admin replaces its steps (decisions §1006).
+
+    The recaller and the admin both join the segregation set, so the active
+    workflow must be completable without either: by some admin's choice, the
+    recaller's own first, since that takes out one person instead of two.
+
+    Not asked under a lock on the workflow. Unlike the invoice's own steps it
+    can be corrected afterwards, and the replacement judges it again.
+    """
+    from app.api.deps import ROLE_ADMIN, holds_any_role
+    from app.database import control_session_factory
+    from app.services.memberships import list_members
+    from app.services.workflow_engine import resolve_active_workflow_definition
+    from app.services.workflow_step_types import step_config
+
+    if not recall_leaves_it_stuck(invoice, instance, org_settings=org_settings):
+        return False
+    definition = await resolve_active_workflow_definition(
+        db, invoice.organization_id, invoice.entity_id
+    )
+    if _unusable_definition(definition) is not None:
+        return False
+    async with control_session_factory() as control:
+        members = await list_members(control, invoice.organization_id)
+    admins = [member.id for member in members if holds_any_role(member, (ROLE_ADMIN,))]
+    for admin_id in sorted(admins, key=lambda uid: uid != recaller_id):
+        if not await _nobody_could_approve(
+            db,
+            invoice,
+            instance,
+            actor_id=admin_id,
+            recaller_id=recaller_id,
+            approval_config=step_config(definition.steps_config, "approval"),
+            org_settings=org_settings,
+        ):
+            return True
+    return False
+
+
 async def _open_seat_signers(organization_id: uuid.UUID, *, cfo_only: bool) -> set[str]:
     """Everyone who could sign a step or level that names nobody: the active
     members holding ``invoice.approve`` here, through a custom role too, or
@@ -163,9 +226,11 @@ async def _nobody_could_approve(
     actor_id: uuid.UUID,
     approval_config: dict,
     org_settings: dict | None,
+    recaller_id: uuid.UUID | None = None,
 ) -> bool:
     """Whether the people left could not complete the new steps, with
-    ``actor_id`` refused for having replaced the old ones. Once replaced the
+    ``actor_id`` refused for having replaced the old ones, and ``recaller_id``
+    for a recall that has not happened yet. Once replaced the
     steps can be read, so there is no second try: the invoice would wait for
     good. A step or level that names nobody takes any approver, so it needs
     one, and one person signs one level only."""
@@ -189,6 +254,7 @@ async def _nobody_could_approve(
     from app.services.workflow_approvers import nobody_left_to_approve
 
     organization_id = invoice.organization_id
+    recaller = {str(recaller_id)} if recaller_id is not None else set()
     refused: set[str] = set()
     if approval_config.get("require_segregation", True) is not False:
         refused = escalation_ineligible(
@@ -196,7 +262,7 @@ async def _nobody_could_approve(
             approval_config,
             await receipt_recorders(db, invoice),
             await inspection_recorders(db, invoice),
-        ) | {str(actor_id)}
+        ) | {str(actor_id), *recaller}
     cfo_only = await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings)
     strategy = approval_config.get("approver_strategy")
 
@@ -219,6 +285,7 @@ async def _nobody_could_approve(
         invoice,
         instance,
         recaller_id=actor_id,
+        also_refused=recaller,
         approval_config=approval_config,
         org_settings=org_settings,
     ):
@@ -270,6 +337,23 @@ async def _held_active_definition(db: AsyncSession, invoice: Invoice) -> Workflo
     return None
 
 
+def _unusable_definition(definition: WorkflowDefinition | None) -> str | None:
+    """Why ``definition`` cannot govern an invoice whose steps it replaces, as
+    ``params.reason``, or ``None``; who could sign under it is not asked."""
+    from app.services.approval_chain import steps_are_unreadable
+    from app.services.workflow_step_types import step_config, step_enabled, steps_of
+
+    if definition is None:
+        return "missing"
+    steps = definition.steps_config
+    if not steps_of(steps, "approval") or not step_enabled(steps, "approval"):
+        # Replacing broken controls with none would let anyone approve.
+        return "no_approval"
+    if steps_are_unreadable(step_config(steps, "approval")):
+        return "unreadable"
+    return None
+
+
 async def _refusal(
     db: AsyncSession,
     invoice: Invoice,
@@ -281,9 +365,8 @@ async def _refusal(
 ) -> dict | None:
     """The one rule: what the door answers ``actor``, or ``None``."""
     from app.api.deps import ROLE_ADMIN, holds_any_role
-    from app.services.approval_chain import steps_are_unreadable
     from app.services.review import awaiting_review
-    from app.services.workflow_step_types import step_config, step_enabled, steps_of
+    from app.services.workflow_step_types import step_config
 
     if not holds_any_role(actor, (ROLE_ADMIN,)):
         return role_not_permitted()
@@ -295,25 +378,18 @@ async def _refusal(
             "An invoice's approval steps are replaced only while it is in review and its own "
             "steps can't be read.",
         )
-    steps = definition.steps_config if definition is not None else None
-    if definition is None:
-        reason = "missing"
-    elif not steps_of(steps, "approval") or not step_enabled(steps, "approval"):
-        # Replacing broken controls with none would let anyone approve.
-        reason = "no_approval"
-    elif steps_are_unreadable(new_config := step_config(steps, "approval")):
-        reason = "unreadable"
-    elif await _nobody_could_approve(
-        db,
-        invoice,
-        instance,
-        actor_id=actor.id,
-        approval_config=new_config,
-        org_settings=org_settings,
-    ):
+    reason = _unusable_definition(definition)
+    if reason is None:
+        if not await _nobody_could_approve(
+            db,
+            invoice,
+            instance,
+            actor_id=actor.id,
+            approval_config=step_config(definition.steps_config, "approval"),
+            org_settings=org_settings,
+        ):
+            return None
         reason = "no_approver"
-    else:
-        return None
     return coded_refusal(
         INVOICE_STEPS_NO_REPLACEMENT, _NO_REPLACEMENT_MESSAGES[reason], reason=reason
     )

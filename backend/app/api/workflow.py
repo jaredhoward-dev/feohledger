@@ -650,7 +650,9 @@ async def review_actions(
     ``erp_bill_void.invoice_void_refusal`` what ``POST /void-erp`` answers
     before it calls the ERP (§595), and, only on an invoice in review whose own
     steps can't be read, ``replace_steps``, what ``POST
-    /replace-approval-steps`` answers (§945). The modal offers
+    /replace-approval-steps`` answers (§945). ``recall_needs_new_steps`` is
+    ``true``, and no refusal, where an allowed recall leads to that state: an
+    admin then has to replace the steps (§1006). The modal offers
     an action exactly when its verdict is ``null`` and states the refusal
     otherwise, so it never restates a rule.
 
@@ -696,9 +698,8 @@ async def review_actions(
         # line figures, currency) and `edit_payee` (vendor, remittance address,
         # payment method), each null or what the edit doors would answer.
         **await paid_invoice_freeze.paid_edit_verdicts(db, invoice),
-        "recall_approval": await review_svc.recall_refusal(
-            db, invoice, actor=user, org_settings=org.settings
-        ),
+        # `recall_approval`, and `recall_needs_new_steps` (decisions §1006).
+        **await review_svc.recall_verdicts(db, invoice, actor=user, org_settings=org.settings),
         # `POST /void-erp` (decisions §595): the bill a push left in the ERP,
         # voided from the invoice itself. The adapter's scope is read from its
         # class; nothing is called.
@@ -854,7 +855,11 @@ async def recall_approval(
     inter-company (decisions §573); 409
     ``invoice_recall_claimed`` while a live payment or virtual card holds it;
     409 ``invoice_recall_no_approver`` when someone its frozen steps name can no
-    longer approve here and nobody else could approve it again (decisions §873).
+    longer approve here and nobody else could approve it again (decisions §873);
+    409 ``workflow_approval_invalid`` when they hold a value no approval can be
+    decided on (§885), unless an admin could replace them with the active
+    workflow's once the invoice is back in review (§1006): nobody can approve it
+    until one does.
     The permission is the approve and reject doors' (`invoice.approve`), so
     whoever may sign an approval may take one back; the predicate re-reads it
     for the verdict. Writes an `invoice.approval_recalled` audit row; the
