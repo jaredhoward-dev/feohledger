@@ -46,7 +46,8 @@ test.describe('/exceptions pagination', () => {
 		);
 		await loadMore.click();
 		await next;
-		expect(await page.locator('table tbody tr').count()).toBeGreaterThan(firstPageRows);
+		// The response lands before its rows are drawn, so wait for the first row past page 1.
+		await expect(page.locator('table tbody tr').nth(firstPageRows)).toBeVisible();
 	});
 
 	test('API default page size is 20', async ({ page }) => {
