@@ -231,7 +231,7 @@ enforces) followed by the same gate the endpoint raises from, in
 | approve | `report_approve_refusal`: submitted, segregation, CFO gate | `expense_report_not_submitted` (422), `expense_report_approval_segregation` (403), `expense_cfo_required` (403) |
 | reject | `report_reject_refusal`: submitted, not the owner | `expense_report_not_submitted`, `expense_report_self_reject` (403) |
 | compose | `report_compose_refusal`: draft, then owner | `expense_report_not_draft` (409), `expense_report_not_owner` |
-| match / create_expense | `card_txn_link_refusal`: not already matched | `card_txn_already_matched` (409) |
+| match / create_expense | `card_txn_link_refusal`: not already matched, and a charge (amount above zero) | `card_txn_already_matched`, `card_txn_not_a_charge` (409) |
 | unmatch | `card_txn_unmatch_refusal` | `card_txn_not_matched` (409) |
 | ignore | `card_txn_ignore_refusal`: not matched, not already ignored | `card_txn_matched_not_ignorable`, `card_txn_already_ignored` (409) |
 
@@ -254,6 +254,7 @@ of them are coded too, from the same module:
 | Deleting an expense a card transaction is reconciled to | `DELETE /api/expenses/{id}` | `expense_card_reconciled` (409) · `card_transaction_id` |
 | `/match` onto an expense already reconciled to a card line | `card_match_expense_refusal` | `card_txn_expense_already_matched` (409) |
 | `/match` across currencies | `card_match_expense_refusal` | `card_txn_currency_mismatch` (409) · `transaction_currency`, `expense_currency` |
+| A currency or payment-method change on an expense matched to a card transaction | `expense_matched_field_refusal` | `expense_card_matched_field` (409) · `card_transaction_id` |
 | Submit with blocking policy violations | `report_policy_blocked_detail` | `expense_report_policy_blocked` (422) · `count`; `detail.violations` kept beside the coded keys, each entry coded by the policy engine ([Policy engine](#policy-engine-wf3)) |
 | Submit with attached lines that have no rate locked into the report currency | `report_lines_unconverted_detail` | `expense_report_lines_unconverted` (422) · `count`, `currency` (the report's); `detail.expense_ids` kept |
 
@@ -346,10 +347,10 @@ source-scan drift guard so a new mutating handler can't reopen the hole.
 | POST | `/api/corporate-card-transactions/import-csv` | Import a card-feed CSV (`import_corporate_card_csv`). Columns: `external_txn_id,date,posted_date,merchant,amount,currency,card_last_four,card_ref`. `card_last_four` keeps the **last four digits** of whatever the cell holds (`1234`, a full PAN, `**** 1234`) — never the first four, which on a PAN are the issuer's BIN — and no full PAN is stored. Dedupes on `(org, external_txn_id)` — already-imported and in-file duplicate rows are skipped (counted). The insert itself is the final check (`expense_card_reconciliation.insert_card_txn_once`, `INSERT … ON CONFLICT DO NOTHING` on `uq_corporate_card_txn_external`), so two imports of the same feed at once count the loser's rows as skipped instead of answering 500. **Negative amounts are kept** (a refund / merchant credit / chargeback is a real feed line — same call as `CorporateCardTransactionBase.amount`, which omits `ge=0`); only an unparseable amount is a row error. **`currency` is required per row**: a blank cell, or no `currency` column, refuses the row (`csv_currency_required`), and a malformed one is refused rather than truncated (`csv_currency_invalid`, `params.value`) — never `USD` (decisions §377; the invoice importer's rule, §372). All rows in one upload share an `import_batch`. Returns `ImportResult.to_dict()` (`{imported, skipped, errors}`); `skipped` counts duplicates and refused rows, and every error carries `{row, code, params, message}` (`csv-import.md` § Every row error is coded), which the Cards tab lists above the table in the reader's language. Audited `card_txn.imported`. Mutate `admin`/`ap_manager`. Declared before `/{txn_id}`. |
 | POST | `/api/corporate-card-transactions/sync-virtual-cards` | **(item 5)** Create card-transaction rows from this tenant's charged `VirtualCard` rows (`status in (charged, completed)` with `amount_charged`). Idempotent via the synthetic `external_txn_id = vc:<provider_card_id>`; already-synced cards are skipped, including one a concurrent sync landed first (the same `insert_card_txn_once` insert — a skip, never a 500). `virtual_card_id`/`amount`/`merchant`/`entity_id` carried over. Returns `{created, skipped}`. Audited `card_txn.virtual_cards_synced`. Mutate `admin`/`ap_manager`. Declared before `/{txn_id}`. |
 | GET | `/api/corporate-card-transactions/{id}/match-suggestions` | Ranked candidate expenses: `amount` exact (`Decimal ==`) + **`currency` equal** + **same `entity_id` as the transaction** + `card_transaction_id IS NULL` + `expense_date` within ±5d of `txn_date`, ranked by fuzzy merchant similarity (token Jaccard) then date proximity. Returns `[{expense, score}]`. Read all roles. |
-| POST | `/api/corporate-card-transactions/{id}/match` | Body `{ expense_id }`. Reconcile: sets `txn.matched_expense_id` + `reconciliation_status=matched` AND `expense.card_transaction_id` + `expense.payment_method` (`virtual_card` when `txn.virtual_card_id` set, else `corporate_card`). **409** if either side already matched (`card_txn_already_matched` / `card_txn_expense_already_matched`), on a **currency mismatch** (`card_txn_currency_mismatch`), or when the expense belongs to **another entity** than the transaction (`card_txn_entity_mismatch` — the consolidated view reaches every subsidiary, so A's card charge could otherwise be reconciled against B's claim; `/create-expense` already carries the txn's entity onto its line). An expense's entity cannot be edited, so a line filed under the wrong subsidiary is recovered by deleting and re-entering it under the card's entity, or by minting it from the card with `/create-expense`). Audited both sides (`card_txn.matched` + `expense.card_matched`). Mutate `admin`/`ap_manager`. |
+| POST | `/api/corporate-card-transactions/{id}/match` | Body `{ expense_id }`. Reconcile: sets `txn.matched_expense_id` + `reconciliation_status=matched` AND `expense.card_transaction_id` + `expense.payment_method` (`virtual_card` when `txn.virtual_card_id` set, else `corporate_card`). **409** if either side already matched (`card_txn_already_matched` / `card_txn_expense_already_matched`), when the transaction is a refund or zero amount (`card_txn_not_a_charge`), on a **currency mismatch** (`card_txn_currency_mismatch`), or when the expense belongs to **another entity** than the transaction (`card_txn_entity_mismatch` — the consolidated view reaches every subsidiary, so A's card charge could otherwise be reconciled against B's claim; `/create-expense` already carries the txn's entity onto its line). An expense's entity cannot be edited, so a line filed under the wrong subsidiary is recovered by deleting and re-entering it under the card's entity, or by minting it from the card with `/create-expense`). Audited both sides (`card_txn.matched` + `expense.card_matched`). Mutate `admin`/`ap_manager`. |
 | POST | `/api/corporate-card-transactions/{id}/unmatch` | Clear both sides; `reconciliation_status=unmatched`; **restore `expense.payment_method` from `payment_method_before_match`**. Audited both sides (`expense.card_unmatched` records the restored value, PII-free). Mutate `admin`/`ap_manager`. |
-| POST | `/api/corporate-card-transactions/{id}/ignore` | `reconciliation_status=ignored` (deliberately not reconciled — refunds/fees). **409** on a matched transaction (unmatch it first), and on one already ignored (a repeat used to write a second audit row for nothing). An ignored transaction can still be matched or turned into an expense — that is how an ignore is undone. Audited `card_txn.ignored`. Mutate `admin`/`ap_manager`. |
-| POST | `/api/corporate-card-transactions/{id}/create-expense` | Mint an `Expense` from the txn (`expense_date=txn_date`, merchant, amount, currency, `payment_method` per `virtual_card_id`, entity carried over), **refresh its `policy_violations`** (best-effort, same as every other expense write path), then match it both sides. **409** if the txn is already matched. Audited `expense.created` + the match pair. Mutate `admin`/`ap_manager`/`ap_clerk`. |
+| POST | `/api/corporate-card-transactions/{id}/ignore` | `reconciliation_status=ignored` (deliberately not reconciled — refunds/fees). **409** on a matched transaction (unmatch it first), and on one already ignored (a repeat used to write a second audit row for nothing). An ignored charge can still be matched or turned into an expense — that is how an ignore is undone. Audited `card_txn.ignored`. Mutate `admin`/`ap_manager`. |
+| POST | `/api/corporate-card-transactions/{id}/create-expense` | Mint an `Expense` from the txn (`expense_date=txn_date`, merchant, amount, currency, `payment_method` per `virtual_card_id`, entity carried over), **refresh its `policy_violations`** (best-effort, same as every other expense write path), then match it both sides. **409** if the txn is already matched, or is a refund or zero amount (`card_txn_not_a_charge`). Audited `expense.created` + the match pair. Mutate `admin`/`ap_manager`/`ap_clerk`. |
 
 #### Reconciliation strategy
 
@@ -379,6 +380,24 @@ column is nullable with NULL given a defined meaning (*unknown, therefore do not
 change it*) rather than a guessed `out_of_pocket`. Those rows keep exactly the
 state they are in today; the next match/unmatch cycle records and restores
 normally.
+
+**A refund is never an expense** (decisions §1014). The feed keeps a refund as a
+negative line, but an expense is always positive: a negative line on a report
+nets its total under the CFO threshold. `/create-expense` copies the card line's
+amount without passing the request schema's `gt=0`, so it minted such a line, and
+a 7,000 report with a 3,000 refund on it needed no CFO. `card_txn_link_refusal`
+now refuses `/create-expense` and `/match` on a zero or negative transaction, the
+row's verdicts say so, and the Cards tab offers only Ignore.
+
+**A matched expense keeps its currency and payment method** (decisions §1014).
+`/match` refuses a pair in two currencies and stamps the payment method, but the
+owner could then PATCH either and leave the match standing: a company-card charge
+claimed back as out of pocket. `PATCH /api/expenses/{id}` answers **409**
+`expense_card_matched_field` (`params.card_transaction_id`) when it would change
+one of them (`expense_matched_field_refusal`, asked under the line's row lock);
+unmatch first. Re-sending the stored value is no change. The amount stays
+editable, since `/match` does not compare amounts. The edit dialog disables both
+fields and says why.
 
 **`create-expense` evaluates policy on the row it mints.** It never called
 `_refresh_policy_violations`, so a card-derived line carried no policy flags
@@ -589,6 +608,12 @@ live in `services/expense_preapproval_cover.py`:
   under the lock covers nothing. The report's reporting-currency total (an FX
   call) is locked **before** the draw, so a slow rate provider never holds the
   pre-approval locks other submits wait on (§570).
+- **Submit stores what it found** (decisions §1014). A successful submit writes
+  the verdict it just reached to each line's `policy_violations`, so the approver
+  reads the advisory flags as of the submit. Before, the flags were those of the
+  line's last write: a line attached before its request was approved still said
+  `preapproval_required` after submit had covered it, and a limit set since was
+  not flagged.
 - **Advisory flags read the remaining balance.** `_approved_preapproval_amount`
   returns a linked line's own draw, otherwise the largest *remaining* balance, so
   a draft line written after the estimate is spent shows `preapproval_required`
@@ -1050,6 +1075,11 @@ rows on the trail. It also pins the three currency/state guards: a cross-currenc
 expense is neither suggested nor accepted by `/match` (409), `/ignore` refuses a
 matched transaction and stays reversible via `/unmatch`, and a negative refund
 row survives the CSV import (only an unparseable amount is a row error).
+
+`backend/tests/test_expense_card_line_guards.py` (`realdb`) — a refund or zero
+card line refused by `/create-expense` and `/match` with the verdicts agreeing,
+the CFO gate no longer nettable by one, and a matched expense keeping its
+currency and payment method until it is unmatched.
 
 `backend/tests/test_expense_card_unmatch_restore.py` (`realdb`) — the
 record/restore cycle for `payment_method`: an out-of-pocket expense mis-matched

@@ -204,6 +204,7 @@ export const messages = {
 	'refusal.cardTxnNotMatched': "Diese Kartentransaktion ist keiner Ausgabe zugeordnet.",
 	'refusal.cardTxnMatchedNotIgnorable': "Diese Kartentransaktion ist zugeordnet. Heben Sie die Zuordnung auf, bevor Sie sie ignorieren.",
 	'refusal.cardTxnAlreadyIgnored': "Diese Kartentransaktion wird bereits ignoriert.",
+	'refusal.cardTxnNotACharge': "Diese Kartentransaktion ist eine Erstattung oder ein Nullbetrag und kann keine Ausgabe sein. Ignorieren Sie sie stattdessen.",
 	'refusal.intakeStatusRefused': "Das ist nicht möglich, solange diese Anfrage den Status {status} hat.",
 	'refusal.requisitionStatusRefused': "Das ist nicht möglich, solange diese Bestellanforderung den Status {status} hat.",
 	'refusal.requisitionApprovalSegregation': "Funktionstrennung: Wer diese Bestellanforderung gestellt oder bearbeitet hat, darf sie nicht auch freigeben.",

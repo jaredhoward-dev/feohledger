@@ -937,6 +937,7 @@ const BUILDERS: Record<string, Builder> = {
 	card_txn_not_matched: fixed('refusal.cardTxnNotMatched'),
 	card_txn_matched_not_ignorable: fixed('refusal.cardTxnMatchedNotIgnorable'),
 	card_txn_already_ignored: fixed('refusal.cardTxnAlreadyIgnored'),
+	card_txn_not_a_charge: fixed('refusal.cardTxnNotACharge'),
 	// `services/procurement_controls.py` — an intake / requisition lifecycle
 	// action its status does not allow (the /intake and /requisitions rows'
 	// `actions` verdicts are read from the same gates)
@@ -1051,6 +1052,7 @@ const BUILDERS: Record<string, Builder> = {
 			: t('refusal.expenseFxRateUnavailable', { source, target });
 	},
 	expense_card_reconciled: fixed('refusal.expenseCardReconciled'),
+	expense_card_matched_field: fixed('refusal.expenseCardMatchedField'),
 	card_txn_expense_already_matched: fixed('refusal.cardTxnExpenseAlreadyMatched'),
 	card_txn_entity_mismatch: fixed('refusal.cardTxnEntityMismatch'),
 	card_txn_currency_mismatch: (p, t) => {

@@ -79,6 +79,7 @@ from app.services.expense_controls import (
     EXPENSE_FX_RATE_UNAVAILABLE,
     EXPENSE_FX_SOURCE_MISSING,
     expense_creator_refusal,
+    expense_matched_field_refusal,
     report_approve_check,
     report_approve_refusal,
     report_compose_refusal,
@@ -1299,7 +1300,9 @@ async def get_expense(
         {
             400: "Malformed report_id.",
             404: "No such expense or report.",
-            409: "The expense's report is locked, or the target report is no longer a draft.",
+            409: "The expense's report is locked, the target report is no longer a draft, or "
+            "the edit changes the currency or payment method of an expense matched to a card "
+            "transaction.",
         }
     ),
 )
@@ -1416,6 +1419,20 @@ async def update_expense(
         _require_report_unlocked(owning)
     elif changed:
         _require_loose_line_creator(expense, user)
+
+    if changed:
+        # Read under the line's lock, after its report's: a match committed
+        # since this request loaded the line is seen, and one in flight waits.
+        matched_txn_id = (
+            await db.execute(
+                select(Expense.card_transaction_id)
+                .where(Expense.id == expense.id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        refusal = expense_matched_field_refusal(matched_txn_id, changed)
+        if refusal is not None:
+            raise refusal.http()
 
     # An amount / currency change ripples into the owning report's total — the
     # locked conversion describes the OLD amount+currency, so it must be re-locked.
@@ -2119,10 +2136,20 @@ async def submit_report(
             detail=report_policy_blocked_detail(blocking),
         )
 
+    # What is left is advisory, and it is what the approver should read. The
+    # flags already stored date from the line's last write: before this submit
+    # drew its cover, and before any policy edited since (decisions §1014).
+    flags: dict[str, list[dict]] = {}
+    for v in violations:
+        flags.setdefault(v["expense_id"], []).append(
+            {k: value for k, value in v.items() if k != "expense_id"}
+        )
+
     report.status = ExpenseReportStatus.submitted
     report.submitted_at = datetime.now(UTC)
     for child in report.expenses:
         child.status = ExpenseStatus.submitted
+        child.policy_violations = flags.get(str(child.id))
         # Never cleared: the approver now sees this line's receipts, so they
         # outlive a reject, a detach and a delete (decisions §793).
         child.keep_receipts_on_delete = True
