@@ -1260,6 +1260,7 @@
   "paymentFailureInvoiceBlocked": "Une exception ouverte bloque cette facture",
   "paymentFailureVendorNotActive": "Le fournisseur n’est pas actif",
   "paymentFailureErpBill": "La facture dans le système comptable n’est pas ouverte",
+  "paymentFailurePayInErp": "Cette facture est payée dans le système comptable, pas depuis FeohLedger",
   "paymentFailureInternational": "Le paiement international n’a pas pu être préparé",
   "paymentFailureNotConfigured": "Le prestataire de paiement n’est pas configuré",
   "paymentFailurePayeeDetailsMissing": "Les coordonnées de paiement du fournisseur manquent pour ce mode",

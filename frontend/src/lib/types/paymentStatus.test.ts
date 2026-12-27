@@ -259,6 +259,7 @@ describe('payment failure codes', () => {
 		'invoice_blocked',
 		'vendor_not_active',
 		'erp_bill',
+		'pay_in_erp',
 		'international',
 		'not_configured',
 		'payee_details_missing',

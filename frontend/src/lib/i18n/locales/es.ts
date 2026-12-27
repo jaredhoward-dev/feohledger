@@ -937,6 +937,7 @@ export const messages = {
 	'payments.failure.invoice_blocked': "Una excepción abierta bloquea esta factura",
 	'payments.failure.vendor_not_active': "El proveedor no está activo",
 	'payments.failure.erp_bill': "La factura en el sistema contable no está abierta",
+	'payments.failure.pay_in_erp': "Esta factura se paga en el sistema contable, no desde FeohLedger",
 	'payments.failure.international': "No se pudo preparar el pago internacional",
 	'payments.failure.not_configured': "El proveedor de pagos no está configurado",
 	'payments.failure.payee_details_missing': "Faltan los datos de pago del proveedor para este método",

@@ -1454,6 +1454,7 @@
   "paymentFailureInvoiceBlocked": "未解決の例外がこの請求書をブロックしています",
   "paymentFailureVendorNotActive": "仕入先が有効ではありません",
   "paymentFailureErpBill": "会計システム上の請求書が未払い状態ではありません",
+  "paymentFailurePayInErp": "この請求書は FeohLedger ではなく会計システムで支払います",
   "paymentFailureInternational": "海外送金を準備できませんでした",
   "paymentFailureNotConfigured": "決済プロバイダーが設定されていません",
   "paymentFailurePayeeDetailsMissing": "この支払方法に必要な仕入先の支払情報がありません",

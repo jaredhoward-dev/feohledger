@@ -5619,6 +5619,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'A conta no sistema contábil não está aberta';
 
   @override
+  String get paymentFailurePayInErp =>
+      'Esta fatura é paga no sistema contábil, não pelo FeohLedger';
+
+  @override
   String get paymentFailureInternational =>
       'Não foi possível preparar o pagamento internacional';
 
@@ -12165,6 +12169,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get paymentFailureErpBill =>
       'A conta no sistema contábil não está aberta';
+
+  @override
+  String get paymentFailurePayInErp =>
+      'Esta fatura é paga no sistema contábil, não pelo FeohLedger';
 
   @override
   String get paymentFailureInternational =>

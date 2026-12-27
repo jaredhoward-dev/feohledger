@@ -6578,7 +6578,7 @@ async def export_run_nacha(
     # local check has passed, so a file refused for a local reason costs no
     # ERP call, and made concurrently (decisions §362), because every lock this
     # request holds is held across the reads.
-    from app.services.erp_status_sync import erp_bill_dispatch_refusals
+    from app.services.erp_status_sync import ERP_BILL_PAY_IN_ERP, erp_bill_dispatch_refusals
 
     erp_refusals = await erp_bill_dispatch_refusals(
         db, [(invoice, payment) for payment, invoice in checked], org=org
@@ -6591,6 +6591,15 @@ async def export_run_nacha(
         # tests/test_erp_dispatch_check.py).
         await db.commit()
     for (_payment, invoice), erp_refusal in zip(checked, erp_refusals, strict=True):
+        if erp_refusal == ERP_BILL_PAY_IN_ERP:
+            # Staging the run again changes nothing (decisions §1027).
+            raise _refuse(
+                NACHA_PAYMENT_NOT_PAYABLE,
+                "this bill is paid in the accounting system, which takes no payment "
+                f"from FeohLedger ({erp_refusal}). Cancel the run and pay it there.",
+                invoice,
+                reason=erp_refusal,
+            )
         if erp_refusal in ("erp_bill_unverified", "erp_bill_void_pending"):
             # Nothing is wrong with the run; the bill could not be vouched
             # for right now. Retrying the export is the fix, not re-staging.

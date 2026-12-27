@@ -5625,6 +5625,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die Rechnung im Buchhaltungssystem ist nicht offen';
 
   @override
+  String get paymentFailurePayInErp =>
+      'Diese Rechnung wird im Buchhaltungssystem bezahlt, nicht über FeohLedger';
+
+  @override
   String get paymentFailureInternational =>
       'Die Auslandszahlung konnte nicht vorbereitet werden';
 

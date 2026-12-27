@@ -384,6 +384,9 @@ _RETRY_SAFE_FAILURE_PREFIXES = (
     "erp_bill_unverified",
     "erp_bill_void_pending",
     "erp_bill_unlinked:",
+    # The ERP takes no payment of ours, so its bills are paid there (decisions
+    # §1027). Refused before any read or rail call.
+    "erp_bill_pay_in_erp",
     # Another request held the invoice row lock past
     # `settings.payment_invoice_lock_timeout_ms`. `_lock_payment_invoice` is the
     # first thing dispatch does, so this is refused before any processor call.

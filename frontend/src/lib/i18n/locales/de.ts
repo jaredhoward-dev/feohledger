@@ -935,6 +935,7 @@ export const messages = {
 	'payments.failure.invoice_blocked': "Eine offene Ausnahme sperrt diese Rechnung",
 	'payments.failure.vendor_not_active': "Der Lieferant ist nicht aktiv",
 	'payments.failure.erp_bill': "Die Rechnung im Buchhaltungssystem ist nicht offen",
+	'payments.failure.pay_in_erp': "Diese Rechnung wird im Buchhaltungssystem bezahlt, nicht über FeohLedger",
 	'payments.failure.international': "Die Auslandszahlung konnte nicht vorbereitet werden",
 	'payments.failure.not_configured': "Der Zahlungsanbieter ist nicht eingerichtet",
 	'payments.failure.payee_details_missing': "Für diese Zahlungsart fehlen die Zahlungsdaten des Lieferanten",

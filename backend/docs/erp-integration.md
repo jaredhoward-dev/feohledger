@@ -1092,36 +1092,66 @@ End to end: `frontend/tests-e2e/erp/netsuite-status-sync.spec.ts` (a person's
 payment, a partial payment, a deleted write-back, a re-run, each pass started
 with the panel's button; the opt-in off, where the panel offers none).
 
-### Business Central: no status sync-back
+### Business Central: status sync-back, read only
 
-Decisions §546. Business Central is **not** a status-sync adapter
-(`supports_status_sync` stays False, and there is no per-tenant opt-in):
-its standard API v2.0 cannot do the two things §295 rests on. Checked
-2026-11-25 against Microsoft Learn and the API's own AL source
-(`microsoft/BCApps`, `src/Apps/W1/APIV2/app/src/pages/`):
+Decisions §1027 (replaces §546's "cannot be built"). A bill paid, part-paid or
+cancelled in Business Central reaches FeohLedger. **FeohLedger never pays such
+a bill itself.** Nothing here has run against a real Business Central company:
+the shapes come from Microsoft's reference and BC's published AL source, and
+the tests run against `tools/fake-erp`. So it is an opt-in, off by default:
+`settings.erp.dynamics_365_bc_status_sync: "on"` (the ERP form's **Payment
+status sync**), and `FEOH_ERP_STATUS_SYNC_ENABLED` must be on too. Without both,
+a push closes at `done` and the §528 poll reads BC's `Paid` as
+`settled_no_payment`, as before.
 
-- **No open amount.** `purchaseInvoice` states `totalAmountIncludingTax` and a
-  `status`, but no remaining amount, and API v2.0 publishes no vendor ledger
-  entry. `Open` covers a part-paid invoice, so §296's dispatch read could not
-  tell "nothing taken off" from "half paid by a person", and `post_payment`
-  could not prove it is never above what is open.
-- **`Paid` is `Closed`.** The aggregator sets `Paid` whenever the posted
-  invoice's vendor ledger entry is closed, a credit memo applied in full
-  included. Nothing in v2.0 says what closed it, so the cash cannot be stated
-  (§303).
-- **No way to post our payment against the bill.** A `vendorPayment` line
-  carries `appliesToInvoiceId` and `externalDocumentNumber`, but
-  `vendorPaymentJournals` has no bound actions; the `post` action is on
-  `journals`, whose lines have no applies-to field and whose page is filtered
-  to the general journal template. A line we create stays unposted in BC.
-  `void_payment` is moot, since nothing would be posted; it keeps the base
-  refusal.
+Sources, checked 2026-12-26:
 
-What a BC tenant gets instead: the push closes at `done` as before; the §528
-poll sweep reads `get_invoice_status`, where BC's `Paid` is
-`settled_no_payment`, so it opens a payment-blocking reconciliation and never
-books a cash payment. Durable fix: `docs/followups.md`, "A bill paid in an
-ERP other than QuickBooks or Xero".
+- [`purchaseInvoice`](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/resources/dynamics_purchaseinvoice)
+  (API v2.0, dated 2026-08-21): `status` and total, no remaining amount.
+- [`vendorLedgerEntry`](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-analytics/resources/dynamics_vendorledgerentry)
+  of the [Analytics API](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-analytics/api-analytics-overview)
+  (dated 2026-06-08 and 2026-06-12): what was applied to a bill, one row per
+  detailed entry, in **local currency only**. Read-only. Microsoft describes it
+  as a reporting API, not one for transactions.
+- `vendorPaymentJournal` / `vendorPayment` (API v2.0, dated 2026-08-21): no
+  bound action, so no documented way to post a payment.
+
+**How a bill is read** (`bill_report`): the `purchaseInvoice`, then the one
+vendor ledger entry with its number, type `Invoice` and pay-to vendor, then what
+each other entry took off it (an unapplied payment nets to zero).
+
+| Business Central | Report | Here |
+|---|---|---|
+| Entry open, nothing applied | `open` | nothing |
+| Entry open, something applied | `partially_paid` | blocking `payment_reconciliation` |
+| Entry closed by `Payment` entries only | `paid`, with cash and date | recorded as an external payment, then `paid` |
+| Closed with a credit memo, discount, tolerance or rounding in it | `paid`, `settled_by_credit` | blocking `payment_reconciliation`; no cash booked |
+| `Canceled` | `deleted` | flagged, as for the other ERPs |
+| 404, draft, corrective, or invoice and ledger disagree | `unknown` | nothing; a warning is logged |
+| 403, 5xx, unreadable answer | raises | the pass fails and is retried |
+
+- Disagreement is expected at times: the ledger is read from a replica that can
+  lag, and the company's Power BI setup can hide entries by date.
+- A bill in another currency is never given a converted figure. Closed by
+  payments alone, its cash is its own total in its own currency; a part payment
+  states no amount.
+- `changed_bills` reads `lastModifiedDateTime`, which a **part payment does not
+  move**. So `change_query_complete` is False and every pass also reads each
+  bill still payable here: about four calls per open bill.
+
+**Why FeohLedger refuses to pay.** Paid here, the bill would stay open in BC and
+be paid again. `accepts_payment_writeback = False` makes the dispatch check
+(§296) answer `erp_bill_pay_in_erp` before any read, on every rail, NACHA export
+and virtual card. No exception is opened: the bill is paid in BC and read back.
+`post_payment` / `void_payment` keep the base refusal.
+
+**Before turning it on** the Entra application needs read access to the
+Analytics API (the Power BI Reports app and its permission set), and the
+company's Power BI vendor-ledger dates must cover the open bills. Do a full pass
+against a sandbox first (#654). Turning the opt-in off again leaves bills
+already landed at `posted_in_erp` payable here with no check, as for NetSuite.
+
+Tests: `backend/tests/test_bc_status_sync_adapter.py`.
 
 ### Live QuickBooks contract check
 
@@ -1396,7 +1426,7 @@ POST /purchaseInvoices
 
 **Status field:** `status` — `Draft`, `In Review`, `Open` (posted), `Paid` (the posted
 invoice's `Closed` flag: settled by anything, so read as `settled_no_payment`), `Canceled`,
-`Corrective`. No status sync-back: see § Business Central: no status sync-back.
+`Corrective`. What paid it: § Business Central: status sync-back, read only.
 
 **Webhook support:** Business Central supports webhooks via subscriptions API:
 ```
@@ -4934,7 +4964,7 @@ period or an inactive vendor on the create or in the job, and whether
 | `list_gl_accounts` | `GET accounts` — `number` → code, `displayName` → name, `id` → `erp_account_id`, `category` Assets/Liabilities/Equity/Income/Cost of Goods Sold/Expense → asset/liability/equity/revenue/expense/expense (blank → unclassified). Heading / total accounts are skipped (BC refuses a line on one); blocked accounts, and Posting accounts with `directPosting: false` (control accounts — payables, bank, inventory — which refuse a purchase line), are emitted `active=False`. |
 | `list_pos` | `GET purchaseOrders?$expand=purchaseOrderLines` — total `totalAmountIncludingTax`; status `Draft` (unreleased) / `In Review` (pending approval) → unissued (decisions §394), `Open` and anything else → open; vendor linked by `vendorId` (the vendor GUID `list_vendors` stamps; BC's empty GUID is no vendor) before `vendorName`; `currencyCode` only when non-blank; `requestedReceiptDate` unless BC's blank `0001-01-01`; comment lines dropped |
 | `list_vendors` | `GET vendors?$expand=paymentTerm` — `payment_terms` is the term's `code` (`30 DAYS`), never the vendor's `paymentTermsId` GUID (no term, or no expansion, → None); `blocked` `Payment` or `All` → `active=False`, so the sync never makes a blocked vendor a payee and marks a linked one `inactive` |
-| `get_invoice_status` | `GET purchaseInvoices({id})` — `Draft` / `Open` / `Canceled`; BC's `Paid` reads **`settled_no_payment`**, never `paid`: BC derives it from the posted invoice's `Closed` flag, which a credit memo closes as surely as a payment, and API v2.0 shows neither (decisions §303, §546); `Corrective` (an invoice BC made by cancelling a posted credit memo — a live document, never one we pushed) and blank are `unknown` |
+| `get_invoice_status` | `GET purchaseInvoices({id})` — `Draft` / `Open` / `Canceled`; BC's `Paid` reads **`settled_no_payment`**, never `paid`: BC derives it from the posted invoice's `Closed` flag, which a credit memo closes as surely as a payment, and API v2.0 shows neither (decisions §303, §546; the status sync asks the ledger instead, §1027); `Corrective` (an invoice BC made by cancelling a posted credit memo — a live document, never one we pushed) and blank are `unknown` |
 | `find_posted_bill` | the push's lookup (`GET purchaseInvoices?$filter=vendorId eq … and vendorInvoiceNumber eq '…'`) → `GET purchaseInvoices({id})` (parsed exactly) → for a blank `currencyCode`, `GET companyInformation` — the orphan-bill lookup (decisions §597): the invoice found, or none; raises `BusinessCentralLookupError` on a lookup or record it cannot read, two hits, or a record on another vendor, and `ValueError` unsent on what the push refuses before any call. GETs only. Its key is shared (`bill_lookup_key_shared`) |
 | `void_invoice` | `GET purchaseInvoices({id})`; a `Draft` is deleted (`DELETE` with `If-Match` = the etag just read — never `*`; a read with no etag returns `False` unsent); anything else returns `False` |
 

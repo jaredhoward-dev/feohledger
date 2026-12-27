@@ -7924,6 +7924,12 @@ abstract class AppLocalizations {
   /// **'The bill in the accounting system is not open'**
   String get paymentFailureErpBill;
 
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `pay_in_erp` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'This bill is paid in the accounting system, not from FeohLedger'**
+  String get paymentFailurePayInErp;
+
   /// Payment History: why a payment failed or is held, from its coded `failure_code` `international` (backend services/payment_failure_codes.py). Never the free-text reason.
   ///
   /// In en, this message translates to:
