@@ -27,7 +27,8 @@ Eligibility
 -----------
 Invoices in `IMMUTABLE_STATUSES` (sending_to_erp through paid) are
 excluded — once an invoice has left the AP team's hands, re-coding it
-would create reconciliation drift with the ERP.
+would create reconciliation drift with the ERP. So is one an AI read is under
+way for: the read sets the GL code itself and would replace this one.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from app.models.gl_account import GLAccount
 from app.models.invoice import Invoice
 from app.models.invoice_status import POST_APPROVAL_LOCKED_STATUSES
 from app.models.vendor_priors import VendorExtractionPrior
+from app.services.extraction_jobs import read_in_progress
 from app.services.gl_chart import chart_is_empty
 
 if TYPE_CHECKING:
@@ -173,6 +175,8 @@ class RecodeReport:
 
     matched: int = 0
     skipped_immutable: int = 0
+    # An AI read is under way and will set the GL code itself (decisions §996).
+    skipped_still_extracting: int = 0
     skipped_no_vendor: int = 0
     skipped_no_change: int = 0
     # The vendor has no learned `gl_account` correction at all, and AI fallback
@@ -201,6 +205,7 @@ class RecodeReport:
             "by_source": dict(self.by_source),
             "skipped": {
                 "immutable_status": self.skipped_immutable,
+                "still_extracting": self.skipped_still_extracting,
                 "no_vendor": self.skipped_no_vendor,
                 "no_change": self.skipped_no_change,
                 "no_prior_no_ai": self.skipped_no_prior_no_ai,
@@ -318,6 +323,7 @@ class _ScopeQuery:
     eligible: list[Invoice]
     skipped_immutable: int
     skipped_no_vendor: int
+    skipped_still_extracting: int
 
 
 async def _select_scope(
@@ -327,7 +333,8 @@ async def _select_scope(
 ) -> _ScopeQuery:
     """Resolve filter → eligible rows + skip-bucket counts.
 
-    Eligibility (immutable-status + must-have-vendor) is pushed into
+    Eligibility (immutable-status + must-have-vendor + not being read, whose
+    code the read would overwrite, decisions §996) is pushed into
     SQL so we don't ferry the org's entire invoice history into Python
     just to discard most of it.
 
@@ -360,6 +367,7 @@ async def _select_scope(
         *base_filters,
         Invoice.status.notin_(_IMMUTABLE_STATUSES),
         Invoice.vendor_id.is_not(None),
+        ~read_in_progress(),
     )
     rows = (await db.execute(eligible_q)).scalars().all()
 
@@ -386,10 +394,19 @@ async def _select_scope(
         )
     ).scalar() or 0
 
+    still_extracting_count = (
+        await db.execute(
+            select(func.count())
+            .select_from(Invoice)
+            .where(*base_filters, Invoice.vendor_id.is_not(None), read_in_progress())
+        )
+    ).scalar() or 0
+
     return _ScopeQuery(
         eligible=list(rows),
         skipped_immutable=int(immutable_count),
         skipped_no_vendor=int(no_vendor_count),
+        skipped_still_extracting=int(still_extracting_count),
     )
 
 
@@ -421,6 +438,7 @@ async def bulk_recode_gl(
     eligible = scope.eligible
     report.skipped_immutable = scope.skipped_immutable
     report.skipped_no_vendor = scope.skipped_no_vendor
+    report.skipped_still_extracting = scope.skipped_still_extracting
     report.matched = len(eligible)
 
     vendor_ids = {inv.vendor_id for inv in eligible if inv.vendor_id}

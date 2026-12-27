@@ -595,6 +595,7 @@ export const messages = {
 	'invoices.bulkRecode.summary.aiHint': '(werden beim Anwenden neu extrahiert)',
 	'invoices.bulkRecode.summary.skippedNoChange': 'Übersprungen (bereits zugeordnet)',
 	'invoices.bulkRecode.summary.skippedImmutable': 'Übersprungen (unveränderlicher Status)',
+	'invoices.bulkRecode.summary.skippedReading': 'Übersprungen (wird noch ausgelesen)',
 	'invoices.bulkRecode.summary.skippedNoPrior': 'Übersprungen (kein gelerntes Konto)',
 	'invoices.bulkRecode.changes': 'Änderungen ({n})',
 	'invoices.bulkRecode.col.invoice': 'Rechnung',

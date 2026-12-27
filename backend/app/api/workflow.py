@@ -643,7 +643,7 @@ async def review_actions(
     `/send-to-erp` and `/retry-erp`'s, :func:`resubmit_refusal` `/resubmit`'s,
     ``invoice_entry.manage_file_refusal`` the `/file` routes',
     ``invoice_entry.edit_financials_refusal`` what `PATCH` (on a financial
-    field) and `PUT /line-items` would answer (decisions §370),
+    field) and `PUT /line-items` would answer (decisions §370, §996),
     ``paid_invoice_freeze.paid_edit_verdicts`` what those doors answer a change
     to the money or payee of an invoice with a payment row (§857, §863), and
     ``review.recall_refusal`` `/recall-approval`'s (decisions §374), and — on a
@@ -696,7 +696,7 @@ async def review_actions(
         **ebc.confirm_verdicts(invoice, orphan_instance, user, org.settings),
         "resubmit": resubmit_refusal(user, invoice),
         "manage_file": manage_file_refusal(user, invoice),
-        "edit_financials": edit_financials_refusal(user, invoice),
+        "edit_financials": await edit_financials_refusal(db, user, invoice),
         # The payment freeze (decisions §857, §863): `edit_amounts` (money,
         # line figures, currency) and `edit_payee` (vendor, remittance address,
         # payment method), each null or what the edit doors would answer.

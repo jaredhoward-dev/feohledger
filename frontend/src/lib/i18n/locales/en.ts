@@ -669,6 +669,7 @@ export const en = {
 	'invoices.bulkRecode.summary.aiHint': '(would re-extract on apply)',
 	'invoices.bulkRecode.summary.skippedNoChange': 'Skipped (already coded)',
 	'invoices.bulkRecode.summary.skippedImmutable': 'Skipped (immutable status)',
+	'invoices.bulkRecode.summary.skippedReading': 'Skipped (still being read)',
 	'invoices.bulkRecode.summary.skippedNoPrior': 'Skipped (no learned code)',
 	'invoices.bulkRecode.changes': 'Changes ({n})',
 	'invoices.bulkRecode.col.invoice': 'Invoice',

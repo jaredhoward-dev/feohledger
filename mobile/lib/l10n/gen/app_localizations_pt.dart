@@ -4510,6 +4510,10 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'Esta fatura ainda está sendo lida. Aguarde o fim da extração.';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       'Uma aprovação é revogada uma fatura por vez, com um motivo: use Revogar aprovação na fatura.';
 
@@ -11059,6 +11063,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String codedRefusalInvoiceStatusImmutable(String status) {
     return 'Esta fatura está com status $status, então não pode mais ser alterada.';
   }
+
+  @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'Esta fatura ainda está sendo lida. Aguarde o fim da extração.';
 
   @override
   String get codedRefusalInvoiceRecallOneAtATime =>

@@ -28,12 +28,14 @@ whenever the uploader is not the reader or the segregation set is non-empty.
 """
 
 from fastapi import HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, ROLE_AP_CLERK, ROLE_AP_MANAGER, ROLE_CFO, holds_any_role
 from app.api.refusals import coded_refusal, role_not_permitted
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import financially_locked, was_ever_approved
 from app.models.user import User
+from app.services import extraction_jobs
 
 #: The roles whose invoice reach goes past entry (delete, ERP, the `approved`
 #: metadata window).
@@ -59,6 +61,10 @@ INVOICE_DOCUMENT_LOCKED = "invoice_document_locked"
 #: `PUT /invoices/{id}/line-items`, on a financially locked invoice
 #: (`models/invoice_status.financially_locked`). ``params.status``.
 INVOICE_FINANCIALLY_LOCKED = "invoice_financially_locked"
+
+#: A `pending` invoice whose read would replace the change: `PATCH`, `PUT
+#: /line-items` (decisions §996), and `POST /bulk/status`'s move to draft (§253).
+INVOICE_STILL_EXTRACTING = "invoice_still_extracting"
 
 # An explicit allowlist, so a status added later is outside the window until
 # someone decides otherwise. `ready_for_review` is NOT in it: once submitted,
@@ -189,17 +195,44 @@ def financial_lock_refusal(invoice: Invoice) -> dict | None:
     )
 
 
-def edit_financials_refusal(user: User, invoice: Invoice) -> dict | None:
+def still_extracting() -> dict:
+    """The coded refusal for :data:`INVOICE_STILL_EXTRACTING`."""
+    return coded_refusal(
+        INVOICE_STILL_EXTRACTING,
+        "the invoice is still being read; wait for extraction to finish",
+    )
+
+
+async def refuse_edit_under_a_read(db: AsyncSession, invoice: Invoice) -> None:
+    """409 a content edit the AI read would overwrite when it lands (decisions
+    §996). The caller holds the invoice's row lock.
+
+    A `pending` invoice no read is coming for stays editable. Whatever is left
+    of its queue row goes with the edit, in the same transaction, so a queue
+    that comes back to life cannot read over what the person keyed.
+    """
+    if invoice.status != InvoiceStatus.pending:
+        return
+    if await extraction_jobs.being_read(db, invoice):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=still_extracting())
+    await extraction_jobs.drop_job(db, invoice.id)
+
+
+async def edit_financials_refusal(db: AsyncSession, user: User, invoice: Invoice) -> dict | None:
     """What `PATCH` with a financial field, and `PUT /line-items`, would answer
-    ``user`` for ``invoice`` right now: the entry roles, the entry window, then
-    the financial lock — the doors' own order. ``GET /review-actions`` serves
-    it as ``edit_financials``, so the modal decides which fields it may edit
-    and send from the server's answer, not a status list of its own. (`PATCH`
+    ``user`` for ``invoice`` right now: the entry roles, the entry window, a
+    read in progress, then the financial lock — the doors' own order.
+    ``GET /review-actions`` serves it as ``edit_financials``, so the modal
+    decides which fields it may edit and send from the server's answer, not a
+    status list of its own. (`PATCH`
     refuses an immutable status before the lock; every immutable status is
     financially locked, so the verdict refuses there too.)"""
     if not holds_any_role(user, INVOICE_ENTRY_ROLES):
         return role_not_permitted()
-    return entry_window_refusal(user, invoice) or financial_lock_refusal(invoice)
+    refused = entry_window_refusal(user, invoice)
+    if refused is None and await extraction_jobs.being_read(db, invoice):
+        refused = still_extracting()
+    return refused or financial_lock_refusal(invoice)
 
 
 def manage_file_refusal(user: User, invoice: Invoice) -> dict | None:

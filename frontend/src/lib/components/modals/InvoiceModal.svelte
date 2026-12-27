@@ -63,6 +63,7 @@
 		INVOICE_NOT_COMPLETABLE,
 		INVOICE_DOCUMENT_LOCKED,
 		INVOICE_FINANCIALLY_LOCKED,
+		INVOICE_STILL_EXTRACTING,
 		INVOICE_NOT_ERP_RETRYABLE,
 		INVOICE_NOT_RESUBMITTABLE,
 		INVOICE_NOT_RECALLABLE,
@@ -891,6 +892,12 @@
 			if (!verdictsSequence.canCommit(ticket)) return;
 			verdicts = verdict;
 			verdictsJudged = judging;
+			// A read began after the copy this modal opened with: show it as one
+			// opened on an Extracting row, fields held until it lands.
+			if (verdict.edit_financials?.code === INVOICE_STILL_EXTRACTING && status !== 'pending') {
+				status = 'pending' as typeof status;
+				void pollForCompletion();
+			}
 		} catch {
 			if (!verdictsSequence.canCommit(ticket)) return;
 			// Unknown stays unknown: no decision is offered on a verdict the

@@ -1204,6 +1204,7 @@
   "codedRefusalInvoiceNotInReview": "この請求書はレビュー待ちではないため、承認も却下もできません。",
   "codedRefusalInvoiceBulkNotFound": "選択中のエンティティにこの請求書が見つかりません。",
   "codedRefusalInvoiceStatusImmutable": "この請求書のステータスは{status}のため、変更できません。",
+  "codedRefusalInvoiceStillExtracting": "この請求書はまだ読み取り中です。抽出が完了するまでお待ちください。",
   "codedRefusalInvoiceRecallOneAtATime": "承認の取り消しは理由を添えて1件ずつ行います。請求書の「承認を取り消す」を使用してください。",
   "codedRefusalInvoiceBulkRefused": "この請求書を{status}に変更できませんでした。",
   "codedRefusalInvoiceChecksUnsettled": "この請求書のチェックを完了できませんでした。必要なデータが変わり続けたか、外部サービスの応答に時間がかかりすぎました。この請求書への変更は保存されていません。もう一度お試しください。",

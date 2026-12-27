@@ -4518,6 +4518,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'Cette facture est encore en cours de lecture. Attendez la fin de l’extraction.';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       'Une approbation se retire une facture à la fois, avec un motif : utilisez « Retirer l\'approbation » sur la facture.';
 

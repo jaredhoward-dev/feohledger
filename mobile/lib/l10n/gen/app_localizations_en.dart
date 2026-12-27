@@ -4485,6 +4485,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'This invoice is still being read. Wait for extraction to finish.';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       'An approval is recalled one invoice at a time, with a reason: use Recall approval on the invoice.';
 

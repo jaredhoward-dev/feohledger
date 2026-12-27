@@ -3134,11 +3134,11 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 		const codes = [...source.matchAll(/^INVOICE_[A-Z_]+ = "(invoice_[a-z_]+)"/gm)].map(
 			(x) => x[1]
 		);
-		// Five bulk-status skips, plus the delete door's claim (decisions §577),
+		// Four bulk-status skips, plus the delete door's claim (decisions §577),
 		// its ERP-reversal and PEPPOL refusals (§580), its open-exception
 		// refusal (§810), its possibly-posted push refusal and its standing-bill
 		// refusal (§812).
-		expect(codes).toHaveLength(11);
+		expect(codes).toHaveLength(10);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}
@@ -3147,6 +3147,8 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 			'invoice_entry_window_closed',
 			// A bulk approve of a row not in review (decisions §418).
 			'invoice_not_in_review',
+			// An invoice an AI read is under way for (decisions §996).
+			'invoice_still_extracting',
 			INVOICE_STALE_APPROVAL,
 			INVOICE_REQUIRED_FIELDS_MISSING
 		]) {

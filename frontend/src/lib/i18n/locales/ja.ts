@@ -590,6 +590,7 @@ export const messages = {
 	'invoices.bulkRecode.summary.aiHint': '（適用時に再抽出）',
 	'invoices.bulkRecode.summary.skippedNoChange': 'スキップ（設定済み）',
 	'invoices.bulkRecode.summary.skippedImmutable': 'スキップ（変更不可のステータス）',
+	'invoices.bulkRecode.summary.skippedReading': 'スキップ（読み取り中）',
 	'invoices.bulkRecode.summary.skippedNoPrior': 'スキップ（学習済みコードなし）',
 	'invoices.bulkRecode.changes': '変更（{n}）',
 	'invoices.bulkRecode.col.invoice': '請求書',

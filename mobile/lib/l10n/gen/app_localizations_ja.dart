@@ -4310,6 +4310,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'この請求書はまだ読み取り中です。抽出が完了するまでお待ちください。';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       '承認の取り消しは理由を添えて1件ずつ行います。請求書の「承認を取り消す」を使用してください。';
 

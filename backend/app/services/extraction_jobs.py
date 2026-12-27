@@ -375,6 +375,43 @@ def queue_holds_invoice(cutoff: datetime):
     )
 
 
+def read_in_progress():
+    """SQL, correlated to ``Invoice``: a read is running, or will still be run,
+    whose result would replace what the invoice says (decisions §996).
+
+    Not the reaper's question (:func:`queue_holds_invoice`): a worker past the
+    time limit still renews its lease, and its read can land until the reaper
+    fails the invoice. A read nothing will run any more is not in progress, so
+    the invoice stays open to a person: one with no job, one the queue has left
+    for ``MAX_WAIT`` and, where no sweep would pick it up, one older than the
+    reaper's limit. Lambda mode has no job to ask, so only that limit applies.
+    """
+    recent = func.coalesce(Invoice.pending_since, Invoice.created_at) > func.now() - timedelta(
+        seconds=settings.extraction_timeout_seconds
+    )
+    waiting = ExtractionJob.queued_at > func.now() - MAX_WAIT if queue_is_worked() else recent
+    reading = exists().where(
+        ExtractionJob.invoice_id == Invoice.id,
+        ExtractionJob.pending_since == Invoice.pending_since,
+        or_(ExtractionJob.lease_expires_at > func.now(), and_(_free(), waiting)),
+    )
+    if settings.extraction_mode == "lambda":
+        reading = or_(reading, recent)
+    return and_(Invoice.status == InvoiceStatus.pending, reading)
+
+
+async def being_read(db: AsyncSession, invoice: Invoice) -> bool:
+    """:func:`read_in_progress` for one invoice. Under the invoice's row lock the
+    answer holds until the caller commits: a job is written under that lock."""
+    if invoice.status != InvoiceStatus.pending:
+        return False
+    return bool(
+        (
+            await db.execute(select(read_in_progress()).where(Invoice.id == invoice.id))
+        ).scalar_one_or_none()
+    )
+
+
 async def queue_holds(db: AsyncSession, invoice_id: uuid.UUID, cutoff: datetime) -> bool:
     """:func:`queue_holds_invoice` for one invoice the caller has locked."""
     return bool(

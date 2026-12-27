@@ -166,7 +166,8 @@ export async function createMatchedInvoice(
 	// POST /api/invoices intentionally ignores a client-supplied status (the
 	// status-injection fix — InvoiceCreate has no `status` field), so the row is
 	// always created as the draft `new`, and `_refresh_po_match` short-circuits
-	// `new` invoices. Move it to `pending` so the matcher actually runs. Setting
+	// `new` invoices. Move it to `pending` so the matcher actually runs; with no
+	// queued read behind it, the row stays editable (decisions §996). Setting
 	// vendor_id isn't exposed on the API either (the per-vendor rule + vendor-
 	// scoped PO lookup need it). Both are the legitimate tenantPsql use case —
 	// state the API can't build, same as the PO/GR seeds above.
