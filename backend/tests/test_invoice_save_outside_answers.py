@@ -1028,11 +1028,18 @@ def _portal_writes(monkeypatch):
         writes.append(kwargs["action"])
         return await dispatch(db, **kwargs)
 
+    batch = workflow_experiments_runtime.dispatch_audit_batch
+
+    async def _dispatch_batch(db, *, organization_id, events):
+        writes.extend(event.action for event in events)
+        return await batch(db, organization_id=organization_id, events=events)
+
     monkeypatch.setattr(portal_api, "upload_invoice_file", _upload)
     # The door's own audit rows, and those of the transitions it makes.
     monkeypatch.setattr(portal_api, "dispatch_audit", _dispatch)
     monkeypatch.setattr(workflow_engine, "dispatch_audit", _dispatch)
-    monkeypatch.setattr(workflow_experiments_runtime, "dispatch_audit", _dispatch)
+    # An experiment arm's rows go through the batch call (decisions §966).
+    monkeypatch.setattr(workflow_experiments_runtime, "dispatch_audit_batch", _dispatch_batch)
     return writes
 
 
