@@ -490,6 +490,7 @@ export const messages = {
 	'refusal.cardCancelAlreadyCancelled': "Diese Karte ist bereits storniert.",
 	'refusal.cardCancelSettlementRefused': "Eine Abrechnung auf dieser Karte wurde abgelehnt, weil sie keinen verwertbaren Betrag enthielt; es kann also Geld geflossen sein. Gleichen Sie die Karte mit dem Anbieter ab, bevor Sie sie stornieren.",
 	'refusal.cardCancelUnconfirmed': "Der Kartenanbieter hat die Stornierung nicht bestätigt; die Karte ist also möglicherweise noch nutzbar. Versuchen Sie es erneut.",
+	'refusal.cardIssuerChanged': "Diese Karte wurde von {provider} ausgestellt; dieser Kartenanbieter ist für diesen Arbeitsbereich nicht mehr eingestellt. Bitten Sie einen Administrator, ihn in den Organisationseinstellungen wieder einzustellen, und versuchen Sie es erneut.",
 	'refusal.statusSyncOff': "Die Synchronisierung des Zahlungsstatus ist auf diesem Server ausgeschaltet, daher werden im Buchhaltungssystem erfasste Zahlungen von hier aus nicht geprüft.",
 	'refusal.statusSyncUnsupported': "Das verbundene Buchhaltungssystem meldet die Zahlungen seiner Rechnungen nicht an FeohLedger zurück.",
 	'refusal.statusSyncNeedsReconnect': "Verbinden Sie das Buchhaltungssystem erneut und prüfen Sie dann seine Zahlungen noch einmal.",

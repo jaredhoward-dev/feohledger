@@ -978,6 +978,7 @@ export const messages = {
 	'payments.void.card.outcome.rejected': 'El emisor de la tarjeta rechazó el cierre',
 	'payments.void.card.outcome.cardsOff': 'La emisión de tarjetas está desactivada en esta organización',
 	'payments.void.card.outcome.providerUnknown': 'El emisor de tarjetas configurado no se reconoce',
+	'payments.void.card.outcome.issuerChanged': 'La emitió un proveedor de tarjetas distinto del configurado ahora',
 	'payments.void.card.outcome.error': 'No se pudo contactar con el emisor de la tarjeta',
 	'payments.usdFigure.title': "Importe en dólares para el 1099",
 	'payments.usdFigure.intro': "Este pago no se hizo en dólares estadounidenses. Indique a cuánto ascendió en dólares y el tipo de cambio que usó. No se convierte nada por usted.",

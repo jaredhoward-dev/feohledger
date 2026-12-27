@@ -971,6 +971,7 @@ export const messages = {
 	'payments.void.card.outcome.rejected': 'カードプロバイダーが閉鎖を拒否しました',
 	'payments.void.card.outcome.cardsOff': 'この組織ではカード発行が無効です',
 	'payments.void.card.outcome.providerUnknown': '設定されたカードプロバイダーが認識できません',
+	'payments.void.card.outcome.issuerChanged': '現在の設定とは別のカード発行会社が発行したカードです',
 	'payments.void.card.outcome.error': 'カードプロバイダーに接続できませんでした',
 	'payments.usdFigure.title': "1099 用の米ドル額",
 	'payments.usdFigure.intro': "この支払いは米ドル建てではありません。米ドルでの金額と使用したレートを入力してください。自動では換算されません。",

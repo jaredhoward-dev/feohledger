@@ -539,6 +539,8 @@ export function voidCardOutcomeLabelKey(outcome: string): MessageKey | null {
 			return 'payments.void.card.outcome.cardsOff';
 		case 'card_provider_not_configured':
 			return 'payments.void.card.outcome.providerUnknown';
+		case 'card_issuer_changed':
+			return 'payments.void.card.outcome.issuerChanged';
 		default:
 			return null;
 	}

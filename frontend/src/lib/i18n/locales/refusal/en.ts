@@ -489,6 +489,7 @@ export const enRefusal = {
 	'refusal.cardCancelAlreadyCancelled': "This card is already cancelled.",
 	'refusal.cardCancelSettlementRefused': "A settlement on this card was refused because it stated no usable amount, so money may have moved on it. Reconcile the card with the provider before cancelling it.",
 	'refusal.cardCancelUnconfirmed': "The card provider did not confirm the cancellation, so the card may still be usable. Try again.",
+	'refusal.cardIssuerChanged': "This card was issued by {provider}, which is not the card provider set for this workspace now. Ask an admin to set it again in Organization settings, then retry.",
 	'refusal.statusSyncOff': "Payment status sync is turned off on this server, so payments made in the accounting system are not checked from here.",
 	'refusal.statusSyncUnsupported': "The connected accounting system does not report its bills' payments back to FeohLedger.",
 	'refusal.statusSyncNeedsReconnect': "Reconnect the accounting system, then check its payments again.",

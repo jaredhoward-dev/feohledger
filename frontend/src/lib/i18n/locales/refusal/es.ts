@@ -490,6 +490,7 @@ export const messages = {
 	'refusal.cardCancelAlreadyCancelled': "Esta tarjeta ya está cancelada.",
 	'refusal.cardCancelSettlementRefused': "Se rechazó una liquidación de esta tarjeta porque no indicaba un importe utilizable, así que puede haberse movido dinero. Concilie la tarjeta con el proveedor antes de cancelarla.",
 	'refusal.cardCancelUnconfirmed': "El proveedor de tarjetas no confirmó la cancelación, así que la tarjeta puede seguir siendo utilizable. Inténtelo de nuevo.",
+	'refusal.cardIssuerChanged': "Esta tarjeta la emitió {provider}, que ya no es el proveedor de tarjetas configurado en este espacio de trabajo. Pida a un administrador que vuelva a configurarlo en los ajustes de la organización e inténtelo de nuevo.",
 	'refusal.statusSyncOff': "La sincronización del estado de los pagos está desactivada en este servidor, así que los pagos registrados en el sistema contable no se comprueban desde aquí.",
 	'refusal.statusSyncUnsupported': "El sistema contable conectado no informa a FeohLedger de los pagos de sus facturas.",
 	'refusal.statusSyncNeedsReconnect': "Vuelva a conectar el sistema contable y compruebe de nuevo sus pagos.",

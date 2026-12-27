@@ -119,7 +119,7 @@ Card Auto-Expires                (single-use, no further charges possible)
 | status | String | Card lifecycle status |
 | expires_at | DateTime | When the card auto-expires |
 | sent_at | DateTime | When card details were sent to vendor |
-| charged_at | DateTime | When the vendor charged the card |
+| charged_at | DateTime | When the vendor charged the card: its authorization, or its settlement when no authorization stands on it (§1019). The dashboard's month spend reads it |
 | merchant_name | String | Merchant name from the charge (nullable) |
 | decline_reason | String | Reason if declined (nullable) |
 | organization_id | UUID | Tenant scoping |
@@ -294,6 +294,26 @@ screen, **each caller decides what the refusal means**:
 | `POST /api/cards/{id}/cancel` | 409, and the row stays `active`. `mock.cancel_card` returns `True`, so the fallback marked the row cancelled while the real card stayed live and chargeable — the exact direction this endpoint's provider-first ordering exists to prevent. |
 | `card_issuance.cancel_card_at_provider` (payment void) | `card_provider_not_configured`, distinct from `cards_not_configured` (cards switched off). Best-effort like every other outcome here: recorded on the `payment.voided` audit row, never raised, and never a claimed cancel. Both classify as `not_closed_retryable`, so the void dialog surfaces them and offers the card-close retry once the provider name is fixed. |
 | `GET /portal/cards/{token}` (vendor reveal) | The PII-free degraded body (`pan`/`cvv` `None` + a warning), same as a provider outage. The single-use token stays spent — a link that survives a failed reveal is indistinguishable from a twice-revealable one. |
+
+**A card is closed and revealed only at the issuer that made it (decisions
+§1019).** The doors that ask a provider about an existing card built the adapter
+from the workspace's current provider and never compared it with the card's own
+`card_provider`. A provider answers 404 for an id it has never seen, which every
+real adapter's `cancel_card` reads as "already closed", so after a change of
+issuer a cancel or a void marked the card `cancelled` while it stayed live and
+spendable. Now, when `adapter.provider_name` is not the card's `card_provider`,
+that adapter is not asked:
+
+| Call site | When another issuer made the card |
+|---|---|
+| `POST /api/cards/{id}/cancel`, `GET /api/cards/{id}/details` | 409 `card_issuer_changed` (`params.provider`, the issuer that made it); the card keeps its status |
+| `card_issuance.cancel_card_at_provider` (payment void, its retry, vendor revocation) | outcome `card_issuer_changed`, classified `not_closed_retryable` |
+| `GET /portal/cards/{token}` | the PII-free degraded body; the link stays spent |
+
+The way out is to set the card's own provider again (with its key, which goes
+when the provider changes, §464) and retry. A `mock` card is the one exception,
+for closing only: it exists at no issuer, so it closes through the mock whatever
+is configured now. Guard: `tests/test_card_issuer_mismatch.py`.
 
 The dispatcher imports the three built-in adapter modules itself, so the refusal
 does not depend on each call site remembering its
@@ -1130,7 +1150,8 @@ and fails `card_issuance_conflict` if a cancel landed first, rather than
 booking a payment on a closed card.
 Every refusal here is coded (`card_cancel_spent` with `params.status`,
 `card_cancel_already_cancelled`, `card_cancel_settlement_refused`,
-`card_cancel_payment_live`, and the 502 `card_cancel_unconfirmed`), so the web
+`card_cancel_payment_live`, `card_issuer_changed`, and the 502
+`card_cancel_unconfirmed`), so the web
 client states it in the reader's language.
 
 A **charged / completed** card cannot be cancelled (`409`) — the funds have
@@ -1382,16 +1403,24 @@ once even past the Redis dedupe. On a `completed` card
 
 | Clearing | Result |
 |---|---|
-| Lithic, cumulative settled figure (`settled_amount`, else the deprecated `amount`) above `amount_charged` | the difference is added; `record_card_spend` writes the total onto the run payment; a `pending` rebate is re-based on the total at its rate; `card.clearing_added` (`cleared_amount`, `amount_charged`, `currency`, `rebate_amount`, string Decimals); the payment sync is re-dispatched once |
+| Lithic, cumulative settled figure (`settled_amount`, else the deprecated `amount`) above what this transaction already cleared | the difference is added; `record_card_spend` writes the total onto the run payment; a `pending` rebate is re-based on the total at its rate; `card.clearing_added` (`cleared_amount`, `amount_charged`, `currency`, `rebate_amount`, string Decimals); the payment sync is re-dispatched once |
 | mock, positive figure | the same, the figure being this clearing's own |
 | a figure that does not raise the total (a Lithic `RETURN`, a negative mock clearing) | **refused**: card, payment and rebate stand; `card.clearing_refused` (`reason` `not_an_increase`) for the refund flow, as a reversal after settlement is |
 | Nium | **refused** (`provider_single_settlement`): Nium's documented card webhooks describe one `CARD_SETTLEMENT_DEBIT_WEBHOOK` per authorization and no incremental capture, so a second one cannot be told from a redelivery under a new id. Also opens a payment-blocking `card_clearing_refused` reconciliation flag (deduped by kind), since money may have moved that nothing recorded (decisions §562) |
 | no usable figure (`no_amount`) | **refused**, and flagged `card_clearing_refused` like the Nium case (§562) |
 | a replay of an applied clearing | nothing |
 
-**Lithic clearings are applied as running-total differences (decisions §562).**
-Lithic's figure is the transaction's cumulative settled amount, and each
-clearing adds `reported − amount_charged`. A refused `RETURN` changes nothing
+**Lithic clearings are applied as running-total differences (decisions §562),
+one running total per transaction (§1019).** Lithic's figure is the
+transaction's cumulative settled amount, and each clearing adds `reported` less
+what that transaction already cleared
+(`card_transaction_memory.transaction_cleared`, the sum of its applied
+clearings). With one transaction on the card that is `amount_charged`. A second
+transaction (a force post, which Lithic cannot decline) starts at zero: measured
+against the first one's total, a smaller one was refused as `not_an_increase`
+with no flag and a larger one was under-recorded. When a clearing on the card is
+on record without a transaction id, or none is on record, the card's total is
+still the measure. A refused `RETURN` changes nothing
 on the card, so it is netted into the next capture: clear 100, return 30
 (cumulative 70, refused), capture 50 (cumulative 120) → the card records 120,
 the net, not 150. The over-settlement flag below measures that same net total.
@@ -1420,8 +1449,8 @@ The `delivery:…:total:` clearing key (Lithic without `events`) names the
 delivery, not the total (decisions §561): keyed by the total alone, a clearing,
 a `RETURN` and a clearing back to the same total collided, and the third was
 dropped unseen. Now each delivery is its own clearing and a retry of it (same
-`webhook-id`) is still a replay; the delta is always `reported −
-amount_charged`, so a repeat of a total never adds twice, it is refused on the
+`webhook-id`) is still a replay; the delta is always `reported` less
+what that transaction already cleared, so a repeat of a total never adds twice, it is refused on the
 record (`not_an_increase`). **Delivery dedupe and clearing
 identity are two layers (decisions §557):** the Redis dedupe keys on the
 delivery's `webhook-id` header (one per delivery, the same on every retry,

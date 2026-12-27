@@ -7,6 +7,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { voidCardOutcomeLabelKey } from '#lib/types/payment.ts';
 import { en as enMain } from '../i18n/locales/en';
 import { enRefusal } from '../i18n/locales/refusal/en';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
@@ -2508,6 +2509,24 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		expect(codedRefusalText('card_cancel_spent', { status: 'completed' }, enT)).toContain(
 			en['payments.cardStatus.completed']
 		);
+	});
+
+	it('names the issuer of a card the configured provider did not make, in every locale', () => {
+		const code = /^CARD_ISSUER_CHANGED = "([a-z_]+)"/m.exec(
+			backendSource('services/card_issuance.py')
+		)?.[1];
+		expect(code).toBe('card_issuer_changed');
+		for (const [locale, messages] of LOCALES) {
+			const t = translator(messages as Record<string, string>, locale);
+			const out = localizeApiDetail(detail('card_issuer_changed', { provider: 'lithic' }), t);
+			expect(out, locale).toContain('lithic');
+			expect(out, locale).not.toContain('{');
+			// The void dialog states the same tag as a card outcome.
+			expect(voidCardOutcomeLabelKey('card_issuer_changed')).toBe(
+				'payments.void.card.outcome.issuerChanged'
+			);
+			expect(t('payments.void.card.outcome.issuerChanged'), locale).toBeTruthy();
+		}
 	});
 
 	it('states every leave-workspace refusal the backend defines, in every shipped locale', () => {
