@@ -1219,7 +1219,9 @@ async def update_data_residency(
 
     # Serialise with every other settings writer (`lock_organization`).
     org = await lock_organization(db, org)
-    before = resolve_region(org)
+    # What was chosen, not what applied: choosing `us` where it was only the
+    # default starts limiting where Claude processes data (decisions §1011).
+    before = chosen_region(org.settings)
 
     existing = dict(org.settings or {})
     residency = dict(existing.get("residency") or {})
