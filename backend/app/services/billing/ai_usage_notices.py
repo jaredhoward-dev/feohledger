@@ -8,7 +8,11 @@ notification + email to the org's admins, per threshold, per calendar month.
 Idempotency — a claim, not a send-then-mark
 -------------------------------------------
 ``Organization.settings.billing.ai_usage_notices[period]`` lists the
-thresholds already announced. The check runs after every billable read and on
+thresholds already announced, each with the read count it was announced at
+(``100@500``: 100% of a 500-read allowance). A plan change or a new cap moves
+that count, so its thresholds are announced in their own right: an org that
+upgraded because Free's 100 reads ran out still hears that Growth's 500 have
+(decisions §1025). The check runs after every billable read and on
 every reconciliation tick, so two of them can race to the same threshold. The
 threshold is therefore CLAIMED first, under ``lock_organization``: the claimer
 that adds the key sends, the other finds it present and does not. If the send
@@ -61,7 +65,8 @@ from app.tenant import lock_organization
 
 logger = logging.getLogger(__name__)
 
-#: ``settings.billing`` key: ``{period: [notice keys already sent]}``.
+#: ``settings.billing`` key: ``{period: [notice keys already sent]}``, each
+#: :func:`notice_key`.
 NOTICES_KEY = "ai_usage_notices"
 
 #: Most severe first — the one a batch of due thresholds is announced as.
@@ -95,6 +100,17 @@ def due_notices(used: int, allowance: AiAllowance, cap) -> list[str]:
     if limit is not None and used >= included and overage_units(used, allowance) >= limit:
         due.append(AI_NOTICE_CAP)
     return due
+
+
+def notice_key(notice: str, allowance: AiAllowance, cap) -> str:
+    """Pure: the marker for ``notice`` under the limit it is about, as
+    ``<notice>@<reads>`` — the allowance for 80% / 100%, the last read the cap
+    pays for for the cap."""
+    assert allowance.included is not None
+    limit = allowance.included
+    if notice == AI_NOTICE_CAP:
+        limit += cap_units(allowance, cap) or 0
+    return f"{notice}@{limit}"
 
 
 def sent_notices(org_settings: dict | None, period: str) -> set[str]:
@@ -146,7 +162,7 @@ async def send_due_ai_usage_notices(
     """Announce any newly reached threshold for the current month.
 
     ``tenant_db`` is the org's tenant session, NOT mid-transaction: the in-app
-    rows are committed on it here. Returns the notice keys claimed and
+    rows are committed on it here. Returns the notices claimed and
     delivered (empty when nothing was due or nobody could be told).
     """
     moment = now or datetime.now(UTC)
@@ -169,13 +185,21 @@ async def send_due_ai_usage_notices(
 
     used = await count_ai_invoices(tenant_db, organization_id=organization_id, period=period)
     already = sent_notices(org_settings, period)
-    pending = [k for k in due_notices(used, allowance, cap) if k not in already]
+    # A bare `80` / `100` / `cap` is the marker's shape before it named the limit;
+    # it still counts as announced, so no org hears the same thing twice.
+    keys = {
+        notice_key(notice, allowance, cap): notice
+        for notice in due_notices(used, allowance, cap)
+        if notice not in already
+    }
+    pending = [key for key in keys if key not in already]
     if not pending:
         return []
 
-    claimed = await _mutate_claims(organization_id, period, add=pending, remove=[])
-    if not claimed:
+    claimed_keys = await _mutate_claims(organization_id, period, add=pending, remove=[])
+    if not claimed_keys:
         return []
+    claimed = [keys[key] for key in claimed_keys]
 
     from app.services.notification_dispatch import notify_event, resolve_role_user_ids
 
@@ -209,7 +233,7 @@ async def send_due_ai_usage_notices(
         if not notified:
             # Reached nobody (or raised): release the claim so a later check
             # retries instead of the threshold going unannounced all month.
-            await _mutate_claims(organization_id, period, add=[], remove=claimed)
+            await _mutate_claims(organization_id, period, add=[], remove=claimed_keys)
             logger.warning(
                 "[ai-usage-notices] org=%s: %s notice reached no recipient; will retry",
                 organization_id,

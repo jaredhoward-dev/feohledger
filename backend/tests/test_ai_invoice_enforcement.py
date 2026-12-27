@@ -289,7 +289,7 @@ async def test_paid_overage_reads_bills_one_event_and_sends_the_100_percent_noti
     billing = await _billing_settings(realdb, org_id)
     assert billing[REPORTED_KEY][period_of()]["units"] == 1
     # 80% and 100% are both due; ONE notice goes out, for the more severe.
-    assert billing[NOTICES_KEY][period_of()] == ["80", "100"]
+    assert billing[NOTICES_KEY][period_of()] == ["80@500", "100@500"]
     notices = await _ai_notices(realdb)
     assert notices and all("All 500" in n.title for n in notices)
 
@@ -309,7 +309,7 @@ async def test_the_spending_cap_pauses_a_paid_org(realdb):
     assert _paused_warning(inv)["code"] == "ai_spend_cap_reached"
     assert mock_adapter.RECORDED_METER_EVENTS == []
     billing = await _billing_settings(realdb, org_id)
-    assert "cap" in billing[NOTICES_KEY][period_of()]
+    assert "cap@500" in billing[NOTICES_KEY][period_of()]
 
 
 # ---------------------------------------------------------------------------
@@ -497,6 +497,54 @@ async def test_each_threshold_is_announced_once(realdb):
     assert any("paused" in n.body for n in after), "Free's 100% notice says reading pauses"
 
 
+async def test_an_upgrade_is_warned_about_the_new_plans_own_allowance(realdb):
+    """Free's 80% / 100% notices are about 100 reads. An org that upgrades
+    because it hit them is billed past Growth's 500, and must hear so."""
+    org_id = realdb.info("a").org_id
+    await _seed_counted(realdb, org_id, 100)  # no plan reads as Free
+    async with realdb.sessionmaker("a")() as s:
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == ["80", "100"]
+
+    await _subscribe(realdb, org_id, "growth")
+    async with realdb.sessionmaker("a")() as s:
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == []
+    await _seed_counted(realdb, org_id, 300)  # → 400 of 500
+    async with realdb.sessionmaker("a")() as s:
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == ["80"]
+    await _seed_counted(realdb, org_id, 100)  # → 500 of 500
+    async with realdb.sessionmaker("a")() as s:
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == ["100"]
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == []
+    bodies = [n.body for n in await _ai_notices(realdb)]
+    assert any("USD 0.10" in b and "all 500" in b for b in bodies)
+
+
+async def test_a_raised_cap_is_announced_when_it_is_reached_in_turn(realdb):
+    """Raising the cap resumes reading; reaching the new one pauses it again."""
+    org_id = realdb.info("a").org_id
+    await _subscribe(realdb, org_id, "growth")
+    await _set_billing(realdb, org_id, monthly_spend_cap="1.00")
+    await _seed_counted(realdb, org_id, 510)
+    async with realdb.sessionmaker("a")() as s:
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == ["80", "100", "cap"]
+        await _set_billing(realdb, org_id, monthly_spend_cap="2.00")
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == []
+        await _seed_counted(realdb, org_id, 10)
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == ["cap"]
+        # Back to a cap already announced: nothing is said twice.
+        await _set_billing(realdb, org_id, monthly_spend_cap="1.00")
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == []
+
+
+async def test_a_notice_sent_before_limits_were_recorded_is_not_sent_again(realdb):
+    """A bare key (the marker's old shape) still counts as announced."""
+    org_id = realdb.info("a").org_id
+    await _seed_counted(realdb, org_id, 80)
+    await _set_billing(realdb, org_id, **{NOTICES_KEY: {period_of(): ["80"]}})
+    async with realdb.sessionmaker("a")() as s:
+        assert await send_due_ai_usage_notices(s, organization_id=org_id) == []
+
+
 async def test_a_notice_prices_in_the_plans_own_currency(realdb):
     """A negotiated non-USD plan must not read "USD" in its overage notice."""
     from app.models.billing import Plan
@@ -547,6 +595,26 @@ async def test_subscription_endpoint_reports_ai_usage_and_the_pause(realdb):
     assert ai["overage_unit_price"] is None
     assert ai["paused"] is True and ai["pause_reason"] == "allowance_reached"
     assert body["usage"]["ai_invoices"] == "100"
+
+
+async def test_overage_already_billed_still_shows_after_the_cap_is_lowered(
+    realdb, _audit_engine_on_loop
+):
+    """Units the provider accepted are never withdrawn (decisions §259), so the
+    page must not show less than them."""
+    org_id = realdb.info("a").org_id
+    await _subscribe(realdb, org_id, "growth")
+    await _seed_counted(realdb, org_id, 530)
+    async with realdb.sessionmaker("a")() as s:
+        assert (await report_ai_overage(s, organization_id=org_id)).newly_reported == 30
+
+    async with realdb.client(key="a", role="admin") as c:
+        put = await c.put("/api/billing/spending-cap", json={"monthly_spend_cap": "1.00"})
+        got = await c.get("/api/billing/subscription")
+    for ai in (put.json()["ai_usage"], got.json()["ai_usage"]):
+        assert ai["overage_units"] == 30 and ai["overage_amount"] == "3.00"
+        assert ai["projected_overage_amount"] == "3.00"
+        assert ai["spend_cap"] == "1.00" and ai["paused"] is True
 
 
 async def test_spending_cap_endpoint_sets_audits_and_clears(realdb, _audit_engine_on_loop):

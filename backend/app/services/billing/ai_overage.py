@@ -68,7 +68,7 @@ from __future__ import annotations
 
 import calendar
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -82,9 +82,11 @@ from app.models.organization import Organization
 from app.services.billing.ai_invoice_meter import (
     BILLING_SETTINGS_KEY,
     AiAllowance,
+    AiUsageSummary,
     allowance_for_plan,
     billable_overage_units,
     count_ai_invoices,
+    overage_amount,
     parse_spend_cap,
     period_of,
 )
@@ -223,6 +225,27 @@ def priced_from_terms(terms: dict) -> tuple[AiAllowance, Decimal | None]:
             plan_code=terms.get("plan_code"),
         ),
         Decimal(cap) if cap is not None else None,
+    )
+
+
+def with_reported_units(summary: AiUsageSummary, org_settings: dict | None) -> AiUsageSummary:
+    """``summary`` showing no less overage than the provider already accepted.
+
+    Reported units are never withdrawn (decisions §259), but ``summarize``
+    clamps this month's overage to today's plan and cap, so a cap lowered below
+    what was billed made the billing page show less than the invoice will. Units
+    are priced at the current plan's unit price, the only one the marker keeps.
+    """
+    allowance = summary.allowance
+    reported = read_marker(org_settings, summary.period).units
+    if not allowance.bills_overage or reported <= summary.overage_units:
+        return summary
+    billed = overage_amount(reported, allowance)
+    return replace(
+        summary,
+        overage_units=reported,
+        overage_amount=billed,
+        projected_overage_amount=max(summary.projected_overage_amount, billed),
     )
 
 
@@ -553,4 +576,5 @@ __all__ = [
     "report_ai_overage",
     "run_ai_overage_reconcile_loop",
     "run_ai_overage_reconcile_once",
+    "with_reported_units",
 ]

@@ -52,6 +52,7 @@ from app.services.billing.ai_invoice_meter import (
     parse_spend_cap,
     summarize,
 )
+from app.services.billing.ai_overage import with_reported_units
 from app.services.billing.plan_preview import (
     STALE_QUOTE,
     PlanChangeQuote,
@@ -304,6 +305,7 @@ async def get_subscription(
         cap=parse_spend_cap(org.settings),
         now=datetime.now(UTC),
     )
+    ai_summary = with_reported_units(ai_summary, org.settings)
 
     return BillingSummaryResponse(
         provider=_resolve_provider(org),
@@ -394,6 +396,7 @@ async def set_spending_cap(
         cap=cap,
         now=datetime.now(UTC),
     )
+    summary = with_reported_units(summary, settings_dict)
     return SpendCapResponse(
         monthly_spend_cap=str(cap) if cap is not None else None,
         ai_usage=_ai_usage_view(summary, currency=plan.currency if plan else "USD"),

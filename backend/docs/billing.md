@@ -394,11 +394,14 @@ under the new cap.
 ### Notices
 
 At **80%** and **100%** of `included`, and when the overage reaches the **cap**,
-the org's admins get one in-app notification + email per threshold per UTC
-month (event `ai_invoice_usage`, entity type `billing`, preference-gated like
-every event). Marker: `settings.billing.ai_usage_notices[period]` (last three
-periods kept). The threshold is **claimed** under `lock_organization` before
-sending — the check runs after every billable read, several at once, so a
+the org's admins get one in-app notification + email per threshold **and
+limit** per UTC month (event `ai_invoice_usage`, entity type `billing`,
+preference-gated like every event). Marker: `settings.billing.ai_usage_notices[period]` (last three
+periods kept), each key naming the read count it was announced at (`100@500`,
+`cap@510`): an upgrade or a raised cap moves the limit, and its thresholds are
+announced in their own right (decisions §1025). A key with no count is the older
+shape and still counts as announced. The threshold is **claimed** under
+`lock_organization` before sending — the check runs after every billable read, several at once, so a
 send-then-mark would double-send — and released if `notify_event` reached
 nobody, so a later check retries. A batch of thresholds due together sends ONE
 notice, for the most severe. 80% is integer arithmetic (`used * 5 >= included
@@ -840,7 +843,13 @@ The live `stripe_billing` adapter's `create_subscription` needs the provider-sid
 `customer` id (one per org) and `price` id (one per plan). `provision_org_billing(control_db, org=…, plan=…)`
 resolves those:
 
-1. read `Organization.settings.billing.stripe_customer_id` + `.plan_price_ids[plan.code]`;
+1. read `Organization.settings.billing.stripe_customer_id` +
+   `.plan_price_ids["<code>:<amount>:<currency>"]` (and, for a plan that bills
+   AI-read overage, `.ai_overage_price_ids` keyed the same way by its unit
+   price). The amount is in the key so an org that resolved a plan's price before
+   an operator changed it resolves the new one rather than being subscribed at the
+   old (decisions §1025); an id under a bare plan code (the older shape) is not
+   read, and the same provider price is found again by `lookup_key`;
 2. for anything missing, call the adapter's `ensure_customer` / `ensure_price`
    (idempotent at the provider — a stable idempotency key means a retry returns
    the original object, never a duplicate);
@@ -864,7 +873,8 @@ The linkage lives in `settings.billing`:
   "billing": {
     "provider": "stripe_billing",
     "stripe_customer_id": "cus_...",
-    "plan_price_ids": {"growth": "price_..."}
+    "plan_price_ids": {"growth:49:USD": "price_..."},
+    "ai_overage_price_ids": {"growth:0.1:USD": "price_..."}
   }
 }
 ```
@@ -1399,7 +1409,10 @@ period:
 
 `ai_usage` is this month's AI-read meter priced against the plan (§ AI-read
 invoice metering): `included: null` = unmetered, `overage_unit_price: null` =
-the plan pauses instead of billing, `overage_*` are clamped to the cap,
+the plan pauses instead of billing, `overage_*` are clamped to the cap but
+never below the units already reported to the provider, which are not withdrawn
+when a cap is lowered or a plan upgraded (`ai_overage.with_reported_units`,
+decisions §1025; priced at the current plan's unit price),
 `projected_overage_amount` is the overage at the month's daily pace (integer
 count projection, exact money), and `paused` says whether the NEXT new read
 would be refused. It is present for an org with no subscription too (the Free
