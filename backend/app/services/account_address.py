@@ -7,6 +7,10 @@ The stamp is only worth something if every path that moves the address sets it.
 The person's own change did; an administrator's and a directory's did not, so a
 link in the old mailbox kept working until it expired.
 
+An administrator's and a directory's route also hands a change to
+``services/email_change.end_old_address``, which ends the password links and
+the sign-in code in the old mailbox (decisions §1004).
+
 So the address is assigned here and nowhere else. ``tests/
 test_account_address_writer.py`` reads the source and fails on any other
 assignment to an ``email`` attribute under ``app/`` that is not declared there

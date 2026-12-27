@@ -1544,6 +1544,8 @@ const BUILDERS: Record<string, Builder> = {
 	email_change_managed: fixed('refusal.emailChangeManaged'),
 	// An administrator's own address, sent to the Users page's save (decisions §973).
 	own_email_change_elsewhere: fixed('refusal.ownEmailChangeElsewhere'),
+	// Another member's, when the links in the old mailbox could not be ended (decisions §1004).
+	member_email_change_unavailable: fixed('refusal.memberEmailChangeUnavailable'),
 	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
 	email_change_invalid: fixed('refusal.emailChangeInvalid'),
 	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),

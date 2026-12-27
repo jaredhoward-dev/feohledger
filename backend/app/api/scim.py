@@ -47,7 +47,7 @@ from app.schemas.scim import (
     SCIMUser,
     SCIMUserCreate,
 )
-from app.services import email_budget, partner_staff, scim_groups, workspace_owner
+from app.services import email_budget, email_change, partner_staff, scim_groups, workspace_owner
 from app.services.account_address import set_account_email
 from app.services.admin_lockout import (
     LastAdminLockout,
@@ -454,7 +454,13 @@ async def _refuse_if_last_admin(
 
 
 async def _commit_user_change(
-    db: AsyncSession, org: Organization, user: User, before: dict, *, operation: str
+    db: AsyncSession,
+    org: Organization,
+    user: User,
+    before: dict,
+    *,
+    operation: str,
+    address_moved: bool = False,
 ) -> None:
     """Commit a SCIM user write, then end its sessions and audit it.
 
@@ -475,6 +481,11 @@ async def _commit_user_change(
     write-first `record_auth_audit_or_raise`, on purpose: refusing a deprovision
     because the trail is down would keep a leaver's account active, which is
     worse than an unrecorded deactivation. A failed write is logged.
+
+    ``address_moved`` is `set_account_email`'s answer. The password links,
+    sign-in code and waiting address change of the old mailbox then end before
+    the commit; when they cannot be, nothing is written and the IdP is told to
+    retry with a 503 (decisions §1004).
     """
     user_id, org_id = user.id, org.id
     after = _snapshot(user)
@@ -491,7 +502,16 @@ async def _commit_user_change(
         ended_elsewhere = await partner_staff.offboard_partner_staff(
             db, partner_id=org_id, user_ids=[user_id], actor_id=None
         )
+    if address_moved:
+        try:
+            await email_change.end_old_address(db, user)
+        except email_change.LinksNotEnded:
+            await db.rollback()
+            raise _scim_http_error(
+                503, "The userName could not be changed just now. Nothing was changed; try again."
+            ) from None
     await db.commit()
+    links_ended = not address_moved or await email_change.end_links_minted_meanwhile(user_id)
     if ended_elsewhere:
         await partner_staff.revoke_ended_sessions(ended_elsewhere)
     # `updated_at` is a server-side onupdate the flush expired; reload it here,
@@ -501,6 +521,8 @@ async def _commit_user_change(
         return
 
     extra: dict = {"operation": operation}
+    if not links_ended:
+        extra["late_links_ended"] = False
     if "external_id" in changed:
         extra["previous_external_id"] = before["external_id"]
         extra["external_id"] = after["external_id"]
@@ -729,6 +751,7 @@ async def create_user(
             400: "A value is not valid, or the change would leave no admin.",
             404: "No such user.",
             409: "The userName is taken.",
+            503: "The userName could not be changed just now; nothing was changed.",
         }
     ),
 )
@@ -797,7 +820,7 @@ async def replace_user(
         async with db.begin_nested():
             # Stamped when it is a change, which ends the approve / reject
             # links mailed to the old address (decisions §973).
-            set_account_email(user, email)
+            address_moved = set_account_email(user, email)
             await db.flush()
     except IntegrityError:
         # `user_id`, not `user.id`: the savepoint's rollback expired `user`,
@@ -806,7 +829,7 @@ async def replace_user(
         raise
     # `_commit_user_change` reloads the row before we serialize — the same
     # `updated_at` onupdate-expiry guard as patch_user.
-    await _commit_user_change(db, org, user, before, operation="put")
+    await _commit_user_change(db, org, user, before, operation="put", address_moved=address_moved)
     return _user_to_scim(user, request)
 
 
@@ -818,6 +841,7 @@ async def replace_user(
             400: "A value is not valid, or the change would leave no admin.",
             404: "No such user.",
             409: "The userName is taken.",
+            503: "The userName could not be changed just now; nothing was changed.",
         }
     ),
 )
@@ -914,10 +938,11 @@ async def patch_user(
     # Savepoint, as PUT: a rename that loses the race to `uq_users_email_lower`
     # (§475) is the 409 `uniqueness`, not a 500. The rename is assigned inside
     # it, as PUT, since `begin_nested()` flushes pending changes outside it.
+    address_moved = False
     try:
         async with db.begin_nested():
             if new_email is not None:
-                set_account_email(user, new_email)
+                address_moved = set_account_email(user, new_email)
             await db.flush()
     except IntegrityError:
         if new_email is not None:
@@ -928,7 +953,7 @@ async def patch_user(
     # async context, so building the SCIM response (which reads `updated_at` for
     # meta.lastModified) doesn't trip a sync lazy-load → MissingGreenlet → 500
     # on the deprovision path.
-    await _commit_user_change(db, org, user, before, operation="patch")
+    await _commit_user_change(db, org, user, before, operation="patch", address_moved=address_moved)
     return _user_to_scim(user, request)
 
 
