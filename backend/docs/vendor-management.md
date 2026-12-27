@@ -101,7 +101,7 @@ transaction as the write. "Un-payable" is the card gates' own predicate:
 |---|---|
 | `PATCH /api/vendors/{id}` moving `status` (to `inactive` / `unverified`) | `vendor.status_changed` |
 | `POST /api/vendors/{id}/reject`, `POST /api/vendors/bulk/status` (`rejected`) | `vendor.rejected` |
-| `POST /api/vendors/{id}/block` | `vendor.payment_blocked` |
+| `POST /api/vendors/{id}/block`, and an undecided sanctions hit on a vendor merged into this one (decisions §988) | `vendor.payment_blocked` |
 | a sanctions **match** from `screen_vendor_record` — `/screen`, `/bulk/screen`, the screen-on-create/edit/bank-change/tax/enrichment/ERP-sync paths, the re-screen sweep | `vendor.sanctions_match` |
 | `POST /api/enrichment/vendors/consolidation/merge` — the duplicates' cards are re-homed onto the canonical, so they are revoked when the canonical is itself un-payable | `vendor.merged` |
 | `POST /api/vendors/{id}/cancel-cards` — the retry | `vendor.cancel_cards_retry` |
@@ -290,7 +290,10 @@ invoice reassignment skips such a row and a recount refuses the merge.
 **A merge never drops a duplicate's own sanctions hit** (decisions §946). A
 duplicate whose stored screen is `match` or `review` with no adjudication
 covering it refuses the merge, 409 `vendor_merge_unresolved_screen`, whatever the
-canonical's state. Adjudicate it or re-screen it clear, then merge.
+canonical's state. Adjudicate it or re-screen it clear, then merge. A hit that
+arrives after the merge, from a screen already in flight, blocks the canonical's
+payments (decisions §988, `vendor-risk-screening.md` § A hit on a merged-away
+vendor).
 
 #### Vendors merged with an unresolved screen
 
@@ -311,16 +314,18 @@ the list is incomplete.
 
 For each row:
 
-1. Re-screen the retired vendor (`retired_vendor`). A merge from before
-   migration 0202 took its screens to the canonical without recording whom they
-   judged, so until it is screened again the queue has no hit to show for it and
-   adjudicating answers `sanctions_adjudication_no_screen`. A clear result takes
-   the row off this list.
-2. Still a hit: re-screen `canonical` too, and compare it with the retired
-   vendor's hit in the screening review queue (`/vendors/screening`). If the hit
-   is the canonical's too, block its payments; the row stays listed. If it is
-   not, adjudicate the retired vendor's result with the reason, which takes the
-   row off the list.
+1. Open the retired vendor (`retired_vendor`) in the screening review queue
+   (`/vendors/screening`). If it shows a hit, go to step 2; screening it again is
+   refused (409 `vendor_screen_merged`). If it shows none, re-screen it. A merge
+   from before migration 0202 took its screens to the canonical without recording
+   whom they judged, so adjudicating answers `sanctions_adjudication_no_screen`
+   until it is screened again. A clear result takes the row off this list; a hit
+   blocks the canonical's payments (decisions §988).
+2. Re-screen `canonical` too, and compare it with the retired vendor's hit. If
+   the hit is the canonical's too, keep or set the block on its payments; the row
+   stays listed. If it is not, adjudicate the retired vendor's result with the
+   reason, which takes the row off the list, then lift the canonical's block if
+   step 1 set it (for a `match`, a second person does).
 
 `canonical=unresolved` means the merge chain could not be followed: look the
 vendor up by id. `screened_after_merge=yes` means the stored screen is newer than
@@ -909,7 +914,8 @@ not this vendor (decisions §477):
   the vendor held.
 - **Revoke ends every active adjudication**; a revoked `match` re-sets the
   sticky block and closes live cards in the same transaction. The adjudicator
-  of a covering match may not `/unblock` it (403 `vendor_unblock_adjudicator`).
+  of a covering match may not `/unblock` it (403 `vendor_unblock_adjudicator`),
+  nor the vendor a merged vendor's match blocked (decisions §988).
 - **Web only.** The mobile app deliberately has no adjudication UI: it is a
   compliance judgement with a written reason, made from the screening queue
   on the web.

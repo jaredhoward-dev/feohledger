@@ -109,6 +109,8 @@ export const messages = {
 	'refusal.sanctionsAdjudicationNoScreen': "No hay ninguna evaluación registrada que dictaminar. Vuelva a evaluar al proveedor primero.",
 	'refusal.sanctionsAdjudicationSegregation': "Usted dio de alta a este proveedor o estableció sus datos bancarios actuales, por lo que otro revisor debe dictaminar su evaluación.",
 	'refusal.sanctionsAdjudicationNotActive': "La evaluación de este proveedor no tiene un dictamen de falso positivo activo.",
+	'refusal.vendorScreenMerged': "Este proveedor se combinó con {name}, que ahora tiene sus facturas. Evalúe a {name} en su lugar.",
+	'refusal.vendorUnblockMergedScreen': "{name} se combinó con este proveedor, y su verificación de sanciones tiene una coincidencia o necesita revisión. Resuélvala en la cola de revisión de verificaciones antes de levantar este bloqueo.",
 	'refusal.approvalMaxExceeded': "El importe de la factura {amount} supera el máximo permitido de {limit}.",
 	'refusal.approvalMaxMisconfigured': "El paso de aprobación de este flujo tiene un importe máximo de factura no utilizable. La aprobación está bloqueada hasta que un administrador corrija la definición del flujo.",
 	'refusal.approvalCfoRequired': "El importe de la factura {amount} supera {limit}. Se requiere la aprobación del CFO.",

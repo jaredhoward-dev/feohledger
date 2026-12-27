@@ -2007,6 +2007,34 @@ describe('the vendor merge refusals (`services/vendor_merge.py`)', () => {
 	});
 });
 
+describe('the refusals that name the other vendor of a merge (decisions §988)', () => {
+	const CODES = ['vendor_screen_merged', 'vendor_unblock_merged_screen'];
+
+	it.each(CODES)('%s names the vendor in every shipped locale', (code) => {
+		expect(CODED_REFUSAL_CODES).toContain(code);
+		for (const [locale, messages] of [
+			['en', en],
+			['de', de],
+			['fr', fr],
+			['es', es],
+			['pt-BR', ptBR],
+			['ja', ja]
+		] as const) {
+			const t = translator(messages, locale);
+			const text = codedRefusalText(code, { vendor_id: 'v1', vendor_name: 'Northwind' }, t);
+			expect(text, locale).toContain('Northwind');
+			expect(text, locale).not.toMatch(/[{}]/);
+		}
+	});
+
+	it.each(CODES)("%s without a name leaves the server's sentence", (code) => {
+		const t = translator(en, 'en');
+		for (const params of [{}, { vendor_name: null }, { vendor_name: ' ' }]) {
+			expect(codedRefusalText(code, params, t)).toBeNull();
+		}
+	});
+});
+
 describe('a merge refused while a duplicate holds approved unpaid invoices (decisions §379)', () => {
 	const LOCALES = [
 		['en', en],

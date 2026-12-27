@@ -109,6 +109,8 @@ export const messages = {
 	'refusal.sanctionsAdjudicationNoScreen': "Es gibt keine gespeicherte Prüfung zum Beurteilen. Prüfen Sie den Lieferanten zuerst erneut.",
 	'refusal.sanctionsAdjudicationSegregation': "Sie haben diesen Lieferanten angelegt oder seine aktuelle Bankverbindung eingesetzt, daher muss eine andere Person seine Prüfung beurteilen.",
 	'refusal.sanctionsAdjudicationNotActive': "Für die Prüfung dieses Lieferanten besteht keine aktive Beurteilung als Fehlalarm.",
+	'refusal.vendorScreenMerged': "Dieser Lieferant wurde mit {name} zusammengeführt, und seine Rechnungen gehören jetzt dorthin. Prüfen Sie stattdessen {name}.",
+	'refusal.vendorUnblockMergedScreen': "{name} wurde mit diesem Lieferanten zusammengeführt, und die Sanktionsprüfung hat einen Treffer oder muss geprüft werden. Entscheiden Sie darüber in der Warteschlange für Screening-Prüfungen, bevor Sie diese Sperre aufheben.",
 	'refusal.approvalMaxExceeded': "Der Rechnungsbetrag {amount} übersteigt den zulässigen Höchstbetrag {limit}.",
 	'refusal.approvalMaxMisconfigured': "Der Freigabeschritt dieses Workflows hat einen unbrauchbaren maximalen Rechnungsbetrag. Die Freigabe ist gesperrt, bis ein Admin die Workflow-Definition korrigiert.",
 	'refusal.approvalCfoRequired': "Der Rechnungsbetrag {amount} übersteigt {limit}. CFO-Freigabe erforderlich.",
