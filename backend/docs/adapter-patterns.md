@@ -43,7 +43,7 @@ the client (`utils/url_safety`, decisions §334 / §339):
 | Commerce `shopify` / `lightspeed` | `<handle>.myshopify.com` / `<prefix>.retail.lightspeed.app` | constrained, and pinned via the commerce client |
 | ERP `quickbooks_online`, commerce `square` | `environment` picks one of two vendor hosts | constrained |
 | ERP Merge.dev / Xero / Sage / Intacct / Blackbaud, payments, cards, sanctions, FX, 1099, TIN, LLMs, billing, SMTP, AWS | vendor constant or `FEOH_*` | operator |
-| QMS `generic`, tax-rate `avalara` / `taxjar`, workflow webhook step | per-org URL, **nothing sent yet** | `_ORG_HOST_NOT_YET_SENT` — fails the day a client is built |
+| QMS `generic`, tax-rate `avalara` / `taxjar` | per-org URL, **nothing sent yet** | `_ORG_HOST_NOT_YET_SENT` — fails the day a client is built |
 
 The classification is enforced by discovery, not by review: any module under
 `app/` that imports `httpx`, `aiohttp`, `requests`, `smtplib` or

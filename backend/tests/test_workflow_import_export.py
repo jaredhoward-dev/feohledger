@@ -14,15 +14,10 @@ _STEPS = [
     {"number": 1, "type": "extraction", "name": "Extract", "enabled": True, "config": {}},
     {
         "number": 2,
-        "type": "condition",
-        "name": "High?",
+        "type": "approval",
+        "name": "Approve",
         "enabled": True,
-        "config": {
-            "rules": [{"field": "amount", "operator": "gte", "value": 1000}],
-            "match": "all",
-            "on_true_goto": 3,
-            "on_false_goto": None,
-        },
+        "config": {"required": True, "auto_approve_below": "500"},
     },
     {"number": 3, "type": "erp_export", "name": "ERP", "enabled": True, "config": {}},
 ]
@@ -51,7 +46,7 @@ async def test_export_shape(realdb):
     assert body["schema_version"] == 1
     assert body["name"] == "Exportable"
     assert body["description"] == "the desc"
-    assert body["steps_config"]["steps"][1]["type"] == "condition"
+    assert body["steps_config"]["steps"][1]["type"] == "approval"
 
 
 async def test_export_auth_open(realdb):

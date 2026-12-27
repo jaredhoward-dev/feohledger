@@ -617,16 +617,14 @@ _ORG_HOST_BESPOKE = {
     "services/erp_adapters/netsuite.py": "settings.erp.account_id -> <id>.suitetalk / .restlets",
 }
 
-#: Modules that READ a per-org host but send nothing to it yet (skeletons, or
-#: a step that records instead of sending). The day one builds an HTTP client
-#: it must route that host through ``org_host_client`` and move to
-#: ``_ORG_HOST_MODULES`` — this list makes that a failing test, not a review
-#: catch.
+#: Modules that READ a per-org host but send nothing to it yet (skeletons). The
+#: day one builds an HTTP client it must route that host through
+#: ``org_host_client`` and move to ``_ORG_HOST_MODULES``: this list makes that a
+#: failing test, not a review catch.
 _ORG_HOST_NOT_YET_SENT = {
     "services/qms_adapters/generic_qms.py": "settings.qms.base_url",
     "services/tax_rate_adapters/avalara.py": "tax config base_url",
     "services/tax_rate_adapters/taxjar.py": "tax config base_url",
-    "services/workflow_builder.py": "a workflow webhook step's url (recorded, not sent)",
 }
 
 

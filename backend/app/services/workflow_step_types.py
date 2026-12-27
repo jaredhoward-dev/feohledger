@@ -10,10 +10,10 @@ Two disjoint families of step type live in the same ``steps_config`` JSONB:
     migration for the rows already carrying those numbers.
 
 ``BUILDER_STEP_TYPES``
-    The no-code builder's orchestration types (``services/workflow_builder``).
-    They branch / fan out / notify but never advance the invoice state machine,
-    so they deliberately have **no** step number and are never persisted as a
-    ``WorkflowStep``.
+    The no-code builder's other types. Nothing runs them on an invoice, so they
+    deliberately have **no** step number and are never persisted as a
+    ``WorkflowStep``. They stay in the vocabulary because stored workflows hold
+    them; no save takes a new one (``docs/decisions.md`` §944, §990).
 
 Why this module exists: the two lists used to be hand-copied into
 ``workflow_engine`` and ``workflow_builder`` with no cross-check, plus a third
@@ -42,6 +42,10 @@ CANONICAL_STEP_TYPES: tuple[str, ...] = ("extraction", "approval", "erp_export",
 
 # The no-code builder's orchestration types — config-only, never a WorkflowStep.
 BUILDER_STEP_TYPES: tuple[str, ...] = ("condition", "parallel", "webhook", "email", "delay")
+
+# The builder types that promise an effect nothing carries out. `parallel` is the
+# fifth: it promises an approval, so `workflow_gates` refuses it outright.
+UNRUN_STEP_TYPES: tuple[str, ...] = ("condition", "webhook", "email", "delay")
 
 # Everything a persisted `steps_config` may legally name.
 KNOWN_STEP_TYPES: frozenset[str] = frozenset(CANONICAL_STEP_TYPES) | frozenset(BUILDER_STEP_TYPES)
