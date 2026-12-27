@@ -513,7 +513,7 @@ void main() {
       await tester.tap(find.widgetWithText(Tab, 'Approval patterns'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Median R1,150.00 · average R1,200.00'), findsOneWidget);
+      expect(find.text('Median ZAR\u00a01,150.00 · average ZAR\u00a01,200.00'), findsOneWidget);
       expect(find.textContaining('reporting currency.'), findsNothing);
       expect(find.textContaining(r'$'), findsNothing);
     },

@@ -1364,8 +1364,8 @@ void main() {
     await _pumpUntil(tester, find.text('Total paid'));
 
     // Reporting currency on the KPI bar…
-    expect(find.text('R1,000.00'), findsOneWidget);
-    expect(find.text('R200.00'), findsOneWidget);
+    expect(find.text('ZAR\u00a01,000.00'), findsOneWidget);
+    expect(find.text('ZAR\u00a0200.00'), findsOneWidget);
     // …the row's own currency on the row…
     expect(find.text('€100.00'), findsOneWidget);
     // …and the run's own on the run total.
