@@ -260,8 +260,18 @@ is left to the sweep.
 **A result for an old name does not count as a screen of the new one.** If the
 vendor's screened inputs changed while a manual or bulk screen was waiting,
 `record_screen` writes the trail row (`inputs_changed` on the audit row) but
-leaves the vendor's status and due date alone. An uncovered hit is still applied.
-The bulk screen lists such a vendor under `skipped`.
+leaves the vendor's status and due date alone. An uncovered hit is still applied,
+though it never softens a stored `match`. The bulk screen lists such a vendor
+under `skipped`.
+
+Such a row is on the history but is never the screen an adjudicator judges
+(`services/screened_vendor`, `_screened_inputs_superseded` in `raw_response`,
+which an erasure keeps). One that changed nothing is passed over: the queue shows
+the current name's own screen. One whose hit holds the vendor leaves the queue
+row with no screen, and adjudicating answers 409
+`sanctions_adjudication_no_screen` until the vendor is screened again. A flagged
+vendor whose newest screen is not itself a hit, or that is due a screen since the
+ERP renamed it, is refused the same way.
 
 ## Blocking payments
 

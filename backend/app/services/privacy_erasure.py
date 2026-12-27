@@ -145,7 +145,7 @@ from app.services.report_leavers import settle_in_erasure, without_members
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.scheduled_reports import remove_recipients
-from app.services.screened_vendor import on_or_screened
+from app.services.screened_vendor import SUPERSEDED_KEY, on_or_screened
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.services.signup_verifications import forget_address
 from app.services.unattributed_change_requests import (
@@ -220,12 +220,18 @@ class ErasureResult:
 
 #: The keys of a stored screen's ``raw_response`` that erasure KEEPS. Each is
 #: ours or an opaque list-entry handle, and each is read later: the PII-free
-#: category taxonomy (``vendor_risk_scoring``), the hash of what was screened
-#: and the adapter's declared entry fingerprint (both folded into
+#: category taxonomy (``vendor_risk_scoring``), the hash of what was screened,
+#: the mark that those inputs were superseded (``services/screened_vendor``)
+#: and the adapter's declared entry fingerprint (that and the hash folded into
 #: ``sanctions_adjudication.screen_fingerprint``). Everything else is the
 #: provider's payload — match details, aliases, dates of birth, beneficial
 #: owners as the provider echoed them — and goes.
-_SCREEN_KEYS_KEPT = (RAW_RESPONSE_CATEGORIES_KEY, SCREENED_INPUTS_KEY, "match_fingerprint")
+_SCREEN_KEYS_KEPT = (
+    RAW_RESPONSE_CATEGORIES_KEY,
+    SCREENED_INPUTS_KEY,
+    SUPERSEDED_KEY,
+    "match_fingerprint",
+)
 #: Marks a screen whose provider payload erasure removed (and why), so the row
 #: does not read as a provider that sent nothing, and a re-run skips it.
 SCREEN_ERASED_KEY = "_provider_payload_erased_at"

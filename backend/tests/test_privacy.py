@@ -1741,6 +1741,7 @@ async def test_erasure_vendor_contact_strips_screening_payload_keeps_the_verdict
     from app.services.privacy_erasure import SCREEN_ERASED_KEY
     from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
     from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
+    from app.services.screened_vendor import SUPERSEDED_IGNORED, SUPERSEDED_KEY
 
     tenant_mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
@@ -1762,6 +1763,7 @@ async def test_erasure_vendor_contact_strips_screening_payload_keeps_the_verdict
                     "match_fingerprint": "entry-123@v9",
                     RAW_RESPONSE_CATEGORIES_KEY: ["pep"],
                     SCREENED_INPUTS_KEY: "a" * 64,
+                    SUPERSEDED_KEY: SUPERSEDED_IGNORED,
                 },
             )
         )
@@ -1802,6 +1804,8 @@ async def test_erasure_vendor_contact_strips_screening_payload_keeps_the_verdict
         assert "Jane Doe" not in str(raw)
         assert raw[RAW_RESPONSE_CATEGORIES_KEY] == ["pep"]
         assert raw[SCREENED_INPUTS_KEY] == "a" * 64
+        # Without it the row would become the vendor's newest screen again.
+        assert raw[SUPERSEDED_KEY] == SUPERSEDED_IGNORED
         assert raw["match_fingerprint"] == "entry-123@v9"
         assert SCREEN_ERASED_KEY in raw
         request = await s.get(VendorChangeRequest, request_id)

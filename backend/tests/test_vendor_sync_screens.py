@@ -28,6 +28,7 @@ from app.services.compliance import check_payment_compliance
 from app.services.erp_adapters.base import VendorPayload
 from app.services.erp_link_realm import UNNAMED_REALM
 from app.services.payment_runs import vendor_payability
+from app.services.vendor_screening import record_screen
 from app.services.vendor_sync import sync_vendors_from_erp
 from tests.test_erp_streamed_listing import _PagedAdapter, _set_mock_erp
 from tests.test_merged_vendor_screen_in_flight import (
@@ -48,6 +49,7 @@ from tests.test_merged_vendor_screening import (
     TENANT,
     _adjudicate,
     _merged,
+    _queue_row,
     _screen,
     _vendor,
 )
@@ -394,3 +396,121 @@ async def test_a_result_for_the_old_name_never_ends_the_screen_the_new_one_is_du
     # A hit still holds: the wrong name is no reason to pay it.
     assert vendor.payments_blocked is (verdict is MATCH)
     assert vendor.screening_status == ("match" if verdict is MATCH else "unscreened")
+
+
+# --- judging a vendor whose old name's result landed last -------------------------
+
+
+NO_SCREEN = "There is no recorded screen to adjudicate"
+STALE = "screened again after you opened it"
+
+
+async def _old_result_lands_last(realdb, how, old, new) -> uuid.UUID:
+    """A screen of "Old" is asked for; the sync renames the vendor and stores
+    ``new`` for "New"; then ``old``, for "Old", is stored."""
+    vendor_id = await _linked(realdb, "Old", "V1")
+    synced = _ByName({"New": new})
+
+    async def _rename_and_screen():
+        with synced.installed():
+            assert (await _sync(realdb, {"V1": "New"})).status_code == 200
+
+    if how == "service":
+        # The storing transaction begins after the provider answered, too.
+        async with realdb.sessionmaker(TENANT)() as s:
+            vendor = await s.get(Vendor, vendor_id)
+            await s.commit()
+            await _rename_and_screen()
+            await record_screen(
+                s,
+                vendor=vendor,
+                screening=_result(old),
+                organization_id=realdb.info(TENANT).org_id,
+                org_settings=None,
+                check_type="manual",
+            )
+            await s.commit()
+    else:
+        with _Provider(old, _rename_and_screen).installed():
+            assert (await _post(realdb, f"{vendor_id}/screen")).status_code == 200
+    return vendor_id
+
+
+async def _own_check(realdb, vendor_id, result) -> uuid.UUID:
+    """The id of the check that found ``result`` for the CURRENT name."""
+    [check] = [
+        c
+        for c in await _checks(realdb, vendor_id)
+        if c.result == result[0] and "_screened_inputs_superseded" not in c.raw_response
+    ]
+    return check.id
+
+
+@pytest.mark.parametrize("how", ["service", "request"])
+async def test_a_late_clear_for_the_old_name_is_not_what_an_adjudicator_judges(realdb, how):
+    vendor_id = await _old_result_lands_last(realdb, how, CLEAR, REVIEW)
+    checks = await _checks(realdb, vendor_id)
+    assert sorted(c.result for c in checks) == ["clear", "review_required"]  # both on the trail
+    review = await _own_check(realdb, vendor_id, REVIEW)
+    row = await _queue_row(realdb, vendor_id)
+    assert (row["latest_check_id"], row["latest_matched_list"]) == (str(review), REVIEW[1])
+
+    [clear] = [c.id for c in checks if c.result == "clear"]
+    refused = await _adjudicate(realdb, vendor_id, clear)
+    assert (refused.status_code, STALE in refused.text) == (409, True), refused.text
+    assert await _hold(realdb, vendor_id) == "sanctions_review"
+    # The result of the current name can be judged, and lifts the hold.
+    assert (await _adjudicate(realdb, vendor_id, review)).status_code == 201
+    assert await _hold(realdb, vendor_id) is None
+
+
+@pytest.mark.parametrize("how", ["service", "request"])
+@pytest.mark.parametrize("new", [CLEAR, REVIEW, MATCH], ids=["clear", "review", "match"])
+async def test_a_late_hit_for_the_old_name_holds_until_a_new_screen(realdb, how, new):
+    """Neither that hit nor the current name's own result can be judged while it
+    holds: stamping one would lift the other, which nobody looked at."""
+    vendor_id = await _old_result_lands_last(realdb, how, REVIEW, new)
+    held = "payments_blocked" if new is MATCH else "sanctions_review"
+    assert await _hold(realdb, vendor_id) == held
+    # It never softens a match on the current name.
+    status = (await _load(realdb, vendor_id)).screening_status
+    assert status == ("match" if new is MATCH else "review")
+    row = await _queue_row(realdb, vendor_id)
+    assert row["latest_check_id"] is None
+    assert row["adjudicate_refusal"]["code"] == "sanctions_adjudication_no_screen"
+    for check in await _checks(realdb, vendor_id):
+        refused = await _adjudicate(realdb, vendor_id, check.id)
+        assert (refused.status_code, NO_SCREEN in refused.text) == (409, True), refused.text
+    assert await _hold(realdb, vendor_id) == held
+
+    # The way out: screen the current name.
+    with _ByName({"New": REVIEW}).installed():
+        assert (await _post(realdb, f"{vendor_id}/screen")).status_code == 200
+    latest = (await _queue_row(realdb, vendor_id))["latest_check_id"]
+    assert (await _adjudicate(realdb, vendor_id, latest)).status_code == 201
+
+
+async def test_a_clear_screen_is_never_adjudicated(realdb):
+    """However a flagged vendor came to have one as its newest."""
+    vendor_id = await _vendor(realdb, "Flagged")
+    clear = await _screen(realdb, vendor_id, CLEAR)
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(
+            update(Vendor).where(Vendor.id == vendor_id).values(screening_status="review")
+        )
+        await s.commit()
+    refused = await _adjudicate(realdb, vendor_id, clear)
+    assert (refused.status_code, NO_SCREEN in refused.text) == (409, True), refused.text
+    assert await _hold(realdb, vendor_id) == "sanctions_review"
+
+
+async def test_a_hit_on_the_old_name_is_not_judged_for_a_vendor_the_sync_left_due(realdb):
+    """The provider was down, so the new name has no screen. Stamping the old
+    name's hit again would lift the hold of a name nobody has screened."""
+    vendor_id = await _linked(realdb, "Owed", "V1")
+    hit = await _screen(realdb, vendor_id, REVIEW)
+    with _ByName({"Owed Renamed": ConnectionError("down")}).installed():
+        assert (await _sync(realdb, {"V1": "Owed Renamed"})).status_code == 200
+    refused = await _adjudicate(realdb, vendor_id, hit)
+    assert (refused.status_code, NO_SCREEN in refused.text) == (409, True), refused.text
+    assert await _hold(realdb, vendor_id) == "sanctions_review"
