@@ -239,6 +239,7 @@ describe('codedRefusalText', () => {
 		['invoice_amounts_have_payments', 'refusal.invoiceAmountsHavePayments'],
 		['invoice_payee_has_payments', 'refusal.invoicePayeeHasPayments'],
 		['discount_offer_invoice_currency_mismatch', 'refusal.discountOfferInvoiceCurrencyMismatch'],
+		['discount_tiers_invalid', 'refusal.discountTiersInvalid'],
 		['discount_offer_vendor_currency_required', 'refusal.discountOfferVendorCurrencyRequired'],
 		['discount_bulk_no_open_invoices', 'refusal.discountBulkNoOpenInvoices'],
 		['discount_bulk_currency_unknown', 'refusal.discountBulkCurrencyUnknown'],

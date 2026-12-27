@@ -100,6 +100,9 @@ DISCOUNT_OFFER_INVOICE_CURRENCY_UNKNOWN = "discount_offer_invoice_currency_unkno
 #: offer can never be deducted by a run (`discount_capture.applicable_discounts`)
 #: nor captured, so it was a promise the ledger could only break.
 DISCOUNT_OFFER_INVOICE_CURRENCY_MISMATCH = "discount_offer_invoice_currency_mismatch"
+#: A scale that cannot be stored: two rungs for one day, or a percent that
+#: rounds onto 0 or 100 (422, decisions §1016).
+DISCOUNT_TIERS_INVALID = "discount_tiers_invalid"
 #: A vendor-scoped `POST /offers` with no `currency`, whose vendor's open
 #: invoices do not share exactly one: the base the caller typed states no
 #: currency and none can be proved, so the caller must name it (422).
@@ -187,7 +190,7 @@ _BULK_REFUSAL_MESSAGES = {
 
 
 def _parsed_tiers(tiers: list[DiscountTier]) -> list[dict]:
-    """The scale as it will be stored, or a 422 naming what is wrong with it.
+    """The scale as it will be stored, or a coded 422 saying what it must be.
 
     The schema bounds each rung as typed; ``parse_tiers`` also refuses two rungs
     for one day and a percent that rounds onto 0 or 100. Both create paths go
@@ -195,7 +198,13 @@ def _parsed_tiers(tiers: list[DiscountTier]) -> list[dict]:
     try:
         return offers_svc.parse_tiers([t.model_dump() for t in tiers])
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(
+                DISCOUNT_TIERS_INVALID,
+                "Each tier needs its own number of days and a discount from 0.01% to 99.99%.",
+            ),
+        ) from exc
 
 
 def _org_currency(org: Organization) -> str:

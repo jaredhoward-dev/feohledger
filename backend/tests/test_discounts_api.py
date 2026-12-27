@@ -1846,6 +1846,9 @@ async def test_a_scale_the_store_cannot_hold_is_a_422_and_leaves_the_list_readab
         resp = await c.post(f"/api/discounts/{path}", json=body)
         listed = await c.get("/api/discounts/offers")
     assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    if isinstance(detail, dict):  # the schema's own bound answers a list
+        assert detail["code"] == "discount_tiers_invalid"
     assert listed.status_code == 200, listed.text
     assert listed.json()["total"] == 0
 

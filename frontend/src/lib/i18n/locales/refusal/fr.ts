@@ -136,6 +136,7 @@ export const messages = {
 	'refusal.creditMemoInvoiceCurrencyUnknown': "La facture n'indique aucune devise : un avoir ne peut donc pas être rapproché de son solde. Renseignez d'abord la devise de la facture, puis appliquez l'avoir.",
 	'refusal.discountOfferInvoiceCurrencyUnknown': "La facture n'indique aucune devise : aucun escompte ne peut donc être proposé sur elle. Renseignez d'abord la devise de la facture.",
 	'refusal.discountOfferInvoiceCurrencyMismatch': "La devise de l'offre n'est pas celle de la facture. Un escompte se déduit de la facture : il doit donc être dans la devise de la facture.",
+	'refusal.discountTiersInvalid': "Chaque palier doit avoir son propre nombre de jours et une remise de 0,01 % à 99,99 %.",
 	'refusal.discountOfferVendorCurrencyRequired': "Indiquez la devise de l'offre : les factures ouvertes de ce fournisseur ne partagent pas une devise dont elle pourrait être déduite.",
 	'refusal.discountBulkNoOpenInvoices': "Ce fournisseur n'a aucune facture ouverte sur laquelle négocier.",
 	'refusal.discountBulkCurrencyUnknown': "Une facture ouverte de ce fournisseur n'indique aucune devise. Renseignez sa devise avant de proposer une offre à l'échelle du fournisseur.",

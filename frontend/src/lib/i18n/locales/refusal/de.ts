@@ -136,6 +136,7 @@ export const messages = {
 	'refusal.creditMemoInvoiceCurrencyUnknown': "Die Rechnung hat keine Währung, daher kann keine Gutschrift mit ihrem Saldo abgeglichen werden. Legen Sie zuerst die Währung der Rechnung fest und wenden Sie dann die Gutschrift an.",
 	'refusal.discountOfferInvoiceCurrencyUnknown': "Die Rechnung hat keine Währung, daher kann kein Skonto darauf angeboten werden. Legen Sie zuerst die Währung der Rechnung fest.",
 	'refusal.discountOfferInvoiceCurrencyMismatch': "Die Währung des Angebots ist nicht die der Rechnung. Ein Skonto wird von der Rechnung abgezogen und muss daher in der Währung der Rechnung sein.",
+	'refusal.discountTiersInvalid': "Jede Stufe braucht eine eigene Anzahl von Tagen und einen Rabatt von 0,01 % bis 99,99 %.",
 	'refusal.discountOfferVendorCurrencyRequired': "Geben Sie die Währung des Angebots an: Die offenen Rechnungen dieses Lieferanten haben keine gemeinsame Währung, aus der sie sich ablesen ließe.",
 	'refusal.discountBulkNoOpenInvoices': "Für diesen Lieferanten gibt es keine offenen Rechnungen, über die verhandelt werden könnte.",
 	'refusal.discountBulkCurrencyUnknown': "Eine offene Rechnung dieses Lieferanten hat keine Währung. Legen Sie ihre Währung fest, bevor Sie ein lieferantenweites Angebot vorschlagen.",

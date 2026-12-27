@@ -1193,6 +1193,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/discounts.py::create_offer` — an invoice-scoped offer in another
 	// currency; a vendor-scoped one whose currency cannot be read off its vendor.
 	discount_offer_invoice_currency_mismatch: fixed('refusal.discountOfferInvoiceCurrencyMismatch'),
+	// Both create paths: a scale that cannot be stored (decisions §1016).
+	discount_tiers_invalid: fixed('refusal.discountTiersInvalid'),
 	discount_offer_vendor_currency_required: fixed('refusal.discountOfferVendorCurrencyRequired'),
 	// `api/discounts.py::bulk_negotiate` — shown by `BulkNegotiationModal`.
 	discount_bulk_no_open_invoices: fixed('refusal.discountBulkNoOpenInvoices'),
