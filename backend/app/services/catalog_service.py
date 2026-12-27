@@ -49,7 +49,7 @@ from app.schemas.catalog import (
     GuidedBuyingVendor,
 )
 from app.schemas.organization import looks_like_http_url
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 from app.services.punchout_adapters import (
     PunchoutCart,
     PunchoutError,
@@ -610,23 +610,29 @@ async def expire_abandoned_sessions(
         if not batch:
             await db.rollback()
             return expired
+        events = []
         for session in batch:
             session.status = PunchoutSessionStatus.expired
-            await dispatch_audit(
-                db,
-                correlation_id=uuid.uuid4(),
-                organization_id=session.organization_id,
-                actor_id=None,  # the system; the buyer did nothing
-                action=SESSION_EXPIRED_ACTION,
-                entity_type="punchout_session",
-                entity_id=session.id,
-                details={
-                    "catalog_id": str(session.catalog_id),
-                    "provider": session.provider,
-                    "started_at": session.created_at.isoformat(),
-                    "expired_after_hours": int(older_than.total_seconds() // 3600),
-                },
+            events.append(
+                AuditEvent(
+                    correlation_id=uuid.uuid4(),
+                    actor_id=None,  # the system; the buyer did nothing
+                    action=SESSION_EXPIRED_ACTION,
+                    entity_type="punchout_session",
+                    entity_id=session.id,
+                    details={
+                        "catalog_id": str(session.catalog_id),
+                        "provider": session.provider,
+                        "started_at": session.created_at.isoformat(),
+                        "expired_after_hours": int(older_than.total_seconds() // 3600),
+                    },
+                )
             )
+        # The statuses are written before the rows are sent, so a write that
+        # fails sends nothing. A tenant database holds one organization, so
+        # the batch has one (decisions §1009).
+        await db.flush()
+        await dispatch_audit_batch(db, organization_id=batch[0].organization_id, events=events)
         await db.commit()
         expired += len(batch)
         if len(batch) < batch_size:

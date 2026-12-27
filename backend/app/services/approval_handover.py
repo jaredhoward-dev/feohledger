@@ -120,50 +120,58 @@ class Handover:
         self.admin_notice_jobs = []
 
     async def record(self, *, actor_id: uuid.UUID | None, reason: str) -> None:
-        """One audit row per record handed over, and the owner's notifications.
+        """One audit row per record handed over, sent together (decisions
+        §1009), then the owner's notifications.
         Apart from :func:`prepare` because an audit row can leave for a queue
         when it is written: with several workspaces, none is written until
         every one of them can hand over."""
         from app.models.invoice import Invoice
-        from app.services.audit_dispatch import dispatch_audit
+        from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 
         who = {
             "from_user_id": str(self.person_id),
             "to_user_id": str(self.owner_id),
             "reason": reason,
         }
-        for action, entity_type, ids in (
-            (WORKFLOW_HANDED_OVER_ACTION, "workflow_definition", self.workflows),
-            (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", self.experiments),
-        ):
-            for entity_id in ids:
-                await dispatch_audit(
-                    self.session,
-                    correlation_id=uuid.uuid4(),
-                    organization_id=self.organization_id,
-                    actor_id=actor_id,
-                    action=action,
-                    entity_type=entity_type,
-                    entity_id=entity_id,
-                    details=who,
-                )
+        events = [
+            AuditEvent(
+                correlation_id=uuid.uuid4(),
+                actor_id=actor_id,
+                action=action,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                details=who,
+            )
+            for action, entity_type, ids in (
+                (WORKFLOW_HANDED_OVER_ACTION, "workflow_definition", self.workflows),
+                (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", self.experiments),
+            )
+            for entity_id in ids
+        ]
         rows = (
             (await self.session.execute(select(Invoice).where(Invoice.id.in_(self.invoices))))
             .scalars()
             .all()
         )
-        for invoice in sorted(rows, key=lambda row: str(row.id)):
-            moved = self.invoices[invoice.id]
-            await dispatch_audit(
-                self.session,
+        invoices = [
+            (invoice, self.invoices[invoice.id])
+            for invoice in sorted(rows, key=lambda row: str(row.id))
+        ]
+        events += [
+            AuditEvent(
                 correlation_id=invoice.correlation_id,
-                organization_id=self.organization_id,
                 actor_id=actor_id,
                 action=INVOICE_HANDED_OVER_ACTION,
                 entity_type="invoice",
                 entity_id=invoice.id,
                 details={**who, "assignment": moved.assignment, "approver_seat": moved.seat},
             )
+            for invoice, moved in invoices
+        ]
+        await dispatch_audit_batch(
+            self.session, organization_id=self.organization_id, events=events
+        )
+        for invoice, moved in invoices:
             await self._tell_owner(invoice, moved, actor_id)
         await self._tell_admins(actor_id)
 
