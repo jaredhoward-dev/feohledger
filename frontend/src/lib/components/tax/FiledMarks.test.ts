@@ -73,6 +73,12 @@ describe('FiledMarks', () => {
 		expect(lone).not.toContain('NEC-1');
 	});
 
+	it('says a form of unknown outcome is not known to be filed, never owed', () => {
+		const said = text({ forms_unresolved: ['1099-NEC'] });
+		expect(said).toContain('1099-NEC: sent, but it is not known whether it was filed');
+		expect(said).not.toContain('Form owed');
+	});
+
 	it('shows both kinds on one vendor', () => {
 		const said = text({
 			forms_owed_after_filing: ['1099-MISC'],

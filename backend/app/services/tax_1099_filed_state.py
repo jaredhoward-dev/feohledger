@@ -12,7 +12,9 @@ What was sent is read from the filing's own ``Tax1099FiledForm`` rows
 (decisions §984): one per form, with its type, total and box amounts, written
 from the payload. The partner's answer for each form is
 ``result["forms"]``, and only decides whether the form stands: one the partner
-turned away was not filed, any other may have been.
+turned away was not filed, any other may have been. When the reply also holds a
+rejection that names no form we sent, it belongs to one of the unanswered forms
+and nothing says which: those are ``unresolved``, neither filed nor owed.
 
 A filing made before those rows (migration 0210) has none and is read from
 ``result`` alone, as it always was:
@@ -89,6 +91,9 @@ class FiledState:
     # (vendor id, form type) -> the latest form sent for that vendor that the
     # partner did not turn away.
     filed: Mapping[tuple[str, str], FiledForm] = field(default_factory=dict)
+    # Forms sent whose outcome the partner's reply leaves open: one of them was
+    # rejected and it did not say which. Never also in ``filed``.
+    unresolved: frozenset[tuple[str, str]] = frozenset()
 
 
 def _vendor_key(value: object) -> str:
@@ -136,16 +141,39 @@ def _stands(answer: dict) -> bool:
 
 def _filed_as_sent(filing: _StoredFiling) -> dict[tuple[str, str], FiledForm]:
     """The forms of a filing that recorded what it sent, less those the partner
-    turned away. A form with no answer of its own stands: the partner has it."""
+    turned away. A form with no answer of its own stands, the partner has it,
+    unless it is one of ``_unresolved``."""
     answered: dict[str, bool] = {}
     for answer in _answers(filing):
         vendor = _vendor_key(answer["vendor_id"])
         answered[vendor] = answered.get(vendor, False) or _stands(answer)
+    unresolved = _unresolved(filing)
     return {
         (_vendor_key(form.vendor_id), form.form_type): FiledForm(form.amount, _sent_boxes(form))
         for form in filing.sent_forms
         if answered.get(_vendor_key(form.vendor_id), True)
+        and (_vendor_key(form.vendor_id), form.form_type) not in unresolved
     }
+
+
+def _unresolved(filing: _StoredFiling) -> set[tuple[str, str]]:
+    """The forms with no answer of their own in a reply that also rejects a form
+    it does not identify as one we sent. Any of them may be the rejected one.
+    Empty for a filing that did not record what it sent."""
+    sent = {(_vendor_key(form.vendor_id), form.form_type) for form in filing.sent_forms}
+    vendors = {vendor for vendor, _form_type in sent}
+    result = filing.result if isinstance(filing.result, dict) else {}
+    answers = [a for a in result.get("forms") or [] if isinstance(a, dict)]
+    if all(_stands(a) or _vendor_key(a.get("vendor_id")) in vendors for a in answers):
+        return set()
+    answered = {_vendor_key(a.get("vendor_id")) for a in answers}
+    return {key for key in sent if key[0] not in answered}
+
+
+def unresolved_count(filing: _StoredFiling) -> int:
+    """How many of the filing's forms ``_unresolved`` leaves open. A batch the
+    partner rejected whole has none: nothing in it was filed."""
+    return 0 if filing.status == BATCH_REJECTED else len(_unresolved(filing))
 
 
 def _filed_from_result(filing: _StoredFiling) -> dict[tuple[str, str], FiledForm]:
@@ -186,13 +214,20 @@ def filed_state_from_filings(filings: Iterable[_StoredFiling]) -> FiledState:
     in_force = False
     forms_filed: set[str] = set()
     filed: dict[tuple[str, str], FiledForm] = {}
+    unresolved: set[tuple[str, str]] = set()
     for filing in filings:
         if filing.status == BATCH_REJECTED:
             continue
         in_force = True
         forms_filed |= _forms_named(filing)
         filed.update(_filed(filing))
-    return FiledState(filing_in_force=in_force, forms_filed=frozenset(forms_filed), filed=filed)
+        unresolved |= _unresolved(filing)
+    return FiledState(
+        filing_in_force=in_force,
+        forms_filed=frozenset(forms_filed),
+        filed=filed,
+        unresolved=frozenset(unresolved - filed.keys()),
+    )
 
 
 def amounts_kept(filing: _StoredFiling) -> str | None:
@@ -264,7 +299,8 @@ def changes_since_filing(
 
     A form is owed when the vendor would be filed on it today, a batch for
     that form is in force for the year, and no form the partner accepted
-    names the vendor. A filed form differs when its total, or any box on
+    names the vendor. An ``unresolved`` form is not owed: it may have been
+    filed, and a person has to ask the partner. A filed form differs when its total, or any box on
     record, is not exactly what would be filed today; a filed vendor who would
     no longer be filed compares against zero. Decimal equality, no tolerance."""
     owed: list[str] = []
@@ -281,6 +317,8 @@ def changes_since_filing(
             boxes = _box_differences(form, sent_box_amounts(row, form_type) if current else {})
             if now != form.amount or boxes:
                 differences.append(FiledAmountDifference(form_type, form.amount, now, boxes))
+        elif key in state.unresolved:
+            continue
         elif current is not None and form_type in state.forms_filed:
             owed.append(form_type)
     return tuple(owed), tuple(differences)
@@ -291,6 +329,9 @@ def mark_report(report: Report1099, state: FiledState) -> Report1099:
     report.filing_in_force = state.filing_in_force
     for row in report.rows:
         row.forms_owed_after_filing, row.filed_amount_differences = changes_since_filing(row, state)
+        row.forms_unresolved = tuple(
+            f for f in _FORMS if (_vendor_key(row.vendor_id), f) in state.unresolved
+        )
     return report
 
 
@@ -356,6 +397,7 @@ def filing_summaries(filings: Iterable[Tax1099Filing]) -> list[dict]:
                 "rejected_count": filing.rejected_count,
                 "submitted_at": filing.submitted_at.isoformat(),
                 "amounts_kept": amounts_kept(filing),
+                "unresolved_count": unresolved_count(filing),
                 "attempt": len(before) + 1,
                 "replaces_filing_id": str(before[-1].id) if before else None,
                 "replaces_submitted_at": before[-1].submitted_at.isoformat() if before else None,
