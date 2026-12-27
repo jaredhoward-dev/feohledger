@@ -17,6 +17,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import func, select
 
 from app.models.invoice import Invoice, InvoiceStatus
@@ -1924,14 +1925,14 @@ async def _receive_against(realdb, po_number: str, line: POLineItem, qty: str) -
         return gr_line.id
 
 
-def _po_with_lines(number: str, *lines: tuple[str, str, str, str]):
+def _po_with_lines(number: str, *lines: tuple[str, str, str, str], currency: str | None = "USD"):
     """A PoPayload whose total is its lines' sum; each line (sku, qty, price, total)."""
     from app.services.erp_adapters.base import PoLinePayload, PoPayload
 
     return PoPayload(
         po_number=number,
         total=sum((Decimal(t) for _, _, _, t in lines), Decimal("0")),
-        currency="USD",
+        currency=currency,
         line_items=[
             PoLinePayload(
                 description=f"Item {sku}",
@@ -1974,6 +1975,46 @@ async def test_sync_erp_is_idempotent_for_lines(realdb, monkeypatch):
 
     assert body["skipped"] == 1 and body["updated"] == 0
     assert [li.id for li in await _lines_of(realdb, "PO-L2")] == before
+
+
+@pytest.mark.parametrize("currency", ["KWD", None])
+async def test_sync_erp_refresh_keeps_a_three_decimal_lines_fils(realdb, monkeypatch, currency):
+    """A refreshed line was compared and stored at two places whatever its
+    currency: a KWD price amended by a few fils read as unchanged, and any
+    other amendment rounded it to a cent the dinar does not have. A PO with no
+    recorded currency keeps the column's three places, as on its first sync
+    (decisions §1020)."""
+    number = f"PO-FILS-{currency or 'NONE'}"
+
+    async def sync(*lines):
+        return await _sync_with_listing(
+            realdb, monkeypatch, [_po_with_lines(number, *lines, currency=currency)]
+        )
+
+    async def stored():
+        return sorted(
+            (li.sku, li.quantity, li.unit_price, li.total) for li in await _lines_of(realdb, number)
+        )
+
+    await sync(("A", "2", "1.231", "2.462"), ("B", "1", "5.000", "5.000"))
+    (line_a,) = [li for li in await _lines_of(realdb, number) if li.sku == "A"]
+    await _receive_against(realdb, number, line_a, "1")
+
+    # Fils only, and the total unmoved: 2 fils off A's line, 2 onto B's.
+    body = await sync(("A", "2", "1.230", "2.460"), ("B", "1", "5.002", "5.002"))
+    assert body["updated"] == 1
+    assert await stored() == [
+        ("A", Decimal("2"), Decimal("1.230"), Decimal("2.460")),
+        ("B", Decimal("1"), Decimal("5.002"), Decimal("5.002")),
+    ]
+
+    # Any other amendment stores the fils too, on the received line's own row.
+    await sync(("A", "4", "1.234", "4.936"), ("B", "1", "5.002", "5.002"))
+    assert await stored() == [
+        ("A", Decimal("4"), Decimal("1.234"), Decimal("4.936")),
+        ("B", Decimal("1"), Decimal("5.002"), Decimal("5.002")),
+    ]
+    assert line_a.id in {li.id for li in await _lines_of(realdb, number)}
 
 
 async def test_sync_erp_updates_a_received_line_in_place(realdb, monkeypatch):
