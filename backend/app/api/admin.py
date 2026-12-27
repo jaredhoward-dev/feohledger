@@ -23,6 +23,7 @@ from app.api.deps import (
     require_roles,
     require_still_in_force,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import (
     ADMIN_ONLY_SYSTEM_ROLES,
@@ -2036,14 +2037,30 @@ async def _resend_invitation(
 ) -> ResetUserPasswordResponse:
     """`POST /admin/users/{id}/reset-password` on a pending invitation: the
     invitation is sent again with a fresh link (the old one stops working),
-    answered in the shape a new account's link re-send has."""
+    answered in the shape a new account's link re-send has.
+
+    * A client owner's invitation mailed within the last hour is left alone,
+      whoever asks (``membership_invitations.owner_resend_held``, the partner
+      route's rule): nothing is sent or replaced, the answer is
+      ``sent: false`` with the live link's expiry, and the trail names who
+      asked (``user.invitation_resend_held``). While a handover waits, the
+      partner's staffer is this workspace's interim admin.
+    * One its person can no longer accept is refused (coded 409
+      ``invitation_needs_replacing``) with nothing changed. The refusal does
+      not say why, and comes after the authority check (decisions §986)."""
     roles = await membership_invitations.invited_roles(db, invitation)
     _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
     org_row = await _load_org(db, org_id)
     require_link_base(org_row.slug, org_row.settings)
-    account = await membership_invitations.account_for_email(db, invitation.email)
-    token = await membership_invitations.reissue(db, invitation)
-    if account is not None:
+    account = await membership_invitations.recipient(db, invitation)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=membership_invitations.needs_replacing_detail(),
+        )
+    held = membership_invitations.owner_resend_held(invitation, org_row)
+    if not held:
+        token = await membership_invitations.reissue(db, invitation)
         await send_set_password_email(
             await membership_invitations.build_email(
                 db, invitation=invitation, token=token, account=account, org=org_row
@@ -2051,16 +2068,14 @@ async def _resend_invitation(
             log_ref=f"invitation={invitation.id}",
         )
         await membership_invitations.note_mailed(db, invitation.id, token)
-    # No account any more (erased or renamed since): the invitation can never
-    # be accepted, and the answer stays the same as for any re-send.
     await db.commit()
     await dispatch_auth_audit(
         organization_id=org_id,
         actor_id=current_user.id,
-        action="user.invitation_resent",
+        action="user.invitation_resend_held" if held else "user.invitation_resent",
         entity_id=invitation.id,
         details={
-            "delivery": "email_link",
+            "delivery": "none" if held else "email_link",
             "email": invitation.email,
             **restricted(account=ACCOUNT_EXISTING),
         },
@@ -2069,6 +2084,7 @@ async def _resend_invitation(
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=invitation.expires_at,
+        sent=not held,
         # Nothing to end: no one has signed in through it (admin review B2).
         sessions_revoked=None,
     )
@@ -2136,7 +2152,18 @@ async def _withdraw_invitation(
     )
 
 
-@router.post("/users/{user_id}/reset-password", response_model=ResetUserPasswordResponse)
+@router.post(
+    "/users/{user_id}/reset-password",
+    response_model=ResetUserPasswordResponse,
+    responses=refusal_responses(
+        {
+            400: "The caller's own account.",
+            404: "No such person or pending invitation in this workspace.",
+            409: "The account is protected or shared with another workspace, or the "
+            "pending invitation can no longer be accepted.",
+        }
+    ),
+)
 async def reset_user_password(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -2158,6 +2185,8 @@ async def reset_user_password(
     the caller's own account, revokes every session the target holds, and
     audited `user.password_reset` with no credential in it. Nothing changes
     unless the link was minted and mailed (503 / 502 otherwise).
+
+    On a pending invitation it re-sends that instead (`_resend_invitation`).
     """
     # ACCOUNT-level action (#614 Security item 5): the password is the
     # account's, so a reset here would also lock the person out of every other

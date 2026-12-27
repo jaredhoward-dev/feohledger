@@ -44,6 +44,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.refusals import coded_refusal
 from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
@@ -60,6 +61,22 @@ logger = logging.getLogger(__name__)
 #: The coded 410 every unusable invitation answers with — missing, expired,
 #: revoked, already used, or addressed to a different account.
 INVITATION_INVALID = "invitation_invalid"
+
+#: The coded 409 of every re-send of an invitation its person can no longer
+#: accept (:func:`recipient`, decisions §986). One code and one sentence for
+#: every reason, at every door: the workspace is not told that an account
+#: changed its address, nor what to.
+INVITATION_NEEDS_REPLACING = "invitation_needs_replacing"
+INVITATION_NEEDS_REPLACING_MSG = (
+    "This invitation can no longer be accepted, so nothing was sent. Check the address "
+    "with the person: they need a new invitation."
+)
+
+#: How long a client owner's link (a new owner's set-password link, or an
+#: existing account's owner invitation) is left alone after it is sent: a
+#: re-send inside this window mails nothing and ends nothing, so the newest
+#: link always has this long to be used (decisions §897, §918, §986).
+OWNER_LINK_FRESH_WINDOW = timedelta(hours=1)
 
 
 class InvitationInvalid(Exception):
@@ -203,6 +220,51 @@ async def reissue(db: AsyncSession, invitation: MembershipInvitation) -> str:
     invitation.expires_at = datetime.now(UTC) + ttl()
     await db.flush()
     return token
+
+
+def needs_replacing_detail() -> dict:
+    return coded_refusal(INVITATION_NEEDS_REPLACING, INVITATION_NEEDS_REPLACING_MSG)
+
+
+async def recipient(db: AsyncSession, invitation: MembershipInvitation) -> User | None:
+    """The account that can still accept ``invitation``, by the rule
+    acceptance applies (:func:`_usable_by`): the one it was sent to, while it
+    still has the address the invitation names. None once that account's
+    address has changed, whoever has the old one now: a mail would carry a
+    link that is refused. Every re-send asks this before it replaces the link
+    (decisions §986)."""
+    if invitation.invited_user_id is None:
+        # From before invitations were bound to an account.
+        return await account_for_email(db, invitation.email)
+    account = await db.get(User, invitation.invited_user_id)
+    if account is None or normalize_email(account.email) != normalize_email(invitation.email):
+        return None
+    return account
+
+
+def in_fresh_window(sent_at: datetime) -> bool:
+    now = datetime.now(UTC)
+    return now - OWNER_LINK_FRESH_WINDOW < sent_at <= now
+
+
+def owner_resend_held(invitation: MembershipInvitation, org: Organization) -> bool:
+    """Whether a re-send must leave this invitation's link alone: it is the
+    owner invitation ``org`` still waits for, the mail with its current link
+    went inside :data:`OWNER_LINK_FRESH_WINDOW`, and the link still works. No
+    recorded mail (it failed, or predates the record) holds nothing back; nor
+    does a link nobody could use now: expired, or deactivated by the workspace.
+
+    The one rule for the partner's re-send and the workspace's own, whose
+    interim admin may be the partner's staffer (decisions §918, §986). Read
+    with the invitation's row locked, so the second of two re-sends sees the
+    first one's mail. The caller has asked :func:`recipient` first."""
+    return (
+        _owner_handover_invitation(invitation, org)
+        and invitation.mail_sent_at is not None
+        and invitation.is_active
+        and invitation.expires_at > datetime.now(UTC)
+        and in_fresh_window(invitation.mail_sent_at)
+    )
 
 
 async def note_mailed(db: AsyncSession, invitation_id: uuid.UUID, token: str) -> None:

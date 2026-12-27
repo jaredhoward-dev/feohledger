@@ -866,6 +866,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Nous avons envoyé à {email} un lien pour choisir un nouveau mot de passe. L\'ancien ne fonctionne plus. Le lien ne fonctionne qu\'une fois et expire le {expires}.',
 	'admin.users.toast.resetFailed': 'Échec de la réinitialisation du mot de passe',
+	'admin.users.toast.resendHeld': "{email} a reçu un lien au cours de la dernière heure. Il est valable jusqu'au {date} ; rien de nouveau n'a été envoyé.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Mot de passe réinitialisé, mais les sessions existantes de l’utilisateur n’ont pas pu être fermées. Réinitialisez à nouveau le mot de passe pour réessayer.',
 	'admin.users.modal.edit.saving': 'Enregistrement...',
 	'admin.users.modal.edit.save': 'Enregistrer les modifications',

@@ -502,9 +502,10 @@ person types anything:
 
 **What ends with the change:** every other session in every workspace, password
 links, the emailed sign-in code, the links of invitations the person has not
-accepted (the inviting admin sends a new one), a pending signup under the old
-address, and approve / reject links mailed before it (`users.email_changed_at`
-against the link's `iat`). The session that confirmed stays. A store that
+accepted (the inviting admin sends a new one; a re-send of the old one is
+refused with `409 invitation_needs_replacing`, which does not say why, §986), a
+pending signup under the old address, and approve / reject links mailed before
+it (`users.email_changed_at` against the link's `iat`). The session that confirmed stays. A store that
 cannot be reached to end the links answers `503 email_change_unavailable` with
 nothing changed.
 

@@ -577,6 +577,21 @@
 			const result = await adminStore.resetUserPassword(editingUser.id);
 			editingUser = null;
 			confirmReset = false;
+			if (!result.sent) {
+				toast(
+					m('admin.users.toast.resendHeld', {
+						email: result.email,
+						date: formatDate(result.set_password_link_expires_at, '—', {
+							month: 'short',
+							day: 'numeric',
+							hour: 'numeric',
+							minute: '2-digit'
+						})
+					}),
+					'info'
+				);
+				return;
+			}
 			linkSent = {
 				// A fresh link for someone not yet joined says so, not "password reset".
 				kind: result.pending ? 'created' : 'reset',

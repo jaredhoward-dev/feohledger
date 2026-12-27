@@ -866,6 +866,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Wir haben {email} einen Link zum Wählen eines neuen Passworts gesendet. Das alte Passwort funktioniert nicht mehr. Der Link funktioniert einmal und läuft am {expires} ab.',
 	'admin.users.toast.resetFailed': 'Passwort konnte nicht zurückgesetzt werden',
+	'admin.users.toast.resendHeld': "{email} hat in der letzten Stunde einen Link erhalten. Er gilt bis {date}; es wurde nichts Neues gesendet.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Passwort zurückgesetzt, aber die bestehenden Sitzungen des Benutzers konnten nicht beendet werden. Setzen Sie das Passwort erneut zurück, um es noch einmal zu versuchen.',
 	'admin.users.modal.edit.saving': 'Wird gespeichert...',
 	'admin.users.modal.edit.save': 'Änderungen speichern',

@@ -1667,6 +1667,10 @@ const BUILDERS: Record<string, Builder> = {
 	credential_suspended: (p, t) =>
 		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
 	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
+	// `membership_invitations.INVITATION_NEEDS_REPLACING`: any re-send of an
+	// invitation its person can no longer accept. It never says why
+	// (decisions §986).
+	invitation_needs_replacing: fixed('refusal.invitationNeedsReplacing'),
 	partner_owner_not_nameable: fixed('refusal.partnerOwnerNotNameable'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
