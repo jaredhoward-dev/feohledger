@@ -581,7 +581,11 @@ async def test_the_no_cfo_row_closes_when_the_cfo_appointed_is_refused(realdb):
     assert closed.actor_id is None
     assert closed.details["old_status"] == "escalated"
     assert closed.details["via"] == "approval_chain_conflict"
-    assert [a.action for a in await _audit(realdb, second.id)] == ["exception.raised"]
+    # What people did with the first carries over, and is on the second's trail.
+    handed = {a.action: a for a in await _audit(realdb, second.id)}
+    assert set(handed) == {"exception.raised", "exception.escalated", "exception.assigned"}
+    assert handed["exception.escalated"].actor_id is None
+    assert handed["exception.assigned"].details["assigned_to_user_id"] == str(users["admin"])
     # Nothing more on the next tick.
     assert await _surface(realdb, invoice_id) is None
 
@@ -596,6 +600,84 @@ async def test_the_no_cfo_row_closes_when_the_cfo_appointed_is_refused(realdb):
     for role in ("cfo", "ap_manager"):
         resp = await _post(realdb, role, invoice_id)
         assert resp.status_code == 403, resp.text
+
+
+async def _tick(realdb) -> None:
+    info = realdb.info("a")
+    swept = await _escalate_tenant(info.db_name, datetime.now(UTC) + OVERDUE, org_id=info.org_id)
+    assert swept == (0, 0)
+
+
+async def _by_code(realdb, invoice_id) -> dict[str, APException]:
+    rows = await _rows(realdb, invoice_id)
+    found = {r.description_code: r for r in rows}
+    assert len(found) == len(rows)
+    return found
+
+
+@pytest.mark.asyncio
+async def test_the_no_cfo_row_closes_beside_a_present_reason_a_person_dismissed(realdb):
+    """Dismissed, CFO off, CFO back on: no row opens, since a person has seen
+    this reason, and the one saying nobody is a CFO is untrue. Through the
+    sweep, which commits only when told that something changed."""
+    invoice_id = await _invoice(
+        realdb, uploaded_by=realdb.info("a").users["cfo"], **_over_limit(_lvl(name="Final"))
+    )
+    await _tick(realdb)
+    refused = (await _by_code(realdb, invoice_id))[REFUSED]
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(APException, refused.id)).status = "dismissed"
+        await s.commit()
+    async with _cfo_switched_off(realdb):
+        await _tick(realdb)
+    assert (await _by_code(realdb, invoice_id))[NO_CFO].status == "open"
+
+    for _ in range(2):
+        await _tick(realdb)
+        rows = await _by_code(realdb, invoice_id)
+        assert {code: r.status for code, r in rows.items()} == {
+            REFUSED: "dismissed",
+            NO_CFO: "resolved",
+        }
+        # Closed once: the second tick writes nothing.
+        trail = [a.action for a in await _audit(realdb, rows[NO_CFO].id)]
+        assert trail == ["exception.raised", "exception.resolved"]
+    assert [a.action for a in await _audit(realdb, refused.id)] == ["exception.raised"]
+
+
+@pytest.mark.asyncio
+async def test_two_rows_left_side_by_side_become_the_one_that_is_true(realdb):
+    """As §971 left them: both live, the untrue one taken on by somebody."""
+    users = realdb.info("a").users
+    invoice_id = await _invoice(realdb, uploaded_by=users["cfo"], **_over_limit(_lvl(name="Final")))
+    await _stored_row(
+        realdb,
+        invoice_id,
+        REFUSED,
+        key=_key_before_997([_conflict(OPEN_LEVEL_CFOS_REFUSED)]),
+        status="open",
+    )
+    stale = await _stored_row(
+        realdb, invoice_id, NO_CFO, key=_key_before_997([_conflict()]), status="escalated"
+    )
+    due = datetime.now(UTC) + timedelta(days=2)
+    async with realdb.sessionmaker("a")() as s:
+        row = await s.get(APException, stale)
+        row.resolution, row.assigned_to_user_id, row.due_at = "ask the board", users["admin"], due
+        await s.commit()
+
+    for _ in range(2):
+        await _tick(realdb)
+        rows = await _by_code(realdb, invoice_id)
+        assert (rows[NO_CFO].status, rows[REFUSED].status) == ("resolved", "escalated")
+        heir = rows[REFUSED]
+        assert (heir.resolution, heir.assigned_to_user_id) == ("ask the board", users["admin"])
+        assert heir.due_at == due
+        assert {a.action for a in await _audit(realdb, heir.id)} == {
+            "exception.escalated",
+            "exception.assigned",
+        }
+        assert [a.action for a in await _audit(realdb, stale)] == ["exception.resolved"]
 
 
 @pytest.mark.asyncio

@@ -676,9 +676,9 @@ is a row of its own kind (`approval_chain_conflict.sentence_of`), deduplicated
 as the others are. Nothing is entered again and nobody's approval changes: the
 CFO who entered the invoice is refused as before. When the reason for an open
 level changes (nobody was a CFO, somebody is appointed, this invoice refuses
-them), the new row closes the live one whose reason is gone, with its own audit
-row, and takes over its escalation, assignee and deadline
-(`_close_answered`, decisions §997). Otherwise the report closes by a person, as
+them), the live row whose reason is gone is closed with its own audit row, whether
+or not a row opens for the present reason; a live row for that one takes over its
+escalation, assignee and deadline (`_close_answered`, decisions §997). Otherwise the report closes by a person, as
 every row of this type: once somebody free to sign holds the role, the level
 is open to them and the invoice moves with no further step.
 

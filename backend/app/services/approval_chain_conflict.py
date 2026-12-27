@@ -34,7 +34,7 @@ another level (decisions §971), or fewer people hold it than the level needs
 signatures (decisions §997). Each has a sentence of its own, because no
 approver is named there to appoint a delegate: the way out is the CFO role
 given to somebody (:data:`OPEN_LEVEL_SENTENCES`). When the reason changes, the
-row for the new one closes the row for the old, whose advice no longer applies
+live row for the old one is closed, since its advice no longer applies
 (:func:`_close_answered`).
 
 Called wherever the chain's requirement or the implicated set can change while
@@ -53,6 +53,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,8 +109,8 @@ _OLDER_SENTENCES = {
 #: reason changed (:func:`_close_answered`).
 ANSWERED_ACTOR = "Approval chain check"
 ANSWERED_RESOLUTION = (
-    "Closed automatically: the approval level is now stuck for a different reason, "
-    "which has its own exception."
+    "Closed automatically: the approval level is still stuck, but no longer for the "
+    "reason given here."
 )
 VIA_CONFLICT_CHECK = "approval_chain_conflict"
 
@@ -258,6 +259,15 @@ async def find_conflicts(
     return [by_level[level] for level in sorted(by_level)]
 
 
+@dataclass(frozen=True)
+class ConflictRows:
+    """What one pass did to the queue: the row it opened (the first, of
+    several), and whether it changed anything the caller has to commit."""
+
+    opened: APException | None = None
+    changed: bool = False
+
+
 async def surface_segregation_conflict(
     db: AsyncSession,
     invoice: Invoice,
@@ -274,9 +284,10 @@ async def surface_segregation_conflict(
     Levels segregation strands, levels short of a CFO and levels naming nobody
     that no CFO can sign have different ways out, so each kind
     (:func:`sentence_of`) is a row of its own, deduplicated against its own
-    kind; when several open, the first is returned. A row opened for an open
-    level closes a live one that gave another reason for it
-    (:func:`_close_answered`).
+    kind; when several open, the first is returned. A live row whose reason for
+    an open level no longer holds is closed, also when no row is opened
+    (:func:`_close_answered`); a caller that commits only on a change asks
+    :func:`refresh_conflict_rows`.
 
     A person who resolved or dismissed the row has seen it; the escalation
     sweep runs every tick, so re-opening it for an unchanged strand would add
@@ -286,23 +297,39 @@ async def surface_segregation_conflict(
 
     ``instance`` / ``approval_config`` are looked up when not handed in.
     """
+    rows = await refresh_conflict_rows(
+        db, invoice, instance, approval_config=approval_config, org_settings=org_settings
+    )
+    return rows.opened
+
+
+async def refresh_conflict_rows(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance=None,
+    *,
+    approval_config: dict | None = None,
+    org_settings: dict | None = None,
+) -> ConflictRows:
+    """:func:`surface_segregation_conflict`, also saying whether anything was
+    written: a row can be closed with none opened."""
     from app.services.review import resolve_approval_config
     from app.services.workflow_engine import get_workflow_instance
 
     if invoice.status != InvoiceStatus.ready_for_review:
         # Only an invoice awaiting review can be stranded in it.
-        return None
+        return ConflictRows()
     if instance is None:
         instance = await get_workflow_instance(db, invoice.id)
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
     if approval_config.get("approver_strategy") != "chain":
-        return None
+        return ConflictRows()
     conflicts = await find_conflicts(
         db, invoice, instance, approval_config=approval_config, org_settings=org_settings
     )
     if not conflicts:
-        return None
+        return ConflictRows()
     # Check-then-insert under the invoice's row lock (decisions §806). Nothing
     # else makes the dedupe below hold: two transactions that both read "no
     # live row" both insert, each with its own audit row and `exception.raised`
@@ -318,47 +345,49 @@ async def surface_segregation_conflict(
     current = {sentence_of(c) for c in conflicts}
     for sentence in SENTENCES:
         kind = [c for c in conflicts if sentence_of(c) == sentence]
-        if not kind or (row := await _open_once(db, invoice, kind)) is None:
-            continue
-        opened.append(row)
-        if sentence in OPEN_LEVEL_SENTENCES.values():
-            await _close_answered(db, invoice, row, current, org_settings=org_settings)
-    return opened[0] if opened else None
+        if kind and (row := await _open_once(db, invoice, kind)) is not None:
+            opened.append(row)
+    closed = await _close_answered(db, invoice, current, opened=opened, org_settings=org_settings)
+    return ConflictRows(opened[0] if opened else None, changed=bool(opened) or closed)
 
 
 async def _close_answered(
     db: AsyncSession,
     invoice: Invoice,
-    opened: APException,
     current: Collection[str],
     *,
+    opened: Collection[APException],
     org_settings: dict | None,
-) -> None:
-    """Close the live rows that gave a reason for an open level that no longer
-    holds, now that ``opened`` gives the one that does (decisions §997): the
-    "nobody has the CFO role" row, say, once somebody has it and this invoice
-    refuses them. ``current`` is every sentence the invoice's conflicts have
-    now; a row with one of those stays.
+) -> bool:
+    """Close the live rows that give a reason for an open level that no longer
+    holds (decisions §997): the "nobody has the CFO role" row, say, once
+    somebody has it and this invoice refuses them. ``current`` is every sentence
+    the invoice's conflicts have now; a row with one of those stays. Returns
+    whether any was closed.
 
-    Only ever beside a new row, raised first in the same transaction, so a
-    stuck invoice is never left without one. The new row takes over what people
-    did with the old: its escalation and note, its assignee, its deadline
-    (as ``invoice_warnings._ensure_exception`` does, §705). Resolved with no
-    decider and its own ``exception.resolved`` audit row; and its key is
-    dropped, because nobody has judged it: should the old reason come back, it
-    is news again. The type blocks no payment, so no sign-off is given here.
+    Asked on every pass that finds an open level short, whether or not it opened
+    a row (``opened``): the row for the present reason may be live already, or
+    one a person has closed, and what the old row says is untrue either way.
+
+    When the present reason has a live row, that row takes over what people did
+    with the old one: its escalation and note, its assignee, its deadline (as
+    ``invoice_warnings._ensure_exception`` does, §705), each on the trail. A
+    row is resolved with no decider and its own ``exception.resolved`` audit
+    row; and its key is dropped, because nobody has judged it: should the old
+    reason come back, it is news again. The type blocks no payment, so no
+    sign-off is given here.
 
     The caller holds the invoice's row lock, which every resolve door takes
     before the exception's."""
-    from app.services.exception_lifecycle import is_being_decided, record_decision
+    from app.services.exception_lifecycle import (
+        is_being_decided,
+        record_assignment,
+        record_decision,
+    )
 
-    gone = [
-        f"exception.{sentence}"
-        for sentence in OPEN_LEVEL_SENTENCES.values()
-        if sentence not in current
-    ]
-    if not gone:
-        return
+    present = {f"exception.{s}" for s in OPEN_LEVEL_SENTENCES.values() if s in current}
+    if not present:
+        return False
     rows = (
         await db.scalars(
             select(APException)
@@ -366,23 +395,45 @@ async def _close_answered(
                 APException.invoice_id == invoice.id,
                 APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
                 APException.status.in_(("open", "escalated")),
-                APException.description_code.in_(gone),
+                APException.description_code.in_(
+                    [f"exception.{s}" for s in OPEN_LEVEL_SENTENCES.values()]
+                ),
             )
             .order_by(APException.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
     ).all()
-    for row in rows:
-        if is_being_decided(row.id):
-            continue
-        if row.status == "escalated" and opened.status != "escalated":
-            opened.status, opened.resolution = row.status, row.resolution
-        if opened.assigned_to_user_id is None and row.assigned_to_user_id is not None:
-            opened.assigned_to_user_id = row.assigned_to_user_id
-            opened.assigned_to = row.assigned_to
-        if row.due_at is not None and (opened.due_at is None or row.due_at < opened.due_at):
-            opened.due_at = row.due_at
+    gone = [r for r in rows if r.description_code not in present and not is_being_decided(r.id)]
+    live = [r for r in rows if r.description_code in present and not is_being_decided(r.id)]
+    # The row just opened, if one was, else one that was there.
+    heir = next((r for r in live if r in opened), live[0] if live else None)
+    for row in gone:
+        if heir is not None:
+            if row.status == "escalated" and heir.status != "escalated":
+                await record_decision(
+                    db,
+                    exception=heir,
+                    action="escalate",
+                    resolution=row.resolution or "",
+                    actor_id=None,
+                    actor_name=ANSWERED_ACTOR,
+                    invoice=invoice,
+                    via=VIA_CONFLICT_CHECK,
+                    org_settings=org_settings,
+                )
+            if heir.assigned_to_user_id is None and row.assigned_to_user_id is not None:
+                heir.assigned_to_user_id = row.assigned_to_user_id
+                heir.assigned_to = row.assigned_to
+                await record_assignment(
+                    db,
+                    exception=heir,
+                    assigned_to_user_id=row.assigned_to_user_id,
+                    actor_id=None,
+                    invoice=invoice,
+                )
+            if row.due_at is not None and (heir.due_at is None or row.due_at < heir.due_at):
+                heir.due_at = row.due_at
         await record_decision(
             db,
             exception=row,
@@ -397,6 +448,7 @@ async def _close_answered(
         row.description_params = {
             k: v for k, v in (row.description_params or {}).items() if k != CONFLICT_SET_PARAM
         }
+    return bool(gone)
 
 
 async def _open_once(

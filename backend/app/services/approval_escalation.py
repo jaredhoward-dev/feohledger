@@ -233,16 +233,17 @@ async def _surface_conflict(
 ) -> bool:
     """Open the ``approval_chain_conflict`` exception for an instance the sweep
     could not escalate, when its chain can never clear
-    (``approval_chain_conflict.surface_segregation_conflict``). Returns whether
+    (``approval_chain_conflict.refresh_conflict_rows``), and close one whose
+    reason no longer holds. Returns whether
     one was opened; the caller commits it."""
-    from app.services.approval_chain_conflict import surface_segregation_conflict
+    from app.services.approval_chain_conflict import refresh_conflict_rows
 
     inst = await db.get(WorkflowInstance, instance_id)
     if inst is None or inst.state != "active":
         return False
     # The invoice row lock, read fresh, BEFORE anything decides: the caller's
     # rollback released the instance lock, so an approval or a second replica may
-    # have moved this invoice since. `surface_segregation_conflict` serialises
+    # have moved this invoice since. `refresh_conflict_rows` serialises
     # its check-then-insert on this same lock (decisions §806); taking it here
     # first also makes the status and implicated set it reads current. The
     # session holds no pending edits after the rollback, so `populate_existing`
@@ -262,9 +263,7 @@ async def _surface_conflict(
     await db.refresh(inst)
     if inst.state != "active":
         return False
-    return (
-        await surface_segregation_conflict(db, invoice, inst, org_settings=org_settings) is not None
-    )
+    return (await refresh_conflict_rows(db, invoice, inst, org_settings=org_settings)).changed
 
 
 @dataclass
