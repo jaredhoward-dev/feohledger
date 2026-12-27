@@ -64,7 +64,8 @@ provisioned the requester of, or approved its current bank details. AP manager
 is deliberately excluded: it already onboards vendors, approves their bank
 details and executes runs (decisions §477). ⁴ Not by the adjudicator of the
 false positive covering a stored sanctions `match`
-(`vendor_unblock_adjudicator`): clearing a match takes two people.
+(`vendor_unblock_adjudicator`), whether the match is its own or came from a vendor
+merged into it (decisions §988): clearing a match takes two people.
 
 **The AP clerk enters invoices; segregation of duties sits at approval.** That
 is standard AP practice — intake, validation and GL coding are the clerk's job,

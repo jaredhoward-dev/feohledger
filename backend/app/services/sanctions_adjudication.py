@@ -416,16 +416,17 @@ async def unblock_refusal(
     While the stored screen is a ``match`` (so the sticky block came from a
     screen) and an adjudication covers it, its adjudicator may not also lift the
     block: clearing a match takes two people, and ``admin`` holds both
-    permissions (decisions §477)."""
-    if vendor.screening_status != "match":
-        return None
-    adj = await active_adjudication(db, vendor)
+    permissions (decisions §477). The same for a block that came from the match
+    of a vendor merged into this one (decisions §988)."""
+    from app.services.merged_vendor_screen import carried_match_adjudicators
+
+    adj = await active_adjudication(db, vendor) if vendor.screening_status == "match" else None
     if adj is None or adj.adjudicated_by_user_id != actor_id:
-        return None
+        if actor_id not in (await carried_match_adjudicators(db, vendor)).values():
+            return None
     return ActionRefusal(
         VENDOR_UNBLOCK_ADJUDICATOR,
-        "You adjudicated this vendor's sanctions match, so another person must "
-        "lift its payment block.",
+        "You adjudicated the sanctions match behind this block, so another person must lift it.",
         status.HTTP_403_FORBIDDEN,
     )
 
@@ -548,7 +549,9 @@ async def revoke(
     The gates hold again at once. A revoked ``match`` covering the stored
     screen gets back what an uncovered match does, in this transaction: the
     sticky block and the closing of the vendor's live cards (a card issued
-    while the stamp stood would otherwise outlive it)."""
+    while the stamp stood would otherwise outlive it). A vendor merged away
+    since holds the vendor it was merged into as well (decisions §988)."""
+    from app.services.merged_vendor_screen import hold_canonical_if_undecided
     from app.services.vendor_screening import apply_sanctions_match
 
     rows = await active_adjudications(db, vendor.id)
@@ -599,5 +602,14 @@ async def revoke(
                 provider=covered.provider,
                 trigger="vendor.sanctions_adjudication_revoked",
             )
+        await hold_canonical_if_undecided(
+            db,
+            vendor=vendor,
+            organization_id=organization_id,
+            org_settings=org_settings,
+            actor_id=actor_id,
+            matched_list=covered.matched_list,
+            provider=covered.provider,
+        )
     await db.flush()
     return rows

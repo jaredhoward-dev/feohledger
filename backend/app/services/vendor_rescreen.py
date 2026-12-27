@@ -61,6 +61,7 @@ from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.organization import Organization
 from app.models.vendor import Vendor
+from app.services.merged_vendor_screen import merge_chain
 from app.services.sanctions_adjudication import screened_inputs_hash
 from app.services.sweep_health import SWEEP_VENDOR_RESCREEN, run_sweep_loop
 from app.services.vendor_screening import call_sanctions_provider, record_screen, screen_request
@@ -91,8 +92,10 @@ def _still_due(vendor: Vendor, cutoff: datetime) -> bool:
     is skipped too — re-screening a vendor an admin just retired is work nobody
     asked for and a payment block nobody expects.
     """
-    if vendor.status != "active":
-        return False
+    return vendor.status == "active" and _screen_is_stale(vendor, cutoff)
+
+
+def _screen_is_stale(vendor: Vendor, cutoff: datetime) -> bool:
     return vendor.last_screened_at is None or vendor.last_screened_at < cutoff
 
 
@@ -234,6 +237,21 @@ async def _sweep_tenant(
                     # this is a real `SELECT ... FOR UPDATE` on exactly one row.
                     vendor = await db.get(Vendor, vendor_id, with_for_update=True)
                     if (
+                        vendor is not None
+                        and screening.result != "clear"
+                        and vendor.status != "active"
+                        and _screen_is_stale(vendor, cutoff)
+                        and (await merge_chain(db, vendor_id)).merged
+                    ):
+                        # Merged away while the provider was called. No later
+                        # tick selects a retired vendor, so this hit would be
+                        # lost: record it, which holds the vendor its invoices
+                        # went to (§988). Edited inputs do not matter here;
+                        # nobody will ask again with the new ones. The rollback
+                        # lets `record_screen` take its locks in id order.
+                        await db.rollback()
+                        vendor = await db.get(Vendor, vendor_id, populate_existing=True)
+                    elif (
                         vendor is None
                         or not _still_due(vendor, cutoff)
                         or await screened_inputs_hash(db, vendor) != inputs

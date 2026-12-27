@@ -26,7 +26,10 @@ Every call:
      `check_payment_compliance` refuses any payment to the vendor before
      it reaches a payment adapter (roadmap item "flag and block payments
      to sanctioned entities"),
-  5. writes a PII-free `vendor.screened` audit row.
+  5. writes a PII-free `vendor.screened` audit row, and
+  6. when the vendor was merged into another meanwhile, puts an undecided hit's
+     hold on that vendor, which has the invoices now
+     (`services/merged_vendor_screen`, decisions §988).
 
 It mutates the session (adds the trail row, updates the vendor, writes the
 audit row) but does NOT commit — the caller owns the transaction boundary,
@@ -46,6 +49,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
 from app.services.audit_dispatch import dispatch_audit
+from app.services.merged_vendor_screen import (
+    hold_canonical,
+    hold_canonical_if_undecided,
+    lock_merge_chain,
+)
 from app.services.provider_credentials import adapter_config, block_settings
 from app.services.sanctions_adapters import (
     SanctionsAdapter,
@@ -272,13 +280,34 @@ async def record_screen(
     actor_id: uuid.UUID | None = None,
     correlation_id: uuid.UUID | None = None,
 ) -> ScreenOutcome:
-    """Record a provider result for `vendor` (steps 2-5 of the module
+    """Record a provider result for `vendor` (steps 2-6 of the module
     docstring). The caller must hold the vendor as it was when `screening`
     was requested — same screened inputs."""
     corr = correlation_id or uuid.uuid4()
 
+    # A merge may have committed while the provider was called, and one may be
+    # waiting to. From here to the commit neither can miss the other (§988).
+    chain = await lock_merge_chain(db, vendor.id)
+    # What this function writes, as committed: an attribute set to the value a
+    # stale instance already holds would not be written at all. Not the screened
+    # inputs, which must stay as they were sent.
+    await db.refresh(
+        vendor,
+        attribute_names=[
+            "status",
+            "screening_status",
+            "last_screened_at",
+            "screening_adjudication_id",
+            "payments_blocked",
+            "payments_blocked_reason",
+            "payments_blocked_at",
+        ],
+    )
+
     row = SanctionsCheck(
-        vendor_id=vendor.id,
+        # On the vendor a merge would have moved it to; it screened this one.
+        vendor_id=chain.canonical_id or vendor.id,
+        screened_vendor_id=vendor.id,
         organization_id=organization_id,
         provider=screening.provider,
         check_type=check_type,
@@ -365,6 +394,21 @@ async def record_screen(
             trigger="vendor.sanctions_match",
         )
 
+    # The vendor's invoices and cards went with the merge, and the hold is read
+    # from the invoice's vendor: an undecided hit holds that one.
+    if chain.merged and vendor.screening_status != "clear" and not adjudicated:
+        card_revocation = await hold_canonical(
+            db,
+            vendor=vendor,
+            chain=chain,
+            organization_id=organization_id,
+            org_settings=org_settings,
+            actor_id=actor_id,
+            correlation_id=corr,
+            matched_list=screening.matched_list,
+            provider=screening.provider,
+        )
+
     if screening.result in ("match", "review_required"):
         logger.info(
             "[vendor-screening] vendor=%s result=%s provider=%s check_type=%s",
@@ -423,9 +467,26 @@ async def screen_best_effort(
     # adjudication stops covering first, outside the savepoint, so a screen
     # that fails below leaves the vendor held rather than cleared by a stamp
     # made on other inputs (decisions §477).
-    await uncover_for_material_edit(db, vendor=vendor, organization_id=org_id, actor_id=actor_id)
+    uncovered = await uncover_for_material_edit(
+        db, vendor=vendor, organization_id=org_id, actor_id=actor_id
+    )
+
+    async def _hold_uncovered() -> None:
+        # No fresh result stands in for the stamp just cleared. Where the vendor
+        # was merged away, that hit has to hold the vendor paid now (§988).
+        if uncovered:
+            await hold_canonical_if_undecided(
+                db,
+                vendor=vendor,
+                organization_id=org_id,
+                org_settings=org_settings,
+                actor_id=actor_id,
+            )
+
     if not settings.vendor_screening_enabled:
+        await _hold_uncovered()
         return
+    vendor_id = vendor.id
     try:
         async with db.begin_nested():
             await screen_vendor_record(
@@ -443,7 +504,11 @@ async def screen_best_effort(
         # (invariant #7).
         logger.warning(
             "Sanctions screen failed for vendor=%s (check_type=%s) — vendor write preserved: %s",
-            vendor.id,
+            vendor_id,
             check_type,
             exc.__class__.__name__,
         )
+        if uncovered:
+            # The savepoint's rollback expires what the screen had written.
+            await db.refresh(vendor)
+        await _hold_uncovered()

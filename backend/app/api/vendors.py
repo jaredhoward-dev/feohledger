@@ -29,6 +29,7 @@ from app.api.deps import (
 )
 from app.api.erp_listing_sync import read_listing_committing_pages
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -129,6 +130,10 @@ from app.services.email_text import (
     workspace_label_for_email,
 )
 from app.services.erp_link_realm import connection_realm
+from app.services.merged_vendor_screen import (
+    manual_screen_refusal,
+    undecided_merged_screen_refusal,
+)
 from app.services.privacy_erasure import vendor_user_is_erased
 from app.services.provider_credentials import (
     CREDENTIALS_UNAVAILABLE_DETAIL,
@@ -1003,6 +1008,9 @@ async def bulk_screen_vendors(
         if vendor is None:
             skipped.append(VendorBulkScreenSkip(id=raw, reason="not found"))
             continue
+        if await manual_screen_refusal(db, vendor) is not None:
+            skipped.append(VendorBulkScreenSkip(id=raw, reason="vendor was merged into another"))
+            continue
 
         try:
             outcome = await screen_vendor_record(
@@ -1019,9 +1027,10 @@ async def bulk_screen_vendors(
             # identifier (invariant #7, PII out of logs).
             logger.warning(
                 "Bulk sanctions screen failed for vendor=%s: %s",
-                vendor.id,
+                vid,
                 exc.__class__.__name__,
             )
+            await db.rollback()
             skipped.append(
                 VendorBulkScreenSkip(id=raw, reason="sanctions provider screening failed")
             )
@@ -1030,9 +1039,12 @@ async def bulk_screen_vendors(
             card_revocations.append(
                 VendorCardRevocationResponse.from_result(outcome.card_revocation)
             )
+        # Each result on its own: a recorded hit is kept whatever happens to the
+        # rest, and no vendor stays locked while the next one's provider call
+        # runs (a hit locks the vendor it was merged into as well).
+        await db.commit()
         screened += 1
 
-    await db.commit()
     return VendorBulkScreenResponse(
         screened=screened, skipped=skipped, card_revocations=card_revocations
     )
@@ -1903,7 +1915,17 @@ async def delete_vendor(
     await db.commit()
 
 
-@router.post("/{vendor_id}/screen", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/screen",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "`vendor_screen_merged`: the vendor was merged into another, which "
+            "`params` names; screen that one.",
+        }
+    ),
+)
 async def screen_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1921,7 +1943,12 @@ async def screen_vendor(
 
     Unlike the create/update screen, a manual re-screen is foreground: a
     provider failure surfaces as a 502 so the operator knows the screen did
-    not run (rather than silently appearing 'clear')."""
+    not run (rather than silently appearing 'clear').
+
+    A vendor merged into another is refused (409 `vendor_screen_merged`): its
+    invoices are the other vendor's, so that is the one to screen. A merge that
+    commits while the provider is being called does not lose the result: a hit
+    then blocks the vendor it was merged into (decisions §988)."""
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
@@ -1929,6 +1956,9 @@ async def screen_vendor(
     vendor = result.scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
+    refusal = await manual_screen_refusal(db, vendor)
+    if refusal is not None:
+        raise refusal.http()
 
     try:
         outcome = await screen_vendor_record(
@@ -2053,7 +2083,17 @@ async def block_vendor_payments(
     return resp
 
 
-@router.post("/{vendor_id}/unblock", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/unblock",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "`vendor_unblock_merged_screen`: a vendor merged into this one, which "
+            "`params` names, has a sanctions hit nobody has decided.",
+        }
+    ),
+)
 async def unblock_vendor_payments(
     vendor_id: uuid.UUID,
     body: VendorBlockRequest | None = None,
@@ -2062,14 +2102,18 @@ async def unblock_vendor_payments(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    """Lift a payment block. Clears the block flag, reason, and timestamp."""
-    await ensure_in_entity_scope(
-        db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
-    )
-    vendor = await _get_vendor_or_404(db, vendor_id)
+    """Lift a payment block. Clears the block flag, reason, and timestamp.
+
+    Refused while a vendor merged into this one has an undecided sanctions hit
+    (decisions §988): this block is all that holds its invoices."""
+    # Locked: a hit being recorded on a merged vendor sets this block under the
+    # same lock, so it is either read below or lands after this commits.
+    vendor = await _lock_vendor(db, vendor_id, entity_id)
     # Two people clear a sanctions match: whoever adjudicated it may not also
     # lift the block it set (decisions §477; admin holds both permissions).
     refusal = await sanctions_adjudication.unblock_refusal(db, vendor, user.id)
+    if refusal is None:
+        refusal = await undecided_merged_screen_refusal(db, vendor)
     if refusal is not None:
         raise refusal.http()
     reason = (body.reason if body else None) or "manually unblocked by AP"
@@ -2124,14 +2168,15 @@ async def _adjudication_verdicts(
     )
 
 
-async def _lock_vendor_for_adjudication(
+async def _lock_vendor(
     db: AsyncSession, vendor_id: uuid.UUID, entity_id: uuid.UUID | None
 ) -> Vendor:
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    # Locked, so two reviewers cannot both pass the gate and stamp twice (the
-    # partial unique index would refuse the second as a 500 otherwise).
+    # For the unblock and the adjudication routes. Locked, so two reviewers cannot
+    # both pass the gate and stamp twice (the partial unique index would refuse
+    # the second as a 500 otherwise).
     vendor = (
         await db.execute(
             select(Vendor)
@@ -2166,7 +2211,7 @@ async def adjudicate_sanctions_false_positive(
     people behind its current bank details; 409
     `sanctions_adjudication_stale_screen` when `sanctions_check_id` (the screen
     the reviewer saw) is no longer the vendor's latest stored screen."""
-    vendor = await _lock_vendor_for_adjudication(db, vendor_id, entity_id)
+    vendor = await _lock_vendor(db, vendor_id, entity_id)
     refusal = await sanctions_adjudication.adjudicate_refusal(
         db, vendor, user.id, sanctions_check_id=body.sanctions_check_id
     )
@@ -2197,7 +2242,7 @@ async def revoke_sanctions_adjudication(
     hold on the stored screen again at once. A revoked `match` re-sets the
     sticky block and closes the vendor's live cards in the same transaction,
     as the uncovered screen would have."""
-    vendor = await _lock_vendor_for_adjudication(db, vendor_id, entity_id)
+    vendor = await _lock_vendor(db, vendor_id, entity_id)
     refusal = await sanctions_adjudication.revoke_refusal(db, vendor)
     if refusal is not None:
         raise refusal.http()

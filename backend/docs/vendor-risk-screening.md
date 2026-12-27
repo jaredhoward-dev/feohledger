@@ -58,6 +58,36 @@ labels each row `screened`: `this`, `merged` (with `screened_vendor_name`) or
 
 The live pre-payment screen reads none of this: it screens the vendor being paid.
 
+### A hit on a merged-away vendor
+
+A payment hold is read from the invoice's vendor, so a hit stored only on a
+retired vendor would hold nothing (`services/merged_vendor_screen`, decisions
+§988).
+
+- **A new manual screen of it is refused**, 409 `vendor_screen_merged`, with the
+  vendor to screen instead in `params` (`vendor_id`, `vendor_name`: the end of
+  the merge chain). `/bulk/screen` skips it: `vendor was merged into another`.
+  One exception: an undecided hit from before migration 0202 with no screen of
+  its own to adjudicate may be screened, since nothing else could settle it.
+- **A screen in flight while the merge commits is recorded, and its hit moves.**
+  `record_screen`, which every stored screen goes through, locks the vendor and
+  the ones it was merged into, in id order as a merge does. Either the merge
+  waits, reads the hit and refuses, or the screen reads the merge. Then an
+  undecided `match` or `review` sets `payments_blocked` on the canonical, closes
+  its live cards and writes `vendor.payment_blocked` there (`trigger:
+  merged_vendor_screen`, `merged_vendor_id`, `newly_blocked`). The check is
+  stored on the canonical with `screened_vendor_id` naming the retired vendor,
+  as a merge would have left it.
+- **The same when a retired vendor's hit loses its adjudication**, by a revoke
+  or an edit of its name, tax id or bank details.
+- **The block stays until the hit is decided.** `/unblock` answers 409
+  `vendor_unblock_merged_screen` naming the merged vendor, which is still in the
+  review queue. Once it is adjudicated, someone holding `vendor.block` lifts the
+  block; for a `match`, not the adjudicator (403).
+
+A `pre_payment` screen is not stored as a vendor's status. It refuses or holds
+the payment it was run for.
+
 ### Hit categories (and adverse media)
 
 A provider reports not just a verdict but **what kind of hit** it was. The
@@ -147,6 +177,7 @@ Call sites:
   its first tick, and the pre-payment screen backstops them before any money
   moves.
 - **Manual re-screen** — `POST /api/vendors/{id}/screen` (`check_type="manual"`).
+  Refused for a vendor merged into another (§ A hit on a merged-away vendor).
 - **Approved bank-detail change** (`api/vendors.py::approve_change_request`) —
   `check_type="bank_change"`. The dual-control gate catches the *approval* of a
   staged `bank_details` change (the BEC / bank-redirect fraud tail); once the new
@@ -197,7 +228,8 @@ adapter is touched. A live sanctions `match` (from the pre-payment screen or a
 prior screen) keeps the vendor blocked until someone holding the `vendor.block`
 permission (admin and AP manager by default) explicitly unblocks via
 `POST /api/vendors/{id}/unblock`. `POST /api/vendors/{id}/block` is the manual
-override.
+override. An unblock is refused while a vendor merged into this one has an
+undecided hit.
 
 ## Review queue
 
@@ -337,7 +369,7 @@ shipping zero bulk actions. It now mirrors the invoices/expenses bulk shape:
   re-screen against the configured sanctions provider (same
   `screen_vendor_record` call as the single-row `POST /{id}/screen`); a
   per-vendor provider failure is skipped-and-reported rather than aborting
-  the rest of the batch.
+  the rest of the batch. Each result is committed on its own.
 - `POST /api/vendors/bulk/export` (`{ids}`) — CSV of the selection.
   Deliberately narrow columns (name/code/email/phone/status/source/
   created_at) — never `bank_details` or the raw `tax_id`.
@@ -357,7 +389,9 @@ flips to `match` / `review`. Disabled by default (`FEOH_VENDOR_RESCREEN_ENABLED`
 screened (`vendor_screening.call_sanctions_provider`), then re-read
 `FOR UPDATE`, re-checked (still active, still due, same screened inputs) and
 recorded (`vendor_screening.record_screen`), so a bank-change approval, block or
-deactivation never waits on the provider.
+deactivation never waits on the provider. A result for a vendor that changed
+meanwhile is dropped, except a hit on one merged away: no later tick would screen
+it, so it is recorded and holds the canonical (§ A hit on a merged-away vendor).
 
 **Each vendor is screened and committed on its own**, and a vendor whose screen
 raises is logged (exception CLASS only), counted in `RescreenResult.vendor_failures`,

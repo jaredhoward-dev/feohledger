@@ -181,7 +181,6 @@ BASELINE: dict[str, str] = {
     "POST /api/vendors/{vendor_id}/portal-users/{vendor_user_id}/reactivate": "409",
     "POST /api/vendors/{vendor_id}/portal-users/{vendor_user_id}/reset-password": "404 409",
     "POST /api/vendors/{vendor_id}/reject": "404",
-    "POST /api/vendors/{vendor_id}/screen": "404",
     "POST /api/vendors/{vendor_id}/verify": "404",
     "POST /api/workspace-lookup": "400",
     "PUT /api/invoices/{invoice_id}/file": "400 404",
