@@ -3,7 +3,7 @@
 	import VendorPicker from '#lib/components/ui/VendorPicker.svelte';
 	import { getVendorOption } from '#lib/api/vendors.ts';
 	import { vendorOptionLabel } from '#lib/utils/vendorPicker.ts';
-	import type { Payment, PaymentMethod, PaymentStatus } from '#lib/types/payment.ts';
+	import type { Payment, PaymentStatus } from '#lib/types/payment.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import { queueBlockedReasonKey } from '#lib/types/paymentQueue.ts';
 	import {
@@ -15,13 +15,12 @@
 		runDisplayLabelKey,
 		paymentFailureLabelKey,
 		cardStatusLabelKey,
-		cardStatusTone,
-		voidCardOutcomeLabelKey
+		cardStatusTone
 	} from '#lib/types/payment.ts';
 	import { paymentStore } from '#lib/stores/payments.svelte.ts';
 	import { appendUnique } from '#lib/utils/pagination.ts';
 	import { runRecordedCount, runRecordedMessage, type RunRecordedCounts } from '#lib/utils/runRecorded.ts';
-	import { api, ApiError } from '#lib/api.ts';
+	import { api } from '#lib/api.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
@@ -38,19 +37,8 @@
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Tabs from '#lib/components/ui/Tabs.svelte';
-	import { formatMoney, isPositiveAmount, type MoneyAmount } from '#lib/utils/money.ts';
+	import { formatMoney, type MoneyAmount } from '#lib/utils/money.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
-	import { compareCorridorQuotes } from '#lib/api/corridorQuotes.ts';
-	import {
-		allQuotes,
-		formatFeeRate,
-		isRankedQuote,
-		quoteReasonKey,
-		unrankedQuotes,
-		type CorridorQuote,
-		type CorridorQuoteComparison,
-		type QuoteMode
-	} from '#lib/types/corridorQuote.ts';
 	import {
 		formatCurrencyTotals,
 		groupAmountsByCurrency,
@@ -104,37 +92,33 @@
 				return null;
 			}
 		);
+	// The queue's two row dialogs, the Runs tab's ERP sync retry and the
+	// History row's three are fetched when their action is pressed;
+	// `LazyDialog` states the wait and a chunk that does not arrive
+	// (decisions §998).
+	const recordOutsideModal = () => import('#lib/components/payments/RecordOutsideModal.svelte');
+	const corridorQuotesModal = () => import('#lib/components/payments/CorridorQuotesModal.svelte');
+	const runErpSyncModal = () => import('#lib/components/payments/RunErpSyncModal.svelte');
+	const voidPaymentModal = () => import('#lib/components/payments/VoidPaymentModal.svelte');
+	const complianceHoldModal = () => import('#lib/components/payments/ComplianceHoldModal.svelte');
+	const settlementAcceptModal = () => import('#lib/components/payments/SettlementAcceptModal.svelte');
 	import { usdFigureOffer } from '#lib/utils/paymentUsdFigure.ts';
 	import { isAllowed, refusalText, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
-		acceptPaymentSettlement,
 		getExecutionMode,
-		recordPaymentOutside,
-		retryRunErpSync,
-		retryVoidCardCancel,
-		voidPayment,
-		type RunErpSyncResult
 	} from '#lib/api/payments.ts';
 	import {
 		canDispatchPayments,
 		isExternalPayment,
-		localToday,
 		type PaymentExecutionMode,
 		type RunPolicy
 	} from '#lib/types/paymentExecution.ts';
-	import {
-		erpPaymentParts,
-		erpPrefill,
-		spansSeveralRails,
-		type QueueErpReportedPayment
-	} from '#lib/types/erpReport.ts';
+	import type { QueueErpReportedPayment } from '#lib/types/erpReport.ts';
 	// The shell-loaded registry's reader, not the registry itself: a static
 	// import of `codedRefusals.ts` bundles all of it into this route again
 	// (web-bundle-budget.yml, 2026-12-12 entry). `null` until it lands, and
 	// it is `$state`, so the row re-renders in the reader's language then.
 	import { codedRefusalText } from '#lib/api/refusalRegistry.svelte.ts';
-	import RecordPaymentFields from '#lib/components/payments/RecordPaymentFields.svelte';
-	import ErpPaymentSplit from '#lib/components/payments/ErpPaymentSplit.svelte';
 	import {
 		cancelCard,
 		confirmCardRebate,
@@ -149,6 +133,7 @@
 		type RebateListResponse,
 		type RebateTransition
 	} from '#lib/types/cardRebate.ts';
+	import LazyDialog from '#lib/components/ui/LazyDialog.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
@@ -1085,19 +1070,6 @@
 	// depends on who records), so the server's 403 explains it, localized by
 	// `api/codedRefusals.ts` like every other refusal.
 	let recordTarget = $state<QueueItem | null>(null);
-	let recordMethod = $state<PaymentMethod | ''>('ach');
-	let recordReference = $state('');
-	let recordPaidOn = $state('');
-	let recording = $state(false);
-	let recordError = $state('');
-	// The exception a refusal points at (`external_payment_erp_split`: the ERP
-	// reported a payment on several rails after this queue was loaded), so the
-	// dialog can link to where it is recorded with its split; else null.
-	let recordErrorExceptionId = $state<string | null>(null);
-	// The latest paid-on date offered: the reader's own calendar day. The
-	// server allows one day past the UTC date for exactly this reader, so a
-	// local "today" always passes and a later date is in the future anywhere.
-	let recordMaxDate = $state(localToday());
 
 	function canRecordOutside(): boolean {
 		return !!auth.user && auth.can(PERM_PAYMENT_RECORD_EXTERNAL);
@@ -1171,152 +1143,20 @@
 		}
 	}
 
-	// The ERP's product name for the pre-fill note, or the reader's own words
-	// for "your ERP" when the adapter has none.
-	let recordErpName = $state<string | null>(null);
-
-	// The ERP's breakdown of the payment it reported, shown as `/exceptions`
-	// shows it (decisions §413, §426), from the same server data: the row's
-	// kept parts and the server's verdict on them. Shown only when it spans
-	// more than one rail; one rail is just the method the form pre-fills.
-	const recordReported = $derived(recordTarget?.erp_reported_payment ?? null);
-	const recordParts = $derived(erpPaymentParts(recordReported));
-	const recordShowSplit = $derived(spansSeveralRails(recordParts));
-	// The split is the record whatever rail is picked. `record-outside` would
-	// book one rail and refuse (`external_payment_erp_split`), so the record
-	// goes through the row's own one-click, which books the split, and names
-	// no rail, as `/exceptions` does (decisions §426).
-	const recordSplitStands = $derived(recordShowSplit && recordReported?.split_stands === true);
-
-	function openRecordOutside(item: QueueItem) {
-		recordTarget = item;
-		recordMaxDate = localToday();
-		recordError = '';
-		recordErrorExceptionId = null;
-		const reported = item.erp_reported_payment;
-		if (reported) {
-			// What the ERP already said — rail, reference, date — so nobody
-			// re-keys it. A rail the ERP did not state stays unchosen rather than
-			// defaulting to ACH (wrong for a cheque, which is how this started).
-			const prefill = erpPrefill(reported, recordMaxDate);
-			recordMethod = prefill.method;
-			recordReference = prefill.reference;
-			recordPaidOn = prefill.paidOn;
-			recordErpName = reported.erp_name ?? m('payments.recordOutside.yourErp');
-		} else {
-			recordMethod = 'ach';
-			recordReference = '';
-			recordPaidOn = recordMaxDate;
-			recordErpName = null;
-		}
-	}
-
-	function closeRecordOutside() {
+	/** The payment is recorded: drop its row from the selection and re-read. */
+	async function onRecordedOutside(invoiceId: string) {
 		recordTarget = null;
-		recordError = '';
-		recordErrorExceptionId = null;
-	}
-
-	async function commitRecordOutside() {
-		if (!recordTarget) return;
-		const reference = recordReference.trim();
-		const method = recordMethod;
-		const splitStands = recordSplitStands;
-		const reported = recordReported;
-		if (!reference || !recordPaidOn || (!method && !splitStands)) return;
-		const target = recordTarget;
-		recording = true;
-		recordError = '';
-		recordErrorExceptionId = null;
-		try {
-			if (splitStands && reported) {
-				// The row's one-click: the payment and the row's resolve in one
-				// transaction, at the figure the ERP states, with its split. No
-				// `method`: the split is the record over any rail, so the audit's
-				// `method_stated` stays null rather than a pick nobody made.
-				await api.post(`/api/exceptions/${reported.exception_id}/record-erp-payment`, {
-					reference,
-					paid_on: recordPaidOn
-				});
-			} else if (method) {
-				// No `amount`: the server binds it to what the invoice owes on
-				// `paid_on` (net of credits, and of an accepted discount only while
-				// its pay-by date holds). Sending the queue row's figure would 422 a
-				// legitimate payment dated after the discount lapsed.
-				await recordPaymentOutside({
-					invoice_id: target.id,
-					method,
-					reference,
-					paid_on: recordPaidOn
-				});
-			}
-			toast(m('payments.recordOutside.recorded', { invoice: target.invoice_number }), 'success');
-			recordTarget = null;
-			// The selection may hold the row that just left the queue.
-			if (selectedQueue.has(target.id)) {
-				const next = new Set(selectedQueue);
-				next.delete(target.id);
-				selectedQueue = next;
-			}
-			await Promise.all([loadSummary(), loadQueue()]);
-		} catch (err) {
-			// Stated in the dialog (role="alert") beside the form, and only
-			// there: a coded refusal names what to fix, and a second copy in a
-			// toast would sit over the dialog (one error, one signal).
-			recordError = err instanceof Error ? err.message : m('payments.recordOutside.failed');
-			if (err instanceof ApiError && err.code === 'external_payment_erp_split') {
-				const id = err.params.exception_id;
-				recordErrorExceptionId = typeof id === 'string' && id ? id : null;
-			}
-		} finally {
-			recording = false;
+		// The selection may hold the row that just left the queue.
+		if (selectedQueue.has(invoiceId)) {
+			const next = new Set(selectedQueue);
+			next.delete(invoiceId);
+			selectedQueue = next;
 		}
+		await Promise.all([loadSummary(), loadQueue()]);
 	}
 
 	// Void modal — cfo/admin can void a completed or in-flight payment.
 	let voidTarget = $state<Payment | null>(null);
-	// A settled payment's void holds the invoice instead of re-opening it, so
-	// the dialog states that hold in place of the generic re-pay warning.
-	const voidSettled = $derived(voidTarget?.status === 'completed');
-	let voidReason = $state('');
-	let voiding = $state(false);
-	// The voided payment's card verdict, once the void has run. The dialog stays
-	// open on it: both legs of a void are best-effort, so a bare success toast
-	// would let the operator read "voided" as "the card is shut" — and a card
-	// the provider did not close is still live and bearer-spendable. `null` is
-	// the pre-void state and every case with nothing to report (`closed`,
-	// `no_card`, a non-card payment), which closes the dialog as before.
-	let voidCardResult = $state<Payment | null>(null);
-	let retryingCardCancel = $state(false);
-	// Why the last card-close retry did not close the card ('' = it did, or
-	// none was tried). Stated in the dialog, never also toasted.
-	let cardRetryError = $state('');
-
-	const voidCardDisposition = $derived(voidCardResult?.void_card_disposition ?? null);
-	// Only the retryable verdict gets a button. `not_closed_final` (the card was
-	// already charged) is shown, because the card was NOT closed and the
-	// operator must know — but a retry there can only fail forever, so offering
-	// one would be a control that cannot work.
-	const canRetryCardCancel = $derived(voidCardDisposition === 'not_closed_retryable');
-
-	// The reason field's own error — set on submit, cleared as it is edited.
-	let voidReasonError = $state('');
-	let voidReasonInput = $state<HTMLInputElement | null>(null);
-
-	function openVoid(p: Payment) {
-		voidTarget = p;
-		voidReason = '';
-		voidReasonError = '';
-		voidCardResult = null;
-		cardRetryError = '';
-	}
-
-	function closeVoid() {
-		voidTarget = null;
-		voidReasonError = '';
-		voidCardResult = null;
-		cardRetryError = '';
-	}
 
 	/** Refresh every surface a void (or a later card close) can change. */
 	async function reloadAfterVoid() {
@@ -1326,76 +1166,6 @@
 			refreshPaymentList(),
 			fetchPaymentCounts(),
 		]);
-	}
-
-	async function commitVoid() {
-		if (!voidTarget) return;
-		const reason = voidReason.trim();
-		if (!reason) {
-			// A field error, not a toast: beside the input, read with it through
-			// `aria-describedby` when focus lands there (`docs/ui-patterns.md`
-			// § Field validation).
-			voidReasonError = m('payments.void.reasonRequired');
-			voidReasonInput?.focus();
-			return;
-		}
-		voiding = true;
-		let voided: Payment;
-		try {
-			voided = await voidPayment(voidTarget.id, reason);
-		} catch (err) {
-			voiding = false;
-			toast(errorMessage(err, m('payments.void.failed')), 'error');
-			return;
-		}
-		// The void has landed. Nothing below may report it as failed: the
-		// refresh is outside the try, as in `commitCardCancelRetry`, and reports
-		// its own failure as a stale list (`refreshPaymentList`).
-		toast(m('payments.void.done'), 'success');
-		// Branch on the SERVER's verdict, never on the raw outcome tag: a tag
-		// this build doesn't know must not read as "closed" (decisions §132).
-		const disposition = voided.void_card_disposition ?? null;
-		if (disposition === 'not_closed_retryable' || disposition === 'not_closed_final') {
-			voidCardResult = voided;
-		} else {
-			closeVoid();
-		}
-		voidReason = '';
-		// Re-enabled only once the dialog has left the submit state, so no
-		// second submit can reach a void that already landed.
-		voiding = false;
-		await reloadAfterVoid();
-	}
-
-	/**
-	 * Finish the void's card leg. Server-side this is `payment.void`-gated and
-	 * 409s on anything but an already-voided card payment, so it can only ever
-	 * complete a reversal — never close a card while a payment still claims the
-	 * money is in flight (decisions §96).
-	 */
-	async function commitCardCancelRetry() {
-		if (!voidCardResult) return;
-		retryingCardCancel = true;
-		cardRetryError = '';
-		try {
-			const retried = await retryVoidCardCancel(voidCardResult.id);
-			voidCardResult = retried;
-			if ((retried.void_card_disposition ?? null) === 'closed') {
-				toast(m('payments.void.card.closed'), 'success');
-			} else {
-				cardRetryError = m('payments.void.card.retryFailed');
-			}
-		} catch (err) {
-			cardRetryError = errorMessage(err, m('payments.void.card.retryFailed'));
-			return;
-		} finally {
-			retryingCardCancel = false;
-		}
-		// Outside the try: a list that fails to refresh reports itself, and is
-		// not a failed card close — the dialog must not say both. It never
-		// rejects (each loader handles its own failure), so nothing escapes
-		// this click handler as an unhandled rejection.
-		await reloadAfterVoid();
 	}
 
 	function canVoid(p: Payment): boolean {
@@ -1420,13 +1190,7 @@
 	// `payment_controls.compliance_hold_refusal` gate those endpoints raise
 	// from — issue #575), never the status + permission restated here.
 	type ComplianceMode = 'release' | 'dismiss';
-	let complianceTarget = $state<Payment | null>(null);
-	let complianceMode = $state<ComplianceMode>('release');
-	let complianceReason = $state('');
-	// The dismiss reason's own error — set on submit, cleared as it is edited.
-	let complianceReasonError = $state('');
-	let complianceReasonInput = $state<HTMLInputElement | null>(null);
-	let complianceBusy = $state(false);
+	let complianceTarget = $state<{ payment: Payment; mode: ComplianceMode } | null>(null);
 
 	function canReleaseHold(p: Payment): boolean {
 		// Release re-runs the gate AND dispatches, so a record-only tenant —
@@ -1441,19 +1205,6 @@
 		return isAllowed(p.dismiss_refusal);
 	}
 
-	function openCompliance(p: Payment, mode: ComplianceMode) {
-		complianceTarget = p;
-		complianceMode = mode;
-		complianceReason = '';
-		complianceReasonError = '';
-	}
-
-	function closeCompliance() {
-		complianceTarget = null;
-		complianceReason = '';
-		complianceReasonError = '';
-	}
-
 	async function refreshAfterCompliance() {
 		await Promise.all([
 			loadSummary(),
@@ -1461,52 +1212,6 @@
 			refreshPaymentList(),
 			fetchPaymentCounts()
 		]);
-	}
-
-	async function commitCompliance() {
-		if (!complianceTarget) return;
-		const id = complianceTarget.id;
-		const mode = complianceMode;
-		const reason = complianceReason.trim();
-		if (mode === 'dismiss' && !reason) {
-			// A field error beside the input (§ Field validation), not a toast.
-			complianceReasonError = m('payments.compliance.reasonRequired');
-			complianceReasonInput?.focus();
-			return;
-		}
-		complianceBusy = true;
-		try {
-			if (mode === 'release') {
-				// The response carries the REAL post-release status: the backend
-				// re-runs the gate, so a payment whose hold hasn't actually cleared
-				// comes back still `pending_compliance`. Report what happened
-				// instead of claiming success — this is never a bypass.
-				const updated = await api.post<Payment>(`/api/payments/${id}/compliance/release`, {});
-				toast(
-					updated.status === 'pending_compliance'
-						? m('payments.compliance.release.stillHeld')
-						: m('payments.compliance.release.released'),
-					updated.status === 'pending_compliance' ? 'error' : 'success'
-				);
-			} else {
-				await api.post<Payment>(`/api/payments/${id}/compliance/dismiss`, { reason });
-				toast(m('payments.compliance.dismiss.done'), 'success');
-			}
-		} catch (err) {
-			const fallback =
-				mode === 'release'
-					? m('payments.compliance.release.failed')
-					: m('payments.compliance.dismiss.failed');
-			toast(err instanceof Error ? err.message : fallback, 'error');
-			return;
-		} finally {
-			complianceBusy = false;
-		}
-		// The release / dismiss landed. The refresh is outside the try, as in
-		// `commitVoid`, so a list that fails to reload never reads as a failed
-		// release — which would invite a second one.
-		closeCompliance();
-		await refreshAfterCompliance();
 	}
 
 	// --- Settlement acceptance (the under-settlement hold's other exit) -------
@@ -1528,59 +1233,9 @@
 	// action wherever any figure was reported, and the dialog then fetched the
 	// invoice to discover whether there was anything to accept.
 	let settlementTarget = $state<Payment | null>(null);
-	let settlementReason = $state('');
-	// The reason field's own error — set on submit, cleared as it is edited.
-	let settlementReasonError = $state('');
-	let settlementReasonInput = $state<HTMLInputElement | null>(null);
-	let settlementBusy = $state(false);
-	let settlementError = $state<string | null>(null);
 
 	function canAcceptSettlement(p: Payment): boolean {
 		return isAllowed(p.accept_settlement_refusal);
-	}
-
-	function openSettlement(p: Payment) {
-		settlementTarget = p;
-		settlementReason = '';
-		settlementReasonError = '';
-		settlementError = null;
-	}
-
-	function closeSettlement() {
-		settlementTarget = null;
-		settlementReason = '';
-		settlementReasonError = '';
-		settlementError = null;
-	}
-
-	async function commitSettlement() {
-		if (!settlementTarget) return;
-		const id = settlementTarget.id;
-		const reason = settlementReason.trim();
-		if (!reason) {
-			// A field error beside the input (§ Field validation), not a toast.
-			settlementReasonError = m('payments.settlement.reasonRequired');
-			settlementReasonInput?.focus();
-			return;
-		}
-		settlementBusy = true;
-		settlementError = null;
-		try {
-			await acceptPaymentSettlement(id, reason);
-		} catch (err) {
-			// Persistent, not a toast that fades: the backend's 409 detail
-			// ("already covers", "no held invoice") is the actionable half of
-			// the refusal and the operator needs it while the dialog is open.
-			settlementError = err instanceof Error ? err.message : m('payments.settlement.failed');
-			return;
-		} finally {
-			settlementBusy = false;
-		}
-		// The acceptance landed; the refresh is outside the try so a list that
-		// fails to reload can never read as a failed acceptance.
-		toast(m('payments.settlement.done'), 'success');
-		closeSettlement();
-		await refreshAfterCompliance();
 	}
 
 	// --- Record a completed payment's US-dollar figure (decisions §901) -----
@@ -1608,13 +1263,8 @@
 	// event. A leg that raised leaves the money moved and the invoice stranded
 	// forever behind an `erp_reconciliation` exception whose description names
 	// this endpoint. Voiding is explicitly NOT the exit for that state.
-	//
-	// Idempotent by construction and moves no money, so this is a confirm — not
-	// an armed two-click destructive action — followed by the REAL counts.
+	// `payments/RunErpSyncModal` confirms the retry and reports its counts.
 	let erpSyncTarget = $state<RunItem | null>(null);
-	let erpSyncBusy = $state(false);
-	let erpSyncResult = $state<RunErpSyncResult | null>(null);
-	let erpSyncError = $state<string | null>(null);
 
 	// Offered from the server's verdict (`actions.sync_erp`, from
 	// `payment.execute` and `payment_controls.run_sync_erp_refusal`, the gate
@@ -1631,39 +1281,6 @@
 	function runRecordedLabel(run: RunItem): string | null {
 		const message = runRecordedMessage(run);
 		return message && m(message.key, message.params);
-	}
-
-	function openErpSync(run: RunItem) {
-		erpSyncTarget = run;
-		erpSyncResult = null;
-		erpSyncError = null;
-	}
-
-	function closeErpSync() {
-		erpSyncTarget = null;
-		erpSyncResult = null;
-		erpSyncError = null;
-	}
-
-	async function commitErpSync() {
-		if (!erpSyncTarget) return;
-		erpSyncBusy = true;
-		erpSyncError = null;
-		try {
-			erpSyncResult = await retryRunErpSync(erpSyncTarget.id);
-			// `transitioned` is the only count that answers "did this recover
-			// anything" — `synced` counts legs that RAN and stays true on a
-			// repeat. Reporting `synced` as success would claim a recovery on
-			// every retry of an already-clean run.
-		} catch (err) {
-			erpSyncError = err instanceof Error ? err.message : m('payments.erpSync.failed');
-			return;
-		} finally {
-			erpSyncBusy = false;
-		}
-		// Outside the try, as in `commitVoid`: the sync landed, and a refresh
-		// that fails is a stale list, never "ERP sync failed".
-		await onRunChanged();
 	}
 
 	async function downloadRemittance(p: Payment) {
@@ -2250,99 +1867,15 @@
 	}
 
 	// --- Corridor quote comparison (advisory) --------------------------------
-	// `POST /api/payments/corridor-quotes` prices ONE payable invoice across
-	// every processor the org has configured and ranks them. It had no caller in
-	// the app at all, so the optimizer was a module nothing reached.
-	//
-	// It is ADVISORY: it books no Payment, claims no run, touches no invoice and
-	// does not decide which rail pays — `payment_corridor.pick_corridor` + the
-	// org's configured provider still do that at execute time. Nothing in this
-	// UI may imply that opening or comparing a quote selected a route, which is
-	// why the dialog leads with the standing advisory notice rather than
-	// closing with a disclaimer.
+	// `payments/CorridorQuotesModal`: what each configured processor would
+	// charge to pay ONE invoice. It books nothing and picks no rail.
 	//
 	// Role gate mirrors the endpoint's own `require_roles(admin, ap_manager,
 	// cfo)`, so a clerk never sees a control that can only 403.
 	let quoteTarget = $state<QueueItem | null>(null);
-	let quoteMode = $state<QuoteMode>('cheapest');
-	let quoteMethod = $state('');
-	let quoteBusy = $state(false);
-	let quoteError = $state<string | null>(null);
-	let quoteResult = $state<CorridorQuoteComparison | null>(null);
-
-	/** Rails worth pricing. `''` = let the server default (`ach`). Kept to the
-	 *  corridor-relevant set — the point of the comparison is cross-border
-	 *  routing, where the fee spread between processors is real. */
-	const QUOTE_METHODS = [
-		{ value: '', key: 'payments.quotes.method.default' },
-		{ value: 'ach', key: 'payments.quotes.method.ach' },
-		{ value: 'wire', key: 'payments.quotes.method.wire' },
-		{ value: 'international_wire', key: 'payments.quotes.method.internationalWire' },
-		{ value: 'sepa', key: 'payments.quotes.method.sepa' },
-		{ value: 'international_ach', key: 'payments.quotes.method.internationalAch' },
-		{ value: 'check', key: 'payments.quotes.method.check' }
-	] as const;
 
 	function canCompareRoutes(): boolean {
 		return !!auth.user && auth.hasAnyRole('admin', 'ap_manager', 'cfo');
-	}
-
-	function openQuotes(item: QueueItem) {
-		quoteTarget = item;
-		quoteMode = 'cheapest';
-		quoteMethod = '';
-		quoteError = null;
-		quoteResult = null;
-		void runQuotes();
-	}
-
-	function closeQuotes() {
-		quoteTarget = null;
-		quoteError = null;
-		quoteResult = null;
-		quoteBusy = false;
-	}
-
-	async function runQuotes() {
-		if (!quoteTarget) return;
-		const invoiceId = quoteTarget.id;
-		quoteBusy = true;
-		quoteError = null;
-		try {
-			const cmp = await compareCorridorQuotes({
-				invoiceId,
-				method: quoteMethod || undefined,
-				mode: quoteMode
-			});
-			// Guard against a slow response landing after the dialog moved on.
-			if (quoteTarget?.id !== invoiceId) return;
-			quoteResult = cmp;
-		} catch (err) {
-			if (quoteTarget?.id !== invoiceId) return;
-			// Persistent, not a toast: the 409 body names each provider's own
-			// machine reason ("no provider can quote method=sepa for …"), which is
-			// the actionable half of the refusal.
-			quoteResult = null;
-			quoteError = err instanceof Error ? err.message : m('payments.quotes.failed');
-		} finally {
-			if (quoteTarget?.id === invoiceId) quoteBusy = false;
-		}
-	}
-
-	function setQuoteMode(mode: QuoteMode) {
-		if (quoteMode === mode) return;
-		quoteMode = mode;
-		void runQuotes();
-	}
-
-	/** The reason a processor is not in the ranking, in the user's language when
-	 *  we have copy for the machine code, and VERBATIM otherwise — an adapter's
-	 *  own sentence ("method 'sepa' not supported by column") says more than any
-	 *  bucket we could invent for it. */
-	function quoteReasonText(q: CorridorQuote): string {
-		const key = quoteReasonKey(q.unavailable_reason);
-		if (key) return m(key as MessageKey);
-		return q.unavailable_reason ?? m('payments.quotes.reason.unknown');
 	}
 
 	async function loadRebates(opts: { append?: boolean; nextPage?: number } = {}) {
@@ -3175,7 +2708,7 @@
 											action: m('payments.quotes.open'),
 											invoice: item.invoice_number
 										})}
-										onclick={() => openQuotes(item)}
+										onclick={() => (quoteTarget = item)}
 									>
 										{m('payments.quotes.open')}
 									</RowAction>
@@ -3191,7 +2724,7 @@
 										disabled={!canRecordRow(item)}
 										describedby={canRecordRow(item) ? undefined : `record-why-${item.id}`}
 										title={canRecordRow(item) ? undefined : recordRefusalText(item)}
-										onclick={() => openRecordOutside(item)}
+										onclick={() => (recordTarget = item)}
 									>
 										{m('payments.recordOutside.action')}
 									</RowAction>
@@ -3362,7 +2895,7 @@
 							{#if canReleaseHold(p)}
 								<RowAction
 									variant="accent"
-									onclick={() => openCompliance(p, 'release')}
+									onclick={() => (complianceTarget = { payment: p, mode: 'release' })}
 									ariaLabel={m('payments.history.complianceReleaseAria', { invoice: rowInvoice(p) })}
 								>
 									{m('payments.history.complianceRelease')}
@@ -3371,7 +2904,7 @@
 							{#if canDismissHold(p)}
 								<RowAction
 									variant="danger"
-									onclick={() => openCompliance(p, 'dismiss')}
+									onclick={() => (complianceTarget = { payment: p, mode: 'dismiss' })}
 									ariaLabel={m('payments.history.complianceDismissAria', { invoice: rowInvoice(p) })}
 								>
 									{m('payments.history.complianceDismiss')}
@@ -3380,7 +2913,7 @@
 							{#if canAcceptSettlement(p)}
 								<RowAction
 									variant="accent"
-									onclick={() => openSettlement(p)}
+									onclick={() => (settlementTarget = p)}
 									ariaLabel={m('payments.history.settlementAcceptAria', {
 										invoice: rowInvoice(p)
 									})}
@@ -3411,7 +2944,7 @@
 							{#if canVoid(p)}
 								<RowAction
 									variant="danger"
-									onclick={() => openVoid(p)}
+									onclick={() => (voidTarget = p)}
 									ariaLabel={m('payments.history.voidAria', { invoice: rowInvoice(p) })}
 								>
 									{m('payments.history.void')}
@@ -3504,7 +3037,7 @@
 						<td class="actions">
 							{#if canSyncRunErp(run)}
 								<RowAction
-									onclick={() => openErpSync(run)}
+									onclick={() => (erpSyncTarget = run)}
 									ariaLabel={m('payments.runs.erpSyncAria', { run: run.id.slice(0, 8) })}
 								>
 									{m('payments.runs.erpSync')}
@@ -3783,6 +3316,97 @@
 	{/await}
 {/if}
 
+{#if recordTarget}
+	{@const target = recordTarget}
+	<LazyDialog
+		load={recordOutsideModal}
+		title={m('payments.recordOutside.title')}
+		onclose={() => (recordTarget = null)}
+	>
+		{#snippet children(RecordOutsideModal)}
+			<RecordOutsideModal item={target} onclose={() => (recordTarget = null)} onrecorded={onRecordedOutside} />
+		{/snippet}
+	</LazyDialog>
+{/if}
+
+{#if quoteTarget}
+	{@const target = quoteTarget}
+	<LazyDialog
+		load={corridorQuotesModal}
+		title={m('payments.quotes.title')}
+		onclose={() => (quoteTarget = null)}
+	>
+		{#snippet children(CorridorQuotesModal)}
+			<CorridorQuotesModal item={target} onclose={() => (quoteTarget = null)} />
+		{/snippet}
+	</LazyDialog>
+{/if}
+
+{#if erpSyncTarget}
+	{@const target = erpSyncTarget}
+	<LazyDialog
+		load={runErpSyncModal}
+		title={m('payments.erpSync.title')}
+		onclose={() => (erpSyncTarget = null)}
+	>
+		{#snippet children(RunErpSyncModal)}
+			<RunErpSyncModal run={target} onclose={() => (erpSyncTarget = null)} onsynced={onRunChanged} />
+		{/snippet}
+	</LazyDialog>
+{/if}
+
+{#if voidTarget}
+	{@const target = voidTarget}
+	<LazyDialog
+		load={voidPaymentModal}
+		title={m('payments.void.title')}
+		onclose={() => (voidTarget = null)}
+	>
+		{#snippet children(VoidPaymentModal)}
+			<VoidPaymentModal
+				payment={target}
+				onclose={() => (voidTarget = null)}
+				onchanged={reloadAfterVoid}
+			/>
+		{/snippet}
+	</LazyDialog>
+{/if}
+
+{#if complianceTarget}
+	{@const target = complianceTarget}
+	<LazyDialog
+		load={complianceHoldModal}
+		title={m('payments.compliance.dialogLabel')}
+		onclose={() => (complianceTarget = null)}
+	>
+		{#snippet children(ComplianceHoldModal)}
+			<ComplianceHoldModal
+				payment={target.payment}
+				mode={target.mode}
+				onclose={() => (complianceTarget = null)}
+				onresolved={refreshAfterCompliance}
+			/>
+		{/snippet}
+	</LazyDialog>
+{/if}
+
+{#if settlementTarget}
+	{@const target = settlementTarget}
+	<LazyDialog
+		load={settlementAcceptModal}
+		title={m('payments.settlement.title')}
+		onclose={() => (settlementTarget = null)}
+	>
+		{#snippet children(SettlementAcceptModal)}
+			<SettlementAcceptModal
+				payment={target}
+				onclose={() => (settlementTarget = null)}
+				onaccepted={refreshAfterCompliance}
+			/>
+		{/snippet}
+	</LazyDialog>
+{/if}
+
 {#if activeRunId}
 	{#await runDetailModal then { default: RunDetailModal }}
 		<RunDetailModal
@@ -3921,599 +3545,6 @@
 					: rebateMode === 'confirm'
 						? m('payments.rebates.dialog.confirmCta')
 						: m('payments.rebates.dialog.markPaidCta')}
-			</button>
-		</div>
-	{/if}
-</Modal>
-
-<!-- Record a payment made outside FeohLedger (issue #517). Moves no money: it
-     books what the customer already paid from its own bank or ERP, so the
-     intro says so before anything else. -->
-<Modal
-	open={recordTarget !== null}
-	ariaLabel={m('payments.recordOutside.title')}
-	title={m('payments.recordOutside.title')}
-	onclose={closeRecordOutside}
->
-	{#if recordTarget}
-		<p class="modal-hint">
-			<strong>{recordTarget.invoice_number}</strong>
-			· {recordTarget.vendor_name}
-		</p>
-		<p class="modal-note">{m('payments.recordOutside.intro')}</p>
-		<form onsubmit={(e) => { e.preventDefault(); commitRecordOutside(); }}>
-			<div class="record-owed">
-				<span class="record-owed-label">{m('payments.recordOutside.amountOwed')}</span>
-				<!-- What the queue says a payment today would move; the server is
-				     the authority on the figure it books (see `commitRecordOutside`). -->
-				<strong class="mono" data-testid="record-amount-owed">
-					{formatCurrency(recordTarget.payable_amount ?? recordTarget.amount, recordTarget.currency)}
-				</strong>
-				<span class="record-owed-hint">{m('payments.recordOutside.amountHint')}</span>
-			</div>
-			{#if recordReported?.amount && recordErpName}
-				<!-- What the ERP says was paid, in the code it stated, beside what
-				     is owed in the invoice's own: rendered, never compared here
-				     (the server refuses a figure that differs, decisions §386). -->
-				<div class="record-owed">
-					<span class="record-owed-label">
-						{m('exceptions.erpPayment.reportedAmount', { erp: recordErpName })}
-					</span>
-					<strong class="mono" data-testid="record-erp-amount">
-						{formatCurrency(recordReported.amount, recordReported.amount_currency ?? null)}
-					</strong>
-				</div>
-			{/if}
-			{#if recordErpName}
-				<p class="modal-note" data-testid="record-prefilled-from-erp">
-					{m('payments.recordOutside.prefilledFromErp', { erp: recordErpName })}
-				</p>
-			{/if}
-			{#if recordShowSplit && recordErpName}
-				<ErpPaymentSplit
-					parts={recordParts}
-					currency={recordReported?.amount_currency ?? null}
-					erp={recordErpName}
-					stands={recordReported?.split_stands}
-					idPrefix="record"
-					testid="record"
-				/>
-			{/if}
-			<RecordPaymentFields
-				bind:method={recordMethod}
-				bind:reference={recordReference}
-				bind:paidOn={recordPaidOn}
-				maxDate={recordMaxDate}
-				idPrefix="record"
-				methodFixed={recordSplitStands ? m('exceptions.erpPayment.splitMethod') : null}
-			/>
-			{#if recordError}
-				<p class="review-error" role="alert" data-testid="record-error">
-					{recordError}
-					{#if recordErrorExceptionId}
-						<a href="/exceptions?id={recordErrorExceptionId}" data-testid="record-error-exception">
-							{m('payments.queue.openException')}
-						</a>
-					{/if}
-				</p>
-			{/if}
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={closeRecordOutside}>
-					{m('common.cancel')}
-				</button>
-				<button
-					type="submit"
-					class="btn-primary"
-					data-testid="record-confirm"
-					disabled={recording ||
-						(!recordMethod && !recordSplitStands) ||
-						!recordReference.trim() ||
-						!recordPaidOn ||
-						recordPaidOn > recordMaxDate}
-				>
-					{recording ? m('payments.recordOutside.submitting') : m('payments.recordOutside.submit')}
-				</button>
-			</div>
-		</form>
-	{/if}
-</Modal>
-
-<Modal
-	open={voidTarget !== null}
-	ariaLabel={m('payments.void.title')}
-	title={voidCardResult && voidCardDisposition !== 'closed'
-		? m('payments.void.card.title')
-		: m('payments.void.title')}
-	onclose={closeVoid}
->
-	{#if voidTarget}
-		<p class="modal-hint">
-			<strong>{voidTarget.invoice_number ?? voidTarget.id.slice(0, 8)}</strong>
-			{#if voidTarget.vendor_name}· {voidTarget.vendor_name}{/if}
-			· {formatCurrency(voidTarget.amount, voidTarget.currency)}
-		</p>
-		{#if voidCardResult}
-			<!-- The void landed; its card leg did not. Both legs are best-effort so
-			     the accounting void is never blocked by a provider outage — which
-			     is exactly why the outcome has to be SAID here rather than left on
-			     the audit row. Retry is offered only where it can work. -->
-			{#if voidCardDisposition === 'closed'}
-				<!-- A retry landed. Confirm it here rather than closing on a toast:
-				     this panel is the record of the card being chased, so the
-				     operator sees the outcome that ends the chase. -->
-				<p class="modal-hint" data-testid="void-card-closed">
-					{m('payments.void.card.closed')}
-				</p>
-			{:else}
-				<p class="modal-warn" role="alert" data-testid="void-card-warning">
-					{voidCardDisposition === 'not_closed_final'
-						? m('payments.void.card.final')
-						: m('payments.void.card.retryable')}
-				</p>
-			{/if}
-			{#if voidCardResult.void_card_outcome}
-				{@const labelKey = voidCardOutcomeLabelKey(voidCardResult.void_card_outcome)}
-				<p class="modal-hint" data-testid="void-card-outcome">
-					<!-- An unknown tag renders raw rather than being dropped or dressed
-					     up as something friendlier: it is PII-free by construction
-					     (`card_cancel_error:*` carries an exception TYPE, never the
-					     provider's body) and the operator needs the literal value to
-					     quote at support. -->
-					{labelKey ? m(labelKey) : voidCardResult.void_card_outcome}
-				</p>
-			{/if}
-			{#if cardRetryError}
-				<p class="state error" role="alert" data-testid="void-card-retry-failed">
-					{cardRetryError}
-				</p>
-			{/if}
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={closeVoid} data-testid="void-card-close">
-					{m('payments.close')}
-				</button>
-				{#if canRetryCardCancel}
-					<button
-						type="button"
-						class="btn-primary"
-						data-testid="void-card-retry"
-						disabled={retryingCardCancel}
-						onclick={commitCardCancelRetry}
-					>
-						{retryingCardCancel
-							? m('payments.void.card.retrying')
-							: m('payments.void.card.retry')}
-					</button>
-				{/if}
-			</div>
-		{:else}
-			{#if voidSettled}
-				<!-- The backend always holds a settled payment's invoice on void
-				     (`services/settled_void_hold`): nothing records the money
-				     coming back, and the voider is refused as the one who clears
-				     that hold (decisions §646). Said before the click, not after,
-				     and IN PLACE of the generic warning — its "re-opens for
-				     re-payment" is exactly what does not happen here. -->
-				<p class="modal-warn" id="void-settled-hold" data-testid="void-settled-hold">
-					{m('payments.void.settledHold')}
-					<HelpTip term="void" />
-				</p>
-			{:else}
-				<p class="modal-warn" data-testid="void-repay-warning">
-					{m('payments.void.warning')}
-					<HelpTip term="void" />
-				</p>
-			{/if}
-			<form onsubmit={(e) => { e.preventDefault(); commitVoid(); }}>
-				<label>
-					<span>{m('payments.void.reason')}</span>
-					<input
-						type="text"
-						bind:value={voidReason}
-						bind:this={voidReasonInput}
-						oninput={() => (voidReasonError = '')}
-						placeholder={m('payments.void.reasonPlaceholder')}
-						maxlength="500"
-						data-testid="void-reason"
-						aria-invalid={voidReasonError ? 'true' : undefined}
-						aria-describedby={voidSettled
-							? 'void-settled-hold void-reason-error'
-							: 'void-reason-error'}
-						data-autofocus
-					/>
-				</label>
-				<!-- Always in the DOM, so `aria-describedby` always resolves; empty
-				     until a submit finds the reason missing. Focus moving to the
-				     input is what reads it — no live region (§ Field validation). -->
-				<p class="field-error" id="void-reason-error" data-testid="void-reason-error">{voidReasonError}</p>
-				<div class="modal-footer">
-					<button type="button" class="btn-cancel" onclick={closeVoid}>
-						{m('common.cancel')}
-					</button>
-					<button
-						type="submit"
-						class="btn-danger armed"
-						data-testid="void-confirm"
-						disabled={voiding}
-					>
-						{voiding ? m('payments.void.voiding') : m('payments.void.confirm')}
-					</button>
-				</div>
-			</form>
-		{/if}
-	{/if}
-</Modal>
-
-<!-- Compliance-hold resolution. Confirm-then-act like the void dialog above:
-     release re-runs the gate (and can dispatch money), dismiss gives up on the
-     payment — neither should be a single stray click on a table row. -->
-<Modal
-	open={complianceTarget !== null}
-	ariaLabel={m('payments.compliance.dialogLabel')}
-	title={complianceMode === 'release'
-		? m('payments.compliance.release.title')
-		: m('payments.compliance.dismiss.title')}
-	onclose={closeCompliance}
->
-	{#if complianceTarget}
-		<p class="modal-hint">
-			<strong>{complianceTarget.invoice_number ?? complianceTarget.id.slice(0, 8)}</strong>
-			{#if complianceTarget.vendor_name}· {complianceTarget.vendor_name}{/if}
-			· {formatCurrency(complianceTarget.amount, complianceTarget.currency)}
-		</p>
-		<p class="modal-warn">
-			{complianceMode === 'release'
-				? m('payments.compliance.release.warning')
-				: m('payments.compliance.dismiss.warning')}
-			<HelpTip term="compliance-hold" />
-		</p>
-		<form onsubmit={(e) => { e.preventDefault(); commitCompliance(); }}>
-			{#if complianceMode === 'dismiss'}
-				<label>
-					<span>{m('payments.compliance.reason')}</span>
-					<input
-						type="text"
-						bind:value={complianceReason}
-						bind:this={complianceReasonInput}
-						oninput={() => (complianceReasonError = '')}
-						placeholder={m('payments.compliance.reasonPlaceholder')}
-						maxlength="1000"
-						data-testid="compliance-reason"
-						aria-invalid={complianceReasonError ? 'true' : undefined}
-						aria-describedby="compliance-reason-error"
-						data-autofocus
-					/>
-				</label>
-				<p class="field-error" id="compliance-reason-error" data-testid="compliance-reason-error">{complianceReasonError}</p>
-			{/if}
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={closeCompliance}>
-					{m('common.cancel')}
-				</button>
-				{#if complianceMode === 'release'}
-					<button type="submit" class="btn-primary" disabled={complianceBusy}>
-						{complianceBusy
-							? m('payments.compliance.release.busy')
-							: m('payments.compliance.release.confirm')}
-					</button>
-				{:else}
-					<button
-						type="submit"
-						class="btn-danger armed"
-						disabled={complianceBusy}
-					>
-						{complianceBusy
-							? m('payments.compliance.dismiss.busy')
-							: m('payments.compliance.dismiss.confirm')}
-					</button>
-				{/if}
-			</div>
-		</form>
-	{/if}
-</Modal>
-
-<!-- Accept a short / unverifiable settlement as final. Confirm-then-act like
-     the void + compliance dialogs above, and for the same reason: the money has
-     already moved, so this closes the payable out at the figure the rail
-     actually settled. Irreversible — it is not a void. -->
-<Modal
-	open={settlementTarget !== null}
-	ariaLabel={m('payments.settlement.title')}
-	title={m('payments.settlement.title')}
-	onclose={closeSettlement}
->
-	{#if settlementTarget}
-		<p class="modal-hint">
-			<strong>{settlementTarget.invoice_number ?? settlementTarget.id.slice(0, 8)}</strong>
-			{#if settlementTarget.vendor_name}· {settlementTarget.vendor_name}{/if}
-		</p>
-		<!-- Both figures side by side, neither derived from the other — and each
-		     under the currency the SERVER stated for it. The authorized half used
-		     to fall back to the org default while the settled half rendered
-		     `settled_currency`, so a EUR payment read "Authorized $1,200.00"
-		     above "Settled €1,150.00": a fabricated code, on the one screen whose
-		     entire job is to let a human compare these two figures, and which
-		     exists because a rail can settle in a currency we never authorized. -->
-		<dl class="settlement-figures" data-testid="settlement-figures">
-			<div>
-				<dt>{m('payments.settlement.authorized')}</dt>
-				<dd class="mono" data-testid="settlement-authorized-figure">
-					{formatCurrency(settlementTarget.amount, settlementTarget.currency)}
-				</dd>
-			</div>
-			<div>
-				<dt>{m('payments.settlement.settled')}</dt>
-				<dd class="mono" data-testid="settlement-settled-figure">
-					{formatCurrency(settlementTarget.settled_amount, settlementTarget.settled_currency)}
-				</dd>
-			</div>
-		</dl>
-
-		<p class="modal-warn" data-testid="settlement-warning">
-			{m('payments.settlement.warning')}
-			<HelpTip term="settlement" />
-		</p>
-		{#if settlementError}
-			<p class="state error" role="alert" data-testid="settlement-error">{settlementError}</p>
-		{/if}
-		<form onsubmit={(e) => { e.preventDefault(); commitSettlement(); }}>
-			<label>
-				<span>{m('payments.settlement.reason')}</span>
-				<input
-					type="text"
-					bind:value={settlementReason}
-					bind:this={settlementReasonInput}
-					oninput={() => (settlementReasonError = '')}
-					placeholder={m('payments.settlement.reasonPlaceholder')}
-					maxlength="1000"
-					data-testid="settlement-reason"
-					aria-invalid={settlementReasonError ? 'true' : undefined}
-					aria-describedby="settlement-reason-error"
-					data-autofocus
-				/>
-			</label>
-			<p class="field-error" id="settlement-reason-error" data-testid="settlement-reason-error">{settlementReasonError}</p>
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={closeSettlement}>
-					{m('common.cancel')}
-				</button>
-				<button
-					type="submit"
-					class="btn-danger armed"
-					data-testid="settlement-confirm"
-					disabled={settlementBusy}
-				>
-					{settlementBusy
-						? m('payments.settlement.busy')
-						: m('payments.settlement.confirm')}
-				</button>
-			</div>
-		</form>
-	{/if}
-</Modal>
-
-<!-- Re-run the ERP sync-back for one run. Moves no money and is idempotent by
-     construction, so this confirms rather than arming — and then reports the
-     REAL per-leg counts, leading with `transitioned` (the only one that answers
-     "did this recover anything"). A run with nothing to recover says so. -->
-<Modal
-	open={erpSyncTarget !== null}
-	ariaLabel={m('payments.erpSync.dialogLabel')}
-	title={m('payments.erpSync.title')}
-	onclose={closeErpSync}
->
-	{#if erpSyncTarget}
-		<p class="modal-hint">
-			<strong class="mono">{erpSyncTarget.id.slice(0, 8)}</strong>
-			· {erpSyncTarget.payment_count}
-			{m('payments.summary.payments')}
-			{#if erpSyncTarget.total_amount}·
-				{formatCurrency(erpSyncTarget.total_amount, erpSyncTarget.currency)}{/if}
-			<HelpTip term="erp-sync" />
-		</p>
-
-		{#if erpSyncResult}
-			<p
-				class="modal-hint"
-				role="status"
-				data-testid="erp-sync-outcome"
-				class:sync-nothing={erpSyncResult.transitioned === 0}
-			>
-				{erpSyncResult.transitioned === 0
-					? m('payments.erpSync.nothing')
-					: m('payments.erpSync.recovered', { count: erpSyncResult.transitioned })}
-			</p>
-			<dl class="sync-counts" data-testid="erp-sync-counts">
-				<div>
-					<dt>{m('payments.erpSync.counts.transitioned')}</dt>
-					<dd data-testid="erp-sync-transitioned">{erpSyncResult.transitioned}</dd>
-				</div>
-				<div>
-					<dt>{m('payments.erpSync.counts.synced')}</dt>
-					<dd data-testid="erp-sync-synced">{erpSyncResult.synced}</dd>
-				</div>
-				<div>
-					<dt>{m('payments.erpSync.counts.skipped')}</dt>
-					<dd data-testid="erp-sync-skipped">{erpSyncResult.skipped}</dd>
-				</div>
-				<div>
-					<dt>{m('payments.erpSync.counts.held')}</dt>
-					<dd data-testid="erp-sync-held">{erpSyncResult.held}</dd>
-				</div>
-				<div>
-					<dt>{m('payments.erpSync.counts.failed')}</dt>
-					<dd data-testid="erp-sync-failed">{erpSyncResult.failed}</dd>
-				</div>
-			</dl>
-			<p class="modal-hint">{m('payments.erpSync.countsHint')}</p>
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={closeErpSync}>
-					{m('payments.close')}
-				</button>
-			</div>
-		{:else}
-			<p class="modal-warn" data-testid="erp-sync-warning">{m('payments.erpSync.warning')}</p>
-			{#if erpSyncError}
-				<p class="state error" role="alert" data-testid="erp-sync-error">{erpSyncError}</p>
-			{/if}
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={closeErpSync}>
-					{m('common.cancel')}
-				</button>
-				<button
-					type="button"
-					class="btn-primary"
-					data-testid="erp-sync-confirm"
-					disabled={erpSyncBusy}
-					onclick={commitErpSync}
-				>
-					{erpSyncBusy ? m('payments.erpSync.busy') : m('payments.erpSync.confirm')}
-				</button>
-			</div>
-		{/if}
-	{/if}
-</Modal>
-
-<!-- Compare what each configured processor would charge to pay ONE invoice.
-     Read-only and ADVISORY — `POST /api/payments/corridor-quotes` books no
-     payment, claims no run and picks no rail; `payment_corridor.pick_corridor`
-     plus the org's configured provider still decide that at execute time. The
-     notice therefore leads, before any figure: a comparison a user reads as a
-     choice is worse than no comparison. -->
-<Modal
-	open={quoteTarget !== null}
-	ariaLabel={m('payments.quotes.title')}
-	title={m('payments.quotes.title')}
-	width="lg"
-	onclose={closeQuotes}
->
-	{#if quoteTarget}
-		<p class="modal-note" data-testid="quotes-advisory">
-			{m('payments.quotes.advisory')}
-		</p>
-		<p class="modal-hint">
-			<strong class="mono">{quoteTarget.invoice_number}</strong>
-			{#if quoteTarget.vendor_name}· {quoteTarget.vendor_name}{/if}
-			· {formatCurrency(quoteTarget.amount, quoteTarget.currency)}
-		</p>
-
-		<div class="quote-controls">
-			<div class="quote-modes" role="group" aria-label={m('payments.quotes.modeAria')}>
-				<button
-					type="button"
-					class="filter-chip"
-					class:active={quoteMode === 'cheapest'}
-					aria-pressed={quoteMode === 'cheapest'}
-					data-testid="quotes-mode-cheapest"
-					onclick={() => setQuoteMode('cheapest')}
-				>
-					{m('payments.quotes.mode.cheapest')}
-				</button>
-				<button
-					type="button"
-					class="filter-chip"
-					class:active={quoteMode === 'fastest'}
-					aria-pressed={quoteMode === 'fastest'}
-					data-testid="quotes-mode-fastest"
-					onclick={() => setQuoteMode('fastest')}
-				>
-					{m('payments.quotes.mode.fastest')}
-				</button>
-			</div>
-			<div class="quote-method-row">
-				<label class="quote-method">
-					<span>{m('payments.quotes.methodLabel')}</span>
-					<select bind:value={quoteMethod} data-testid="quotes-method" onchange={() => runQuotes()}>
-						{#each QUOTE_METHODS as opt (opt.value)}
-							<option value={opt.value}>{m(opt.key)}</option>
-						{/each}
-					</select>
-				</label>
-				<HelpTip term="payment-rail" />
-			</div>
-		</div>
-
-		{#if quoteBusy}
-			<LoadingState testId="quotes-loading" />
-		{:else if quoteError}
-			<!-- Persistent, not a toast. The 409 body names each provider's own
-			     machine reason, which is what tells an operator whether the corridor
-			     is unsupported or the processors are misconfigured. -->
-			<p class="state error" role="alert" data-testid="quotes-error">{quoteError}</p>
-		{:else if quoteResult}
-			<table
-				class="quote-table"
-				data-testid="quotes-ranking"
-				aria-label={m('payments.quotes.rankingCaption')}
-			>
-				<thead>
-					<tr>
-						<th scope="col">{m('payments.quotes.col.processor')}</th>
-						<th scope="col">{m('payments.quotes.col.rail')}</th>
-						<th scope="col" class="right">{m('payments.quotes.col.eta')}</th>
-						<th scope="col" class="right">{m('payments.quotes.col.fee')}</th>
-						<th scope="col" class="right">{m('payments.quotes.col.total')}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each allQuotes(quoteResult).filter(isRankedQuote) as q, i (q.provider)}
-						<tr class:quote-winner={i === 0} data-testid="quote-row">
-							<td>
-								<span class="mono">{q.provider}</span>
-								{#if i === 0}
-									<Badge tone="success" variant="quote-best">
-										{m('payments.quotes.best')}
-									</Badge>
-								{/if}
-							</td>
-							<td class="muted">{q.method}</td>
-							<td class="right">{m('payments.quotes.etaDays', { n: q.eta_business_days })}</td>
-							<td class="right mono">
-								{formatCurrency(q.flat_fee, quoteResult.currency)}
-								+ {formatFeeRate(q.pct_fee)}
-							</td>
-							<td class="right mono" data-testid="quote-total">
-								{formatCurrency(q.total_cost, quoteResult.currency)}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-
-			{#if isPositiveAmount(quoteResult.savings_vs_runner_up)}
-				<!-- The server computed this delta; the client never subtracts two
-				     amounts (frontend/CLAUDE.md § Money formatting). -->
-				<p class="quote-savings" data-testid="quotes-savings">
-					{m('payments.quotes.savings', {
-						amount: formatCurrency(quoteResult.savings_vs_runner_up, quoteResult.currency)
-					})}
-				</p>
-			{/if}
-
-			{#if unrankedQuotes(quoteResult).length > 0}
-				<!-- Rendered EXPLICITLY, never omitted. An adapter with no published
-				     fee schedule fails closed (`no_quote_endpoint`) and drops out of
-				     the ranking — `modern_treasury` is exactly that case today. A
-				     tenant on such a rail would otherwise watch an auction its own
-				     rail never entered and read the winner as the best route open to
-				     it. A ranking that hides its own gaps is worse than no ranking. -->
-				<section class="quote-unranked" data-testid="quotes-unranked">
-					<h3>{m('payments.quotes.unranked.title')}</h3>
-					<p class="quote-unranked-note">{m('payments.quotes.unranked.note')}</p>
-					<ul>
-						{#each unrankedQuotes(quoteResult) as q (q.provider)}
-							<li data-testid="quote-unranked-row">
-								<span class="mono">{q.provider}</span>
-								<span class="quote-unranked-reason">{quoteReasonText(q)}</span>
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
-		{/if}
-
-		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={closeQuotes}>
-				{m('payments.close')}
 			</button>
 		</div>
 	{/if}
@@ -4686,37 +3717,6 @@
 		padding-left: 18px;
 		font-size: 0.85rem;
 		line-height: 1.4;
-		color: var(--text-muted);
-	}
-
-	.settlement-figures,
-	.sync-counts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px 20px;
-		margin: 0 0 12px;
-	}
-
-	.settlement-figures dt,
-	.sync-counts dt {
-		font-size: 0.72rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-muted);
-	}
-
-	.settlement-figures dd,
-	.sync-counts dd {
-		margin: 2px 0 0;
-		font-size: 0.95rem;
-	}
-
-	.sync-counts dd {
-		font-variant-numeric: tabular-nums;
-	}
-
-	/* "Nothing to recover" must not read like a success. */
-	.sync-nothing {
 		color: var(--text-muted);
 	}
 
@@ -5137,55 +4137,6 @@
 		color: var(--text-muted);
 	}
 
-	.record-owed {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-
-	.record-owed-label {
-		font-size: 0.78rem;
-		font-weight: 500;
-		color: var(--text-muted);
-		text-transform: uppercase;
-		letter-spacing: 0.03em;
-	}
-
-	/* The form's own hint lives in `RecordPaymentFields`. */
-	.record-owed-hint {
-		margin: 0;
-		font-size: 0.75rem;
-		color: var(--text-muted);
-		line-height: 1.4;
-	}
-
-	/* --- Void modal --- */
-
-	.field-error {
-		margin: -8px 0 0;
-		font-size: 0.82rem;
-		line-height: 1.4;
-		color: var(--danger);
-	}
-
-	.field-error:empty {
-		display: none;
-	}
-
-	input[aria-invalid='true'] {
-		border-color: var(--danger);
-	}
-
-	.modal-warn {
-		font-size: 0.82rem;
-		color: var(--text);
-		margin: 0 0 14px;
-		padding: 10px 12px;
-		background: color-mix(in srgb, var(--danger) 8%, transparent);
-		border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-		border-radius: 4px;
-	}
-
 	.rebate-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -5262,12 +4213,6 @@
 		margin-bottom: 0;
 	}
 
-	.quote-method-row {
-		display: flex;
-		align-items: flex-end;
-		gap: 6px;
-	}
-
 	.section-heading {
 		font-size: 0.95rem;
 		font-weight: 600;
@@ -5296,7 +4241,7 @@
 		margin: 0 0 14px;
 	}
 
-	/* Neutral sibling of `.modal-warn`. Deliberately NOT the red tint: this
+	/* Neutral sibling of the void dialog's warning. Deliberately NOT the red tint: this
 	   dialog records a processor statement, it does not move money, and a
 	   danger-coloured box would say the opposite of the sentence inside it. */
 	.modal-note {
@@ -5372,114 +4317,6 @@
 			align-items: stretch;
 		}
 
-	}
-
-	/* --- Corridor quote comparison (advisory) --- */
-
-	.quote-controls {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 12px;
-		margin: 0 0 14px;
-	}
-
-	.quote-modes {
-		display: flex;
-		gap: 6px;
-	}
-
-	.quote-method {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 0.82rem;
-		color: var(--text-muted);
-	}
-
-	.quote-table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 0.86rem;
-	}
-
-	.quote-table th,
-	.quote-table td {
-		padding: 8px 10px;
-		border-bottom: 1px solid var(--border);
-		text-align: left;
-	}
-
-	.quote-table th {
-		font-size: 0.72rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-muted);
-		font-weight: 600;
-	}
-
-	.quote-table .right {
-		text-align: right;
-	}
-
-	.quote-table .mono {
-		font-family: var(--font-mono);
-	}
-
-	.quote-table .muted {
-		color: var(--text-muted);
-	}
-
-	.quote-table tr.quote-winner td {
-		font-weight: 600;
-	}
-
-	.quote-savings {
-		margin: 10px 0 0;
-		font-size: 0.85rem;
-		color: var(--text);
-	}
-
-	.quote-unranked {
-		margin-top: 18px;
-		padding: 12px 14px;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		background: var(--surface-2);
-	}
-
-	.quote-unranked h3 {
-		margin: 0 0 6px;
-		font-size: 0.9rem;
-	}
-
-	.quote-unranked-note {
-		margin: 0 0 10px;
-		font-size: 0.8rem;
-		color: var(--text-muted);
-		max-width: 78ch;
-	}
-
-	.quote-unranked ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.quote-unranked li {
-		display: flex;
-		gap: 10px;
-		flex-wrap: wrap;
-		align-items: baseline;
-		font-size: 0.84rem;
-	}
-
-	.quote-unranked-reason {
-		color: var(--text-muted);
 	}
 
 </style>
