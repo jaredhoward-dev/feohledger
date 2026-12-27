@@ -40,7 +40,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import any_, exists, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.credit_memo import CreditMemo
@@ -71,6 +72,71 @@ class AppliedDiscount:
     offer_id: uuid.UUID
     amount: Decimal
     deadline: date
+
+
+def _deduction(
+    offer: DiscountOffer, *, amount: Decimal | None, currency: str | None, pay_date: date
+) -> tuple[Decimal, date] | None:
+    """What an ACCEPTED invoice-scoped ``offer`` takes off its invoice (which
+    records ``amount`` in ``currency``) if paid on ``pay_date``, and its
+    deadline; ``None`` when it takes nothing. The conditions are
+    :func:`applicable_discounts`' own, which also holds the deduction to the
+    invoice's net."""
+    if not offer.accepted_tier:
+        return None
+    deadline = offers_svc.accepted_discount_deadline(offer)
+    if deadline is None or pay_date > deadline:
+        return None
+    # An invoice with no currency cannot be shown to share the offer's.
+    if not currency or (offer.currency or "").upper() != currency.upper():
+        return None
+    base = quantize_money(Decimal(offer.base_amount), currency)
+    if amount is None or base != quantize_money(Decimal(amount), currency):
+        logger.warning(
+            "discount offer %s base no longer matches its invoice's amount; "
+            "paying the invoice in full",
+            offer.id,
+        )
+        return None
+    savings = offers_svc.discount_savings(base, offer.accepted_tier, currency=currency)
+    return (savings, deadline) if savings > 0 else None
+
+
+async def invoices_with_agreed_discount(
+    db: AsyncSession, invoice_ids: Iterable[uuid.UUID], *, as_of: date
+) -> set[uuid.UUID]:
+    """Which of ``invoice_ids`` already have their one discount: an accepted
+    offer a run paying on ``as_of`` would deduct, or one a linked credit memo
+    took. Another open offer on such an invoice saves nothing, since the run
+    takes the agreed one (decisions §1016).
+
+    Once the agreed deadline passes the invoice drops out, because
+    :func:`applicable_discounts` then falls through to the next accepted offer.
+    One statement, the ids as one array parameter (§841).
+    """
+    ids = sorted(set(invoice_ids))
+    if not ids:
+        return set()
+    memo_took_it = exists().where(
+        CreditMemo.invoice_id == Invoice.id,
+        CreditMemo.status == "applied",
+        CreditMemo.discount_offer_id.is_not(None),
+    )
+    rows = await db.execute(
+        select(DiscountOffer, Invoice.amount, Invoice.currency, memo_took_it)
+        .join(Invoice, Invoice.id == DiscountOffer.invoice_id)
+        .where(
+            DiscountOffer.invoice_id == any_(literal(ids, ARRAY(UUID(as_uuid=True)))),
+            DiscountOffer.scope == OFFER_SCOPE_INVOICE,
+            DiscountOffer.status == OFFER_STATUS_ACCEPTED,
+        )
+    )
+    return {
+        offer.invoice_id
+        for offer, amount, currency, by_memo in rows.all()
+        if by_memo
+        or _deduction(offer, amount=amount, currency=currency, pay_date=as_of) is not None
+    }
 
 
 async def applicable_discounts(
@@ -170,24 +236,13 @@ async def applicable_discounts(
             )
             continue
         for offer in by_invoice.get(inv.id, ()):
-            if not offer.accepted_tier:
+            deduction = _deduction(
+                offer, amount=inv.amount, currency=inv.currency, pay_date=pay_date
+            )
+            if deduction is None:
                 continue
-            deadline = offers_svc.accepted_discount_deadline(offer)
-            if deadline is None or pay_date > deadline:
-                continue
-            # An invoice with no currency cannot be shown to share the offer's.
-            if not inv.currency or (offer.currency or "").upper() != inv.currency.upper():
-                continue
-            base = quantize_money(Decimal(offer.base_amount), inv.currency)
-            if inv.amount is None or base != quantize_money(Decimal(inv.amount), inv.currency):
-                logger.warning(
-                    "discount offer %s base no longer matches its invoice's amount; "
-                    "paying the invoice in full",
-                    offer.id,
-                )
-                continue
-            savings = offers_svc.discount_savings(base, offer.accepted_tier, currency=inv.currency)
-            if savings <= 0 or savings >= net_amounts.get(inv.id, Decimal("0")):
+            savings, deadline = deduction
+            if savings >= net_amounts.get(inv.id, Decimal("0")):
                 continue
             out[inv.id] = AppliedDiscount(offer_id=offer.id, amount=savings, deadline=deadline)
             break

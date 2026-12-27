@@ -88,7 +88,7 @@ async def run_discount_optimization(
     )
     opportunities = []
     currency_proof = await OfferCurrencyProof.load(db, offers)
-    invoice_facts = await OfferInvoiceFacts.load(db, offers)
+    invoice_facts = await OfferInvoiceFacts.load(db, offers, as_of=today)
     for offer in offers:
         opp = build_opportunity(
             offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts

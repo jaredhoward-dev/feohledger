@@ -118,13 +118,10 @@ def assemble_plan(
     unretimed_offer_ids: list[str] = []
     for r in selected:
         inv_id = r.opportunity.invoice_id
-        # An invoice can carry more than one open, invoice-scoped offer — the
-        # optimizer selects each independently (no dedupe by invoice_id), so a
-        # SECOND selected offer on an already-retimed invoice must NOT also be
-        # retimed: there is only one row for that invoice, and re-timing it
-        # twice would double-count its outflow on the curve. It still counts
-        # toward the totals (unchanged, taken from `optimizer_result` as a
-        # whole) — just not reflected twice in `periods`.
+        # The optimizer selects at most one offer per invoice (decisions
+        # §1016), so an invoice's single row is re-timed once. The
+        # `matched_invoice_ids` check below keeps that true here whatever the
+        # result handed in: re-timing a row twice would double-count its outflow.
         # An `unconvertible` recommendation is money in a currency the curve is
         # NOT in (see `discount_optimizer.optimize`). `rows` are reporting-
         # currency commitments, so swapping one for the offer's own-currency

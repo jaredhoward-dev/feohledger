@@ -57,6 +57,9 @@ TENANT = "a"
 _STATUS_READ = r"SELECT invoices\.id, invoices\.status FROM invoices"
 #: The grouped due-date read: the current schedule joined laterally.
 _DUE_READ = r"current_payment_schedule"
+#: The grouped "discount already agreed" read: the only one joining offers to
+#: their invoices (decisions §1016).
+_AGREED_READ = r"FROM discount_offers JOIN invoices"
 #: The per-offer schedule read `_resolve_due_date` used to issue: one invoice
 #: id bound as a parameter (the lateral join correlates on `invoices.id`).
 _PER_OFFER_SCHEDULE_READ = r"payment_schedules\.invoice_id = \$\d"
@@ -168,7 +171,7 @@ async def test_the_grouped_reads_answer_as_the_single_reads_do_for_every_offer_s
             "done": ("done", d_invoice),
             "sibling": (None, d_sibling),
         }
-        facts = await OfferInvoiceFacts.load(s, offers.values())
+        facts = await OfferInvoiceFacts.load(s, offers.values(), as_of=today)
         for name, offer in offers.items():
             single = (await settled_invoice_status(s, offer), await _resolve_due_date(s, offer))
             grouped = (facts.settled_status(offer), facts.due_date(offer))
@@ -193,12 +196,14 @@ async def test_facts_refuse_an_offer_they_were_not_loaded_for(realdb):
     """A silent `None` would read as "not settled, no due date" and rank an
     offer nobody can take; the facts raise instead."""
     async with realdb.sessionmaker(TENANT)() as s:
-        facts = await OfferInvoiceFacts.load(s, [])
+        facts = await OfferInvoiceFacts.load(s, [], as_of=utc_today())
     stray = DiscountOffer(id=uuid.uuid4(), invoice_id=uuid.uuid4())
     with pytest.raises(KeyError):
         facts.settled_status(stray)
     with pytest.raises(KeyError):
         facts.due_date(stray)
+    with pytest.raises(KeyError):
+        facts.discount_agreed(stray)
 
 
 async def _seed_offer_batches(realdb, batches: int) -> None:
@@ -290,6 +295,7 @@ async def test_an_optimizer_run_costs_the_same_statements_for_any_number_of_offe
             )
             assert counter.count_matching(_DUE_READ) == 1, label
             assert counter.count_matching(_PER_OFFER_SCHEDULE_READ) == 0, label
+            assert counter.count_matching(_AGREED_READ) == 1, label
         # Each read binds one array of ids, not a parameter per offer: past
         # asyncpg's 32 767-parameter ceiling a growing bind list stops being
         # slow and starts failing.

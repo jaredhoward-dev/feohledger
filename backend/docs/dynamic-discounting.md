@@ -140,6 +140,28 @@ the gap beats a plausible-looking wrong figure (`docs/decisions.md` §18).
 | `discount_optimizer.py` | `optimize(opportunities, cash_budget, cost_of_capital_pct, today, reporting_currency=None)` — scores each opportunity, ranks by APR desc (tie-break savings, then id), and **greedily** selects the highest-yield `worthwhile` + still-capturable ones until the cash budget is exhausted (capture vs. cash preservation). `cash_budget=None` selects every worthwhile one. Pure. See [Currency](#currency--the-totals-are-sums) for `reporting_currency` |
 | `discount_auto_trigger.py` | background sweep — auto-accepts open offers whose ROI clears `FEOH_DISCOUNT_AUTO_CAPTURE_ROI_THRESHOLD`. Mirrors `contract_renewal` (per-tenant fan-out, fresh engine, one failure never halts the sweep). Also *materializes* expiry (`expire_if_past` + a `discount_offer.expired` audit row) before an offer is considered for auto-accept — a tidy-up, not the definition: expiry is derived on read (§ Expiry is derived, not swept), because this sweep is off by default. **Money-path boundary: only flags `offered → accepted`; never creates a `Payment`/`PaymentRun`** — actual funding still flows through the CFO-gated payment run. The status guard is the dedupe |
 
+### One invoice, one discount
+
+An invoice is paid once and that payment takes one discount, but a supplier may
+re-send an offer, so an invoice can carry several (`../../docs/decisions.md`
+§1016):
+
+- **Several open.** `optimize` selects, and counts in every total and against
+  the cash budget, only the highest-ranked eligible offer of an invoice. The
+  others stay in `recommendations`, unselected. Two offers of 4% and 3% on a
+  $1,000 invoice used to total $70 saved for $1,930 of cash.
+- **One already accepted.** `OfferInvoiceFacts.discount_agreed`
+  (`discount_capture.invoices_with_agreed_discount`) drops the invoice's other
+  open offers from the optimizer, the dashboard's projected savings and the
+  copilot's plan, and the auto-capture sweep does not accept them. "Agreed" is
+  the run's own rule (`_deduction`, which `applicable_discounts` reads too) for
+  a payment made today, or a linked credit memo that took the discount. When
+  the agreed deadline passes, the other offer is an opportunity again, because
+  a run then falls through to it.
+
+A person or the supplier can still accept a second offer; the run takes the
+earliest accepted one it can (§ Paying the discounted amount).
+
 ### Currency — the totals are sums
 
 `DiscountOffer.base_amount` carries its own `currency`, and every money figure
@@ -222,12 +244,13 @@ on one "open invoice" statement and both answer through
 fallback. Guard: `tests/test_discount_offer_currency_proof.py` (the two reads
 agree case by case, and the page's statement count does not grow with it).
 
-**A run reads its offers' invoices in two statements (decisions §845).** The
+**A run reads its offers' invoices in three statements (decisions §845, §1016).** The
 same three optimizer callers also load `discount_opportunities.OfferInvoiceFacts`
 once: each offer's settled invoice status (`settled_invoice_statuses`, the gate
 every accept path refuses on) and its net due date
 (`discount_auto_trigger.offer_due_dates`: the invoice's current payment
-schedule, else its own due date; `None` for an offer with no invoice). The
+schedule, else its own due date; `None` for an offer with no invoice), and
+whether the invoice's discount is already agreed (§ One invoice, one discount). The
 single-offer forms, `settled_invoice_status` and `_resolve_due_date`, delegate
 to them, so the sweep and a run read one rule. `build_opportunity` takes both
 proofs as required arguments and issues no query of its own; asking the facts
@@ -326,7 +349,7 @@ down, and must report an unavailable probe.
 | Method + path | Roles | Purpose |
 |---|---|---|
 | `GET /offers` | all four | list (filters: `status` — `missed` = declined+expired — `scope`, `vendor_id`; paginated, entity-scoped). Both the filter and the reported `status` use the **effective** status (`effective_status_sql`), so a lapsed `offered` row is filtered and rendered as `expired` |
-| `POST /offers` | admin, ap_manager | create an offer (invoice base_amount defaults from the invoice). `422` for a malformed `invoice_id`/`vendor_id` **or an unknown key** — `DiscountOfferCreate` is `extra="forbid"` (§ Both create surfaces refuse what they cannot read). An invoice-scoped offer's `vendor_id`, if sent, must be the invoice's own (`422` otherwise): it was stored as sent, which put the offer in front of the wrong supplier in the portal. A vendor-scoped offer's `vendor_id` must be a vendor in the caller's write entity (unstamped vendors included), else `404`: it was stored unchecked, so an unknown id was a 500 and another subsidiary's vendor was booked under this entity. Currency: an invoice-scoped offer is in its invoice's (409 `discount_offer_invoice_currency_mismatch` for another); a vendor-scoped one without `currency` takes the one its vendor's open invoices share, else 422 `discount_offer_vendor_currency_required`, and one naming a currency none of its vendor's open invoices is in is 409 `discount_offer_invoice_currency_mismatch` (§ Currency). Every offer response carries the read-time `currency_unproven` flag |
+| `POST /offers` | admin, ap_manager | create an offer (invoice base_amount defaults from the invoice). An invoice-scoped offer is filed under its invoice's entity, whichever entity is selected (§1016). `422` for a malformed `invoice_id`/`vendor_id` **or an unknown key** — `DiscountOfferCreate` is `extra="forbid"` (§ Both create surfaces refuse what they cannot read). An invoice-scoped offer's `vendor_id`, if sent, must be the invoice's own (`422` otherwise): it was stored as sent, which put the offer in front of the wrong supplier in the portal. A vendor-scoped offer's `vendor_id` must be a vendor in the caller's write entity (unstamped vendors included), else `404`: it was stored unchecked, so an unknown id was a 500 and another subsidiary's vendor was booked under this entity. Currency: an invoice-scoped offer is in its invoice's (409 `discount_offer_invoice_currency_mismatch` for another); a vendor-scoped one without `currency` takes the one its vendor's open invoices share, else 422 `discount_offer_vendor_currency_required`, and one naming a currency none of its vendor's open invoices is in is 409 `discount_offer_invoice_currency_mismatch` (§ Currency). Every offer response carries the read-time `currency_unproven` flag |
 | `GET /offers/{id}` | all four | detail (entity-scoped) |
 | `POST /offers/{id}/accept` | admin, ap_manager, **cfo** | accept at a tier (`tier_days` or best tier today). `409` when the offer's invoice is already `paid` / `done` (§ No discount on a settled invoice), `409` when no tier is capturable today or the offer is no longer `offered`, `422` for a named tier that is missing or closed. Every refusal comes from one gate, `api/discounts.accept_refusal` |
 | `POST /offers/{id}/decline` | admin, ap_manager, **cfo** | decline. `409` past the decline grace or once decided (`decline_refusal`). Accept and decline read the offer under a row lock first, so of two racing decisions the second is the `409` (§ Concurrency) |
@@ -461,12 +484,15 @@ changes. `test_create_offer_accepts_every_field_its_live_callers_send` re-assert
 that union in the suite, because a grep result rots and the next field rename
 should fail there rather than in a deployed caller.
 
-The nested `DiscountTier` objects stay permissive on **both** schemas,
-deliberately: `DiscountTier` is also a *response* model
-(`DiscountOfferResponse.tiers` / `.accepted_tier` are hydrated from the
-`discount_offers.tiers` JSONB), so forbidding there would turn a stored row
-carrying an unexpected key into a 500 on read — a worse failure than the one
-being prevented, and on the wrong side of the request/response boundary.
+The nested `DiscountTier` objects stay permissive about unknown keys on **both**
+schemas. Stored tiers are read back through `DiscountTierView`, which has no
+bounds, so one bad stored row cannot turn the whole offers list into a 500.
+
+**The scale is refused as it would be stored** (`api/discounts._parsed_tiers`,
+on both endpoints; `../../docs/decisions.md` §1016): two tiers for the same
+number of days, or a percent that rounds to `0.00` or `100.00` at two places,
+is a `422`. Both used to be a 500, and the second had already committed an offer
+that made every later read of the list fail.
 
 **Still an open product question, deliberately not decided here:** whether AP
 should create offers by hand at all. `POST /offers` has no frontend caller
