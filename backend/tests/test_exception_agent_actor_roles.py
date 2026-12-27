@@ -257,7 +257,15 @@ async def test_amount_mismatch_apply_forwards_real_roles_not_fabricated():
     captured: dict = {}
 
     async def _fake_approve(
-        _db, inv, *, actor_id, actor_name, actor_roles=None, corrections=None, org_settings=None
+        _db,
+        inv,
+        *,
+        actor_id,
+        actor_name,
+        actor_roles=None,
+        corrections=None,
+        org_settings=None,
+        ahead=None,
     ):
         captured["actor_roles"] = actor_roles
         inv.status = InvoiceStatus.approved
