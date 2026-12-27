@@ -42,6 +42,7 @@ async function getWorkflow(page: import('@playwright/test').Page, id: string) {
 		headers: await authedTenantHeaders(page)
 	});
 	return (await resp.json()) as {
+		description: string | null;
 		steps_config: { steps: Array<{ type: string; number: number }> };
 	};
 }
@@ -193,20 +194,57 @@ test.describe('/workflows/[id] add/remove steps', () => {
 			await expect(page.locator('.stored-settings')).toContainText('"duration_seconds": 60');
 
 			// Left alone it saves with the rest.
+			// The button is disabled while the save is in flight too, so the stored
+			// steps are read only once the save has been answered.
 			const save = page.locator('button.btn-save');
+			const saveAndWait = async () => {
+				const saved = page.waitForResponse(
+					(r) => r.url().includes(`/api/workflows/${id}`) && r.request().method() === 'PATCH'
+				);
+				await save.click();
+				expect((await saved).ok()).toBe(true);
+				await expect(save).toBeDisabled();
+			};
 			await page.locator('input.desc-input').fill('Edited');
-			await save.click();
-			await expect(save).toBeDisabled();
+			await saveAndWait();
 			expect((await getWorkflow(page, id)).steps_config.steps.at(-1)?.type).toBe('delay');
 
 			await notice.getByRole('button', { name: 'Remove these steps' }).click();
 			await expect(nodes).toHaveCount(count - 1);
 			await expect(notice).toHaveCount(0);
-			await save.click();
-			await expect(save).toBeDisabled();
+			await saveAndWait();
 			const types = (await getWorkflow(page, id)).steps_config.steps.map((s) => s.type);
 			expect(types).toHaveLength(count - 1);
 			expect(types).not.toContain('delay');
+		} finally {
+			await deleteWorkflow(page, id);
+		}
+	});
+
+	test('an edit made while a save is in flight is still unsaved after it', async ({ page }) => {
+		const id = await createWorkflow(page);
+
+		try {
+			let release!: () => void;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			await page.route(`**/api/workflows/${id}`, async (route) => {
+				if (route.request().method() === 'PATCH') await held;
+				await route.continue();
+			});
+			const save = page.locator('button.btn-save');
+			await page.locator('input.desc-input').fill('Sent');
+			const sent = page.waitForRequest((r) => r.method() === 'PATCH');
+			await save.click();
+			await sent;
+			await page.locator('input.desc-input').fill('Typed while saving');
+			release();
+
+			// The answered save did not carry the second edit, so it can be saved.
+			await expect(save).toBeEnabled();
+			const saved = page.waitForResponse((r) => r.request().method() === 'PATCH');
+			await save.click();
+			expect((await saved).ok()).toBe(true);
+			expect((await getWorkflow(page, id)).description).toBe('Typed while saving');
 		} finally {
 			await deleteWorkflow(page, id);
 		}

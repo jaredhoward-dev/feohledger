@@ -68,8 +68,11 @@
 
 	// Unsaved-changes guard: leaving with edits on the canvas asks first, in the
 	// app-wide dialog. `saving` is exempt so a successful save (which clears
-	// `dirty` right after) never trips it.
-	guardUnsavedChanges(() => dirty && !saving);
+	// `dirty` right after) never trips it, unless something was edited since that
+	// save was sent: it does not carry those edits.
+	let edits = 0;
+	let editsSent = 0;
+	guardUnsavedChanges(() => dirty && (!saving || edits !== editsSent));
 	let editingName = $state(false);
 	let nameInput = $state('');
 	let descInput = $state('');
@@ -145,6 +148,7 @@
 	function markDirty() {
 		loadSequence.supersedeInFlight();
 		dirty = true;
+		edits += 1;
 	}
 
 	async function loadWorkflow(wfId: string) {
@@ -304,6 +308,7 @@
 			return;
 		}
 		saving = true;
+		editsSent = edits;
 		try {
 			const saved = await workflowStore.update(workflow.id, {
 				name: nameInput.trim(),
@@ -313,7 +318,8 @@
 			// The page may show another workflow by now; this answer is not its.
 			if (workflow?.id === saved.id) {
 				workflow = saved;
-				dirty = false;
+				// An edit made while the save was in flight is not in it.
+				if (edits === editsSent) dirty = false;
 			}
 			toast(m('workflows.builder.toast.saved'), 'success');
 		} catch (e: unknown) {
