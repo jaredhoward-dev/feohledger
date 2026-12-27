@@ -89,6 +89,9 @@ export interface Vendor1099Row {
 	 *  that a filed batch for that form left out. */
 	forms_owed_after_filing?: string[];
 	filed_amount_differences?: FiledAmountDifference[];
+	/** Forms sent for this vendor whose outcome is not known: the partner
+	 *  rejected a form without naming one (decisions §984). Not owed. */
+	forms_unresolved?: string[];
 }
 
 /** One filed form that is not what would be filed now. Amounts are
@@ -259,6 +262,8 @@ export interface Filing1099Summary {
 	 *  `form_totals` or `incomplete` (filings made before each form was
 	 *  recorded, decisions §984). `null` for a rejected batch. */
 	amounts_kept?: string | null;
+	/** Forms with no answer in a reply that rejected one it did not name. */
+	unresolved_count?: number;
 	attempt: number;
 	/** The rejected batch this one replaces, and when that one was sent. */
 	replaces_filing_id: string | null;

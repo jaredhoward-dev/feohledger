@@ -801,6 +801,38 @@ async def test_a_filing_stores_each_form_as_it_was_sent(realdb):
     assert set(rows[0]) == {"id", "filing_id", "vendor_id", "form_type", "amount", "box_amounts"}
 
 
+async def test_a_rejection_that_names_no_form_is_shown_and_marks_nobody_owed(realdb):
+    """The `tax1099` reply mapping stores an entry with no `external_id` as
+    vendor "" in a `partial` batch (decisions §984)."""
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.tax1099_adapter import Tax1099FilingAdapter
+
+    a_id = await _make_paid_vendor(realdb, "a", name="A", amount="3000.00", year=2026)
+    b_id = await _make_paid_vendor(realdb, "a", name="B", amount="2500.00", year=2026)
+
+    class _Partner(Tax1099FilingAdapter):
+        async def submit_batch(self, *, tax_year, forms, idempotency_key):
+            reply = {
+                "confirmation_number": "C-1",
+                "results": [
+                    {"external_id": str(a_id), "form_type": "1099-NEC", "status": "accepted"},
+                    {"status": "rejected", "error_code": "tin_invalid"},
+                ],
+            }
+            return self._result(reply, tax_year=tax_year, sent=len(forms))
+
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=_Partner({"api_key": "k"})):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            filed = await c.post("/api/tax/1099/file", json={"year": 2026})
+            report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+    assert filed.json()["status"] == "partial"
+    assert [f["unresolved_count"] for f in report["filings"]] == [1]
+    assert _report_row(report, b_id)["forms_unresolved"] == ["1099-NEC"]
+    assert _report_row(report, b_id)["forms_owed_after_filing"] == []
+    assert _report_row(report, a_id)["forms_unresolved"] == []
+
+
 async def test_a_partner_call_that_fails_leaves_no_filing_and_no_forms(realdb):
     from unittest.mock import patch
 

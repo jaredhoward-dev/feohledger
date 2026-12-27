@@ -31,6 +31,7 @@ from app.services.tax_1099_filed_state import (
     forms_sent,
     mark_report,
     partner_submission_key,
+    unresolved_count,
 )
 
 YEAR = 2025  # $600 on NEC-1 and MISC-1
@@ -473,3 +474,56 @@ def test_the_forms_sent_are_read_from_the_record():
         (str(a.vendor_id), FORM_MISC),
         (str(b.vendor_id), FORM_MISC),
     }
+
+
+_REJECTED = {"form_type": "", "accepted": False, "pending": False, "reason_code": "tin_invalid"}
+
+
+@pytest.mark.parametrize(
+    ("rejection", "owed", "unresolved"),
+    [
+        ("matched", (FORM_NEC,), ()),
+        ("unnamed", (), (FORM_NEC,)),
+        ("stranger", (), (FORM_NEC,)),
+        ("none", (), ()),
+    ],
+)
+def test_an_unanswered_form_stands_only_when_every_rejection_is_matched(
+    rejection, owed, unresolved
+):
+    """A is accepted. The other entry rejects B, or rejects a form it does not
+    name (`external_id` missing) or that was never sent, or is not there. B is
+    then owed, of unknown outcome, or taken as filed."""
+    a, b = _row(("NEC-1", "900.00")), _row(("NEC-1", "800.00"))
+    filing = _sent(a, b, status="partial", answers={a.vendor_id: {"accepted": True}})
+    vendor = {"matched": str(b.vendor_id), "unnamed": "", "stranger": str(uuid.uuid4())}
+    if rejection != "none":
+        filing.result["forms"].append({"vendor_id": vendor[rejection], **_REJECTED})
+
+    # B's figure moved: a difference is stated only for a form taken as filed.
+    b_now = _now(b, ("NEC-1", "850.00"))
+    report = Report1099(year=YEAR, generated_at=date(2026, 1, 31), rows=[a, b_now])
+    mark_report(report, filed_state_from_filings([filing]))
+    assert (b_now.forms_owed_after_filing, b_now.forms_unresolved) == (owed, unresolved)
+    assert bool(b_now.filed_amount_differences) is (rejection == "none")
+    assert b_now.to_dict()["forms_unresolved"] == list(unresolved)
+    assert (a.changed_since_filing, a.forms_unresolved) == (False, ())
+    assert unresolved_count(filing) == len(unresolved)
+
+
+def test_a_later_filing_that_stands_resolves_the_form():
+    a, b = _row(("NEC-1", "900.00")), _row(("NEC-1", "800.00"))
+    first = _sent(a, b, status="partial", answers={a.vendor_id: {"accepted": True}})
+    first.result["forms"].append({"vendor_id": "", **_REJECTED})
+    later = _sent(b, answers={b.vendor_id: {"accepted": True}})
+    state = filed_state_from_filings([first, later])
+    assert state.unresolved == frozenset()
+    assert changes_since_filing(b, state) == ((), ())
+
+
+def test_an_unnamed_rejection_leaves_nothing_open_when_every_form_was_answered():
+    a = _row(("NEC-1", "900.00"))
+    filing = _sent(a, answers={a.vendor_id: {"accepted": True}})
+    filing.result["forms"].append({"vendor_id": "", **_REJECTED})
+    assert unresolved_count(filing) == 0
+    assert unresolved_count(_sent(a, status="rejected")) == 0

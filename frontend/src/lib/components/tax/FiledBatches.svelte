@@ -102,6 +102,9 @@
 				{#if f.replaces_submitted_at}
 					<p>{m('tax.filings.replaces', { date: formatDate(f.replaces_submitted_at) })}</p>
 				{/if}
+				{#if f.unresolved_count}
+					<p class="failed">{m('tax.filings.unresolved', { n: f.unresolved_count })}</p>
+				{/if}
 				{#if f.amounts_kept === 'form_totals'}
 					<p>{m('tax.filings.totalsOnly')}</p>
 				{:else if f.amounts_kept === 'incomplete'}

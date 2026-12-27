@@ -82,6 +82,12 @@ describe('FiledBatches', () => {
 		}
 	});
 
+	it('says a rejection named no form, only where forms are left open', () => {
+		const said = text([filing({ status: 'partial', unresolved_count: 2 })]);
+		expect(said).toContain('rejected a form without saying which. 2 forms may not');
+		expect(text([filing({ status: 'partial', unresolved_count: 0 })])).not.toContain('which');
+	});
+
 	it('shows a status this build does not know as it came', () => {
 		expect(text([filing({ status: 'transmitted' })])).toContain('transmitted');
 	});
