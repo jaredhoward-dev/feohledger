@@ -673,6 +673,7 @@ export const messages = {
 	'refusal.adminPasswordResetSelf': "ここでは自分のパスワードをリセットできません。プロフィールから変更してください。",
 	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
 	'refusal.punchoutNotPunchout': "このカタログはパンチアウトカタログではありません。",
+	'refusal.punchoutCatalogInactive': "このカタログは無効のため、新しいパンチアウトを開始できません。管理者または AP マネージャーが再び有効にできます。",
 	'refusal.punchoutNoUrl': "このパンチアウトカタログには、使用できるサプライヤー URL がありません。",
 	'refusal.punchoutNotConfigured': "このワークスペースではパンチアウトが設定されていません。サプライヤーの共有シークレットがありません。",
 	'refusal.punchoutProviderUnavailable': "このワークスペースに設定されたパンチアウトプロバイダーは利用できません。",
@@ -685,6 +686,9 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "サプライヤーから送信されたカートを読み取れませんでした。カートをもう一度送信してください。再び発生する場合は、送信するカートの形式を確認するようサプライヤーに依頼してください。",
 	'refusal.punchoutCartNotReturned': "このパンチアウトには、変換できる返却済みのカートがありません。更新するか、新しいパンチアウトを開始してください。",
 	'refusal.punchoutSessionNotOpen': "このパンチアウトセッションはすでに終了しているため、破棄するものがありません。一覧を更新してください。",
+	'refusal.catalogHasPunchoutSessions': "このカタログからパンチアウトセッションが開始されており、記録として保持されるため、削除できません。新しいセッションを止めるには、カタログを開いて無効にしてください。",
+	'refusal.catalogItemsInUse': "購買依頼、発注書、または入荷記録がこのカタログの品目を参照しているため、削除できません。購入者への提案を止めるには、カタログを開いて無効にしてください。",
+	'refusal.catalogItemInUse': "購買依頼、発注書、または入荷記録がこの品目を参照しているため、削除できません。",
 	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
 	'refusal.punchoutTestNotSigned': "届いたカートに署名がありませんでした。取り決めた署名シークレットでカートに署名するよう、サプライヤーに依頼してください。",
 	'refusal.punchoutTestWrongSignature': "届いたカートの署名が正しくありません。取り決めた署名シークレットを使用しているか、送信する内容そのものに署名しているかを確認するよう、サプライヤーに依頼してください。",

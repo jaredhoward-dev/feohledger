@@ -71,7 +71,15 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: "Punch-out works only with suppliers your organization has set up for it. An admin can check a supplier before anyone shops there: under {ui:catalogs.punchout.test.heading}, in the same panel, a test shows whether the supplier's cart comes back correctly signed."
+				text: "If you no longer want a session, select {ui:catalogs.punchout.resume.discard} beside it and confirm. A discarded session can't be reopened, and if its cart had come back, the cart goes with it."
+			},
+			{
+				type: 'p',
+				text: "A session with no cart is closed automatically about a day after you started it, and leaves the list. If you still had it open in the panel, selecting {ui:catalogs.punchout.refresh} shows it as {ui:catalogs.punchout.status.expired}. A cart sent from an expired or discarded session is not accepted, so select {ui:catalogs.punchout.start} and shop again. A cart that has already come back never expires."
+			},
+			{
+				type: 'p',
+				text: "Punch-out works only with suppliers your organization has set up for it. An admin can check a supplier before anyone shops there: under {ui:catalogs.punchout.test.heading}, in the same panel, a test shows whether the supplier's cart comes back correctly signed. A catalog someone has punched out from can't be deleted, because its sessions are kept as a record. To stop new ones, an admin or AP manager opens the catalog and clears {ui:catalogs.modal.field.active}."
 			},
 			{
 				type: 'note',

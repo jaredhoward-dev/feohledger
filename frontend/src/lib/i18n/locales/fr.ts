@@ -2236,6 +2236,7 @@ export const messages = {
 	'catalogs.punchout.starting': 'Démarrage…',
 	'catalogs.punchout.start': 'Démarrer le punch-out',
 	'catalogs.punchout.noRole': 'Votre rôle ne peut pas démarrer de session punch-out.',
+	'catalogs.punchout.inactive': 'Ce catalogue est inactif : aucun nouveau punch-out ne peut y être démarré.',
 	'catalogs.punchout.status': 'Statut',
 	'catalogs.punchout.status.pending': 'En attente du panier',
 	'catalogs.punchout.status.returned': 'Panier reçu',

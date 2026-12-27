@@ -23,9 +23,10 @@ endpoint, and the buyer converts the returned cart into a requisition. See
 import logging
 import uuid
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -46,6 +47,9 @@ from app.api.refusals import (
     PUNCHOUT_TEST_SECRET_NOT_SET,
     PUNCHOUT_TEST_TOO_LARGE,
     PUNCHOUT_TEST_WRONG_SIGNATURE,
+    catalog_has_punchout_sessions_detail,
+    catalog_item_in_use_detail,
+    catalog_items_in_use_detail,
     punchout_cart_refusal_detail,
     punchout_session_not_open_detail,
     punchout_start_refusal_detail,
@@ -59,9 +63,12 @@ from app.models.procurement import (
     Catalog,
     CatalogItem,
     CatalogType,
+    GRLineItem,
+    POLineItem,
     PunchoutSession,
     PunchoutSessionStatus,
     PurchaseRequisition,
+    RequisitionLineItem,
     RequisitionStatus,
 )
 from app.models.user import User
@@ -222,7 +229,11 @@ def _to_response(
 
 
 async def _get_catalog_or_404(
-    db: AsyncSession, catalog_id: uuid.UUID, entity_id: uuid.UUID | None
+    db: AsyncSession,
+    catalog_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    lock: Literal["keep", "delete"] | None = None,
 ) -> Catalog:
     """Resolve one catalog within the caller's selected entity, or 404.
 
@@ -233,18 +244,21 @@ async def _get_catalog_or_404(
     (the ``api/purchase_orders._get_scoped_po`` shape), so the route can't
     enumerate a sibling's catalogs; the consolidated view (``entity_id is
     None``) reaches every row.
+
+    ``lock="delete"`` holds the row against everyone; ``"keep"`` is for a caller
+    about to add a row that names the catalog. It is the lock that row's foreign
+    key takes anyway, taken early: a delete that got there first is this 404
+    and not a failed insert, and an edit is not held up (decisions §999).
     """
-    catalog = (
-        await db.execute(
-            apply_entity_scope(
-                select(Catalog)
-                .where(Catalog.id == catalog_id)
-                .options(selectinload(Catalog.items)),
-                Catalog,
-                entity_id,
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = apply_entity_scope(
+        select(Catalog).where(Catalog.id == catalog_id).options(selectinload(Catalog.items)),
+        Catalog,
+        entity_id,
+    )
+    if lock is not None:
+        keep = lock == "keep"
+        stmt = stmt.with_for_update(of=Catalog, read=keep, key_share=keep)
+    catalog = (await db.execute(stmt)).scalar_one_or_none()
     if not catalog:
         raise HTTPException(status_code=404, detail="Catalog not found")
     return catalog
@@ -265,6 +279,30 @@ async def _get_item_or_404(
     if not item:
         raise HTTPException(status_code=404, detail="Catalog item not found")
     return item
+
+
+async def _items_in_use(db: AsyncSession, which: ColumnElement[bool]) -> bool:
+    """Lock the matching items, then say whether a requisition, purchase-order or
+    goods-receipt line names one. Locked first, so a line being added is either
+    seen here or finds the item gone."""
+    ids = (
+        (
+            await db.execute(
+                select(CatalogItem.id).where(which).order_by(CatalogItem.id).with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not ids:
+        return False
+    used = or_(
+        *(
+            exists().where(line.catalog_item_id.in_(ids))
+            for line in (RequisitionLineItem, POLineItem, GRLineItem)
+        )
+    )
+    return bool((await db.execute(select(used))).scalar())
 
 
 async def _resolve_vendor_id(
@@ -507,8 +545,8 @@ async def _start_session(
     test: bool = False,
 ) -> PunchoutSession:
     """Start and commit a session: a buyer's, or an administrator's ``test``
-    (decisions §991), which is refused for exactly the same reasons."""
-    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
+    (decisions §991), refused for the same reasons but for an inactive catalog."""
+    catalog = await _get_catalog_or_404(db, catalog_id, entity_id, lock="keep")
 
     # The org's punchout settings select the adapter. Tenant slug for the return
     # URL comes from the resolved org (never a client header).
@@ -532,7 +570,7 @@ async def _start_session(
             test=test,
         )
     except PunchoutError as exc:
-        # A coded refusal from the PII-free code (catalog_not_punchout /
+        # A coded refusal from the PII-free code (catalog_not_punchout / catalog_inactive /
         # no_punchout_url / punchout_not_configured / the secret's host binding,
         # decisions §895); never a secret, host or URL.
         raise HTTPException(status_code=422, detail=punchout_start_refusal_detail(exc.code))
@@ -571,9 +609,9 @@ async def start_punchout(
     Builds a PunchOutSetupRequest via the org's configured adapter, persists a
     ``pending`` :class:`PunchoutSession` keyed by a fresh BuyerCookie, and returns
     the supplier start-page URL the buyer's browser visits. A non-punch-out
-    catalog (or one with no URL, or an unconfigured real adapter) is a 422 with a
-    PII-free code. Buyers (admin/ap_manager/ap_clerk) may start — punch-out is
-    shopping, not config."""
+    catalog (or an inactive one, one with no URL, or an unconfigured real
+    adapter) is a 422 with a PII-free code. Buyers (admin/ap_manager/ap_clerk)
+    may start — punch-out is shopping, not config."""
     session = await _start_session(
         db,
         ctrl_db,
@@ -968,7 +1006,13 @@ async def update_item(
     return _item_to_response(fresh)
 
 
-@router.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/items/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such item.", 409: "A requisition, purchase order or receipt line names it."}
+    ),
+)
 async def delete_item(
     item_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -977,6 +1021,8 @@ async def delete_item(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
     item = await _get_item_or_404(db, item_id, entity_id)
+    if await _items_in_use(db, CatalogItem.id == item.id):
+        raise HTTPException(status_code=409, detail=catalog_item_in_use_detail())
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
@@ -1061,7 +1107,16 @@ async def update_catalog(
     return _to_response(fresh, with_items=True, vendor_name=await _vendor_name(db, fresh.vendor_id))
 
 
-@router.delete("/{catalog_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{catalog_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such catalog.",
+            409: "Punch-out sessions were started from it, or a purchase document names an item.",
+        }
+    ),
+)
 async def delete_catalog(
     catalog_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1069,7 +1124,20 @@ async def delete_catalog(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
+    """Delete a catalog nothing was bought through (decisions §999).
+
+    A buyer's punch-out session is the record behind its audit rows and its
+    requisition, and a requisition, purchase-order or receipt line keeps the item
+    it came from, so either is a 409 that offers Inactive. Both are asked of the
+    whole workspace, not the caller's entity: the row is kept whoever made it.
+    The catalog is locked first, so a session being started is either seen here
+    or finds the catalog gone."""
+    catalog = await _get_catalog_or_404(db, catalog_id, entity_id, lock="delete")
+    shopped = exists().where(PunchoutSession.catalog_id == catalog.id, ~is_test_clause())
+    if (await db.execute(select(shopped))).scalar():
+        raise HTTPException(status_code=409, detail=catalog_has_punchout_sessions_detail())
+    if await _items_in_use(db, CatalogItem.catalog_id == catalog.id):
+        raise HTTPException(status_code=409, detail=catalog_items_in_use_detail())
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
@@ -1125,7 +1193,7 @@ async def create_item(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
+    catalog = await _get_catalog_or_404(db, catalog_id, entity_id, lock="keep")
     vendor_uuid = await _resolve_vendor_id(db, body.vendor_id, org_id, catalog.entity_id)
     gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, catalog.entity_id)
 

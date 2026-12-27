@@ -2201,6 +2201,7 @@ export const messages = {
 	'catalogs.punchout.starting': '開始中…',
 	'catalogs.punchout.start': 'パンチアウトを開始',
 	'catalogs.punchout.noRole': 'あなたのロールではパンチアウトセッションを開始できません。',
+	'catalogs.punchout.inactive': 'このカタログは無効のため、新しいパンチアウトを開始できません。',
 	'catalogs.punchout.status': 'ステータス',
 	'catalogs.punchout.status.pending': 'カート待ち',
 	'catalogs.punchout.status.returned': 'カート受領',

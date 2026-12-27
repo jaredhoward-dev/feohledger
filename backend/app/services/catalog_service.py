@@ -309,10 +309,14 @@ def start_punchout_session(
 
     ``test`` starts an administrator's test of the supplier's returns (decisions
     §991): the same setup, checks and secret-host binding, under a BuyerCookie
-    that marks the session as one no buyer route will show or convert.
+    that marks the session as one no buyer route will show or convert. A test
+    may run on an inactive catalog, so a supplier can be checked before buyers
+    are let in; a buyer's session may not (decisions §999).
     """
     if catalog.catalog_type != CatalogType.punchout:
         raise PunchoutError("catalog_not_punchout")
+    if not catalog.is_active and not test:
+        raise PunchoutError("catalog_inactive")
     # A row saved before the schema accepted only http(s) can still hold any
     # scheme; it is no usable URL, and the shared secret is never sent to it.
     if not catalog.punchout_url or not looks_like_http_url(catalog.punchout_url):

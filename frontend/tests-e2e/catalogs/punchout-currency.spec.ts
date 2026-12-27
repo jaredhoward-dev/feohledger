@@ -278,6 +278,25 @@ test('a resumed session that has waited says so on opening', async ({ page }) =>
 	);
 });
 
+test('a session that expired in the panel says so and offers a new start', async ({ page }) => {
+	let current: PunchoutSession = pending;
+	const modal = await startPunchout(page, () => current);
+	const refresh = modal.getByRole('button', { name: en['catalogs.punchout.refresh'] });
+	await expect(refresh).toBeVisible();
+
+	current = { ...pending, status: 'expired' };
+	await refresh.click();
+	await expect(modal.getByTestId('punchout-session-closed')).toHaveText(
+		en['catalogs.punchout.sessionClosed']
+	);
+	await expect(refresh).toHaveCount(0);
+
+	current = pending;
+	await modal.getByRole('button', { name: en['catalogs.punchout.start'] }).click();
+	await expect(refresh).toBeVisible();
+	await expect(modal.getByTestId('punchout-session-closed')).toHaveCount(0);
+});
+
 test('a pending punch-out session shows no currency; a returned cart shows its own', async ({
 	page
 }) => {

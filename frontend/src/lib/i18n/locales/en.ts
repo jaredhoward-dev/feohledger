@@ -2384,6 +2384,7 @@ export const en = {
 	'catalogs.punchout.starting': 'Starting…',
 	'catalogs.punchout.start': 'Start punch-out',
 	'catalogs.punchout.noRole': "Your role can't start a punch-out session.",
+	'catalogs.punchout.inactive': 'This catalog is inactive, so no new punch-out can be started from it.',
 	'catalogs.punchout.status': 'Status',
 
 	// Punch-out session status labels (#lib/types/catalog.ts)

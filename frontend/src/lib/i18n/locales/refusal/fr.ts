@@ -673,6 +673,7 @@ export const messages = {
 	'refusal.adminPasswordResetSelf': "Vous ne pouvez pas réinitialiser votre propre mot de passe ici. Modifiez-le plutôt depuis votre profil.",
 	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
 	'refusal.punchoutNotPunchout': "Ce catalogue n’est pas un catalogue punch-out.",
+	'refusal.punchoutCatalogInactive': "Ce catalogue est inactif ; il n’est donc pas possible d’y démarrer un nouveau punch-out. Un administrateur ou un responsable comptes fournisseurs peut le réactiver.",
 	'refusal.punchoutNoUrl': "Ce catalogue punch-out n’a pas d’URL fournisseur utilisable.",
 	'refusal.punchoutNotConfigured': "Le punch-out n’est pas configuré pour cet espace de travail : le secret partagé du fournisseur est manquant.",
 	'refusal.punchoutProviderUnavailable': "Le prestataire punch-out défini pour cet espace de travail n’est pas disponible.",
@@ -685,6 +686,9 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "Le fournisseur a envoyé un panier illisible. Renvoyez le panier. Si cela se reproduit, demandez au fournisseur de vérifier le format des paniers qu’il envoie.",
 	'refusal.punchoutCartNotReturned': "Ce punch-out n’a aucun panier retourné à convertir. Actualisez-le ou démarrez un nouveau punch-out.",
 	'refusal.punchoutSessionNotOpen': "Cette session punch-out est déjà fermée : il n’y a rien à abandonner. Actualisez la liste.",
+	'refusal.catalogHasPunchoutSessions': "Ce catalogue ne peut pas être supprimé, car des sessions punch-out ont été démarrées à partir de celui-ci et sont conservées comme trace. Pour empêcher d’en démarrer de nouvelles, ouvrez le catalogue et rendez-le inactif.",
+	'refusal.catalogItemsInUse': "Ce catalogue ne peut pas être supprimé, car une demande d’achat, un bon de commande ou une réception de marchandises fait référence à l’un de ses articles. Pour ne plus le proposer aux acheteurs, ouvrez le catalogue et rendez-le inactif.",
+	'refusal.catalogItemInUse': "Cet article ne peut pas être retiré, car une demande d’achat, un bon de commande ou une réception de marchandises y fait référence.",
 	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
 	'refusal.punchoutTestNotSigned': "Le retour ne portait pas de signature. Demandez au fournisseur de signer les paniers qu’il envoie avec le secret de signature convenu.",
 	'refusal.punchoutTestWrongSignature': "La signature du retour est incorrecte. Demandez au fournisseur de vérifier qu’il utilise le secret de signature convenu et qu’il signe exactement le contenu qu’il envoie.",

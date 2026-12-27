@@ -40,6 +40,9 @@
 
 	// Buyers (admin / ap_manager / ap_clerk) may start + convert; cfo is read-only.
 	const canAct = $derived(auth.hasAnyRole('admin', 'ap_manager', 'ap_clerk'));
+	// The API refuses a new session on an inactive catalog; one already open is
+	// still finished here (decisions §999).
+	const canStart = $derived(canAct && catalog.is_active);
 
 	let session = $state<PunchoutSession | null>(null);
 	let starting = $state(false);
@@ -135,7 +138,8 @@
 	const returned = $derived(session?.status === 'returned');
 	const converted = $derived(session?.status === 'converted');
 	// Discarded or expired (decisions §970): the return route drops a cart sent
-	// from it, so the panel stops offering the supplier link and Refresh.
+	// from it, so the panel says so and offers a new start where the supplier
+	// link and Refresh were (§999).
 	const closed = $derived(session?.status === 'cancelled' || session?.status === 'expired');
 
 	async function start() {
@@ -143,7 +147,12 @@
 		try {
 			const res = await startPunchout(catalog.id);
 			// Pull the full session so the modal can render the cart once it returns.
-			session = await getPunchoutSession(res.session_id);
+			const fresh = await getPunchoutSession(res.session_id);
+			// A read of the session this one replaces must not land on it, and the
+			// one timed re-read is owed to the new session too.
+			reads.supersedeInFlight();
+			rechecked = false;
+			session = fresh;
 			// Open the supplier start page in a new tab — the buyer shops there.
 			const url = supplierPageUrl(res.start_url);
 			if (url) window.open(url, '_blank', 'noopener');
@@ -195,6 +204,12 @@
 	}
 </script>
 
+{#snippet startButton()}
+	<button class="btn-primary" onclick={start} disabled={starting || openingId !== null}>
+		{starting ? m('catalogs.punchout.starting') : m('catalogs.punchout.start')}
+	</button>
+{/snippet}
+
 <Modal open ariaLabel={m('catalogs.punchout.aria')} title={m('catalogs.punchout.title', { name: catalog.name })} width="md" {onclose}>
 	<div class="punchout-body">
 		{#if !session}
@@ -202,12 +217,12 @@
 				{m('catalogs.punchout.intro')}
 				<HelpTip term="punch-out" />
 			</p>
-			{#if canAct}
-				<button class="btn-primary" onclick={start} disabled={starting || openingId !== null}>
-					{starting ? m('catalogs.punchout.starting') : m('catalogs.punchout.start')}
-				</button>
+			{#if canStart}
+				{@render startButton()}
 			{:else}
-				<p class="muted">{m('catalogs.punchout.noRole')}</p>
+				<p class="muted" data-testid="punchout-cannot-start">
+					{canAct ? m('catalogs.punchout.inactive') : m('catalogs.punchout.noRole')}
+				</p>
 			{/if}
 			{#if openSessionsFailed}
 				<LoadError
@@ -246,17 +261,18 @@
 						{m('catalogs.punchout.cartNotArrived')}
 					</p>
 				{/if}
+				{#if closed}
+					<p class="session-closed" data-testid="punchout-session-closed">
+						{canAct && !catalog.is_active
+							? m('catalogs.punchout.inactive')
+							: m('catalogs.punchout.sessionClosed')}
+					</p>
+				{/if}
 			</div>
 
 			{#if session.cart_refusal}
 				<p class="cart-refusal" role="alert" data-testid="punchout-cart-refusal">
 					{refusalText(session.cart_refusal, m)}
-				</p>
-			{/if}
-
-			{#if closed}
-				<p class="muted" data-testid="punchout-session-closed">
-					{m('catalogs.punchout.sessionClosed')}
 				</p>
 			{/if}
 
@@ -271,6 +287,8 @@
 				<button class="btn-secondary" onclick={refresh} disabled={refreshing}>
 					{refreshing ? m('catalogs.punchout.checking') : m('catalogs.punchout.refresh')}
 				</button>
+			{:else if closed && canStart}
+				{@render startButton()}
 			{/if}
 
 			{#if (returned || converted) && session.cart_items.length > 0}
@@ -338,7 +356,8 @@
 		font-size: 0.86rem;
 		color: var(--danger);
 	}
-	.cart-overdue {
+	.cart-overdue,
+	.session-closed {
 		margin: 12px 0 0;
 		font-size: 0.86rem;
 		color: var(--text);

@@ -1977,6 +1977,7 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/refusals.py` PUNCHOUT_START_MESSAGES, decisions §895). No params: neither
 	// host refusal names the host or the URL.
 	catalog_not_punchout: fixed('refusal.punchoutNotPunchout'),
+	catalog_inactive: fixed('refusal.punchoutCatalogInactive'),
 	no_punchout_url: fixed('refusal.punchoutNoUrl'),
 	punchout_not_configured: fixed('refusal.punchoutNotConfigured'),
 	punchout_provider_not_configured: fixed('refusal.punchoutProviderUnavailable'),
@@ -1992,6 +1993,10 @@ const BUILDERS: Record<string, Builder> = {
 	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
 	// A discard of a session already converted or expired (decisions §970).
 	punchout_session_not_open: fixed('refusal.punchoutSessionNotOpen'),
+	// A catalog or item another record was made from can't be deleted (decisions §999).
+	catalog_has_punchout_sessions: fixed('refusal.catalogHasPunchoutSessions'),
+	catalog_items_in_use: fixed('refusal.catalogItemsInUse'),
+	catalog_item_in_use: fixed('refusal.catalogItemInUse'),
 	// What was wrong with the return an administrator's test got
 	// (PUNCHOUT_TEST_MESSAGES, decisions §991).
 	punchout_test_not_signed: fixed('refusal.punchoutTestNotSigned'),

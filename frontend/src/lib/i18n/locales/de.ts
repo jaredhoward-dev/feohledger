@@ -2235,6 +2235,7 @@ export const messages = {
 	'catalogs.punchout.starting': 'Wird gestartet…',
 	'catalogs.punchout.start': 'Punch-out starten',
 	'catalogs.punchout.noRole': 'Ihre Rolle kann keine Punch-out-Sitzung starten.',
+	'catalogs.punchout.inactive': 'Dieser Katalog ist inaktiv, daher kann daraus kein neuer Punch-out gestartet werden.',
 	'catalogs.punchout.status': 'Status',
 	'catalogs.punchout.status.pending': 'Warenkorb ausstehend',
 	'catalogs.punchout.status.returned': 'Warenkorb übermittelt',

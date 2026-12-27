@@ -673,6 +673,7 @@ export const messages = {
 	'refusal.adminPasswordResetSelf': "Ihr eigenes Passwort können Sie hier nicht zurücksetzen. Ändern Sie es stattdessen in Ihrem Profil.",
 	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
 	'refusal.punchoutNotPunchout': "Dieser Katalog ist kein Punch-out-Katalog.",
+	'refusal.punchoutCatalogInactive': "Dieser Katalog ist inaktiv, daher kann daraus kein neuer Punch-out gestartet werden. Ein Administrator oder AP-Manager kann ihn wieder aktivieren.",
 	'refusal.punchoutNoUrl': "Dieser Punch-out-Katalog hat keine verwendbare Lieferanten-URL.",
 	'refusal.punchoutNotConfigured': "Punch-out ist für diesen Arbeitsbereich nicht eingerichtet: Das gemeinsame Geheimnis des Lieferanten fehlt.",
 	'refusal.punchoutProviderUnavailable': "Der für diesen Arbeitsbereich eingestellte Punch-out-Anbieter ist nicht verfügbar.",
@@ -685,6 +686,9 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "Der Lieferant hat einen Warenkorb gesendet, der nicht gelesen werden konnte. Senden Sie den Warenkorb erneut. Falls das wieder passiert, bitten Sie den Lieferanten, das Format seiner Warenkörbe zu prüfen.",
 	'refusal.punchoutCartNotReturned': "Für diesen Punch-out liegt kein übermittelter Warenkorb zum Umwandeln vor. Aktualisieren Sie ihn, oder starten Sie einen neuen Punch-out.",
 	'refusal.punchoutSessionNotOpen': "Diese Punch-out-Sitzung ist bereits geschlossen, es gibt also nichts zu verwerfen. Aktualisieren Sie die Liste.",
+	'refusal.catalogHasPunchoutSessions': "Dieser Katalog kann nicht gelöscht werden, weil daraus Punch-out-Sitzungen gestartet wurden, die als Nachweis aufbewahrt werden. Um neue zu verhindern, öffnen Sie den Katalog und setzen Sie ihn stattdessen auf inaktiv.",
+	'refusal.catalogItemsInUse': "Dieser Katalog kann nicht gelöscht werden, weil eine Bestellanforderung, eine Bestellung oder ein Wareneingang auf einen seiner Artikel verweist. Um ihn Einkäufern nicht mehr vorzuschlagen, öffnen Sie den Katalog und setzen Sie ihn stattdessen auf inaktiv.",
+	'refusal.catalogItemInUse': "Dieser Artikel kann nicht entfernt werden, weil eine Bestellanforderung, eine Bestellung oder ein Wareneingang darauf verweist.",
 	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
 	'refusal.punchoutTestNotSigned': "Die Rücksendung hatte keine Signatur. Bitten Sie den Lieferanten, seine Warenkörbe mit dem vereinbarten Signaturgeheimnis zu signieren.",
 	'refusal.punchoutTestWrongSignature': "Die Signatur der Rücksendung ist falsch. Bitten Sie den Lieferanten zu prüfen, ob er das vereinbarte Signaturgeheimnis verwendet und genau den Inhalt signiert, den er sendet.",
