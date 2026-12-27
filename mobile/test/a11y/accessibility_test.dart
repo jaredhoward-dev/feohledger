@@ -127,7 +127,7 @@ ApException _exception() => ApException(
     );
 
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
-      jsonEncode({'invoices': items}),
+      jsonEncode({'items': items, 'total': items.length}),
       200,
       headers: {'content-type': 'application/json'},
     );

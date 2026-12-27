@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 
+import 'package:feohledger_mobile/utils/currency_symbols.dart';
 import 'package:feohledger_mobile/utils/format_locale.dart';
 
 /// Money formatting for the whole app.
@@ -103,9 +104,11 @@ String formatMoneyCompact(
     return NumberFormat.compact(locale: locale ?? activeFormatLocale)
         .format(amount);
   }
-  return NumberFormat.compactSimpleCurrency(
-    locale: locale ?? activeFormatLocale,
+  final tag = locale ?? activeFormatLocale;
+  return NumberFormat.compactCurrency(
+    locale: tag,
     name: code,
+    symbol: _spacedSymbol(code, tag),
   ).format(amount);
 }
 
@@ -137,14 +140,32 @@ String formatMoneyString(
   return _currencyFormat(code, locale).format(n);
 }
 
-/// `simpleCurrency` rather than `currency`: it resolves the short symbol for
-/// the code (`€`, `¥`, `R`) and — the part a hand-rolled formatter gets wrong
-/// — the currency's own minor-unit count, so JPY renders `¥1,235` with no
-/// decimal places while USD renders `$1,234.56`. An unlisted code degrades to
-/// itself as the symbol (`XYZ1,234.56`), which still names what the figure is
-/// in.
-NumberFormat _currencyFormat(String code, String? locale) =>
-    NumberFormat.simpleCurrency(locale: locale ?? activeFormatLocale, name: code);
+/// The symbol comes from `utils/currency_symbols.dart`, never from `intl`'s
+/// `simpleCurrency`, whose one table writes `$` for CAD, AUD and USD alike.
+/// `name` still carries the code, which is what gives the currency its own
+/// minor-unit count: JPY renders `¥1,235` with no decimal places while USD
+/// renders `$1,234.56`.
+NumberFormat _currencyFormat(String code, String? locale) {
+  final tag = locale ?? activeFormatLocale;
+  return NumberFormat.currency(
+    locale: tag,
+    name: code,
+    symbol: _spacedSymbol(code, tag),
+  );
+}
+
+final _endsInSign = RegExp(r'\p{S}$', unicode: true);
+
+/// The symbol, with the no-break space CLDR puts between a symbol ending in a
+/// letter and the digits after it (`SEK 1,234.50`, but `CA$1,234.50`). `intl`
+/// does not add it. Only a pattern that sets the two side by side needs it:
+/// the others (`1.234,50 €`, `R$ 1.234,50`) carry their own space.
+String _spacedSymbol(String code, String? locale) {
+  final symbol = currencySymbolFor(code, locale);
+  final pattern = NumberFormat.decimalPattern(locale).symbols.CURRENCY_PATTERN;
+  final touches = pattern.startsWith('\u00a4#');
+  return touches && !_endsInSign.hasMatch(symbol) ? '$symbol\u00a0' : symbol;
+}
 
 /// A `double` carries 15 decimal significant digits losslessly. Past that a
 /// money string cannot be formatted without changing it.

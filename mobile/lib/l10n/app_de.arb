@@ -808,7 +808,6 @@
   "adaptiveAnomaliesEmpty": "Nichts in Prüfung liegt außerhalb des üblichen Musters seines Lieferanten.",
   "adaptiveAnomaliesError": "Der Auffälligkeitsscan konnte nicht geladen werden.",
   "adaptiveAnomaliesScanned": "{count, plural, one {{count} Rechnung in Prüfung untersucht.} other {{count} Rechnungen in Prüfung untersucht.}}",
-  "adaptiveAnomaliesAmount": "{amount} {currency}",
   "adaptiveAnomaliesInsufficient": "Für diesen Lieferanten liegt noch zu wenig Historie vor.",
   "invoiceWarningMissingVendorName": "Lieferantenname fehlt",
   "invoiceWarningMissingInvoiceNumber": "Rechnungsnummer fehlt",

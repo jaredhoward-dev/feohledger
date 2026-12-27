@@ -513,6 +513,10 @@ level, so every figure on them read as dollars whatever the row or the org said
 — on the two detail screens, directly above a `Currency` row printing the real
 code.
 
+The symbol names the currency as the web does (`CA$`, `$CA`, `SEK`), from
+`lib/utils/currency_symbols.dart`; never `NumberFormat.simpleCurrency`, which
+writes `$` for every dollar (decisions §989).
+
 Where a call site gets the currency, in order — **take the most specific one
 that exists and never reach past it**:
 

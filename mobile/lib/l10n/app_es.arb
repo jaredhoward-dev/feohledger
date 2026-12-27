@@ -808,7 +808,6 @@
   "adaptiveAnomaliesEmpty": "Nada en revisión se sale del patrón normal de su proveedor.",
   "adaptiveAnomaliesError": "No se pudo cargar el análisis de anomalías.",
   "adaptiveAnomaliesScanned": "{count, plural, one {{count} factura en revisión analizada.} other {{count} facturas en revisión analizadas.}}",
-  "adaptiveAnomaliesAmount": "{amount} {currency}",
   "adaptiveAnomaliesInsufficient": "Todavía no hay suficiente historial para este proveedor.",
   "invoiceWarningMissingVendorName": "Falta el nombre del proveedor",
   "invoiceWarningMissingInvoiceNumber": "Falta el número de factura",

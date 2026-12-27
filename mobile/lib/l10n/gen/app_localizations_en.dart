@@ -3240,11 +3240,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String adaptiveAnomaliesAmount(String amount, String currency) {
-    return '$amount $currency';
-  }
-
-  @override
   String get adaptiveAnomaliesInsufficient =>
       'Not enough history for this supplier yet.';
 

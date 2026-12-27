@@ -143,11 +143,31 @@ void main() {
       expect(result.total, 3);
     });
 
-    test('an older envelope without a total counts its own rows', () async {
+    test('a list under another name is an error, not a list', () async {
+      // It used to be read as the page, so a fixture (or a route) in the
+      // wrong shape passed.
       ApiClient().debugConfigure(
         client: MockClient(
           (req) async => json({
             'invoices': [
+              {'id': '1'},
+            ],
+            'total': 1,
+          }),
+        ),
+      );
+
+      await expectLater(
+        ApiClient().getPage('/things'),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('an envelope without a total counts its own rows', () async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => json({
+            'items': [
               {'id': '1'},
             ],
           }),

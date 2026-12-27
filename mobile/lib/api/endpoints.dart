@@ -1255,10 +1255,10 @@ class AdaptiveApi {
   static Future<List<WorkflowSuggestion>> suggestions({
     String status = 'open',
   }) async {
-    final items = await _api.getList('/adaptive/suggestions', {
-      'status': status,
-    });
-    return items
+    // Not `getList`: this route answers `{"suggestions": [...]}`, not the
+    // paged envelope.
+    final data = await _api.get('/adaptive/suggestions', {'status': status});
+    return (data['suggestions'] as List)
         .map((e) => WorkflowSuggestion.fromJson(e as Map<String, dynamic>))
         .toList();
   }

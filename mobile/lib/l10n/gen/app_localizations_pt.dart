@@ -3267,11 +3267,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String adaptiveAnomaliesAmount(String amount, String currency) {
-    return '$amount $currency';
-  }
-
-  @override
   String get adaptiveAnomaliesInsufficient =>
       'Ainda não há histórico suficiente para este fornecedor.';
 
@@ -9815,11 +9810,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       one: '$count fatura em revisão analisada.',
     );
     return '$_temp0';
-  }
-
-  @override
-  String adaptiveAnomaliesAmount(String amount, String currency) {
-    return '$amount $currency';
   }
 
   @override

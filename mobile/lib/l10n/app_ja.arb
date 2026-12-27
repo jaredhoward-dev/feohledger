@@ -1002,7 +1002,6 @@
   "adaptiveAnomaliesEmpty": "レビュー中で取引先の通常パターンから外れているものはありません。",
   "adaptiveAnomaliesError": "異常スキャンを読み込めませんでした。",
   "adaptiveAnomaliesScanned": "{count, plural, other {レビュー中の請求書 {count} 件をスキャンしました。}}",
-  "adaptiveAnomaliesAmount": "{amount} {currency}",
   "adaptiveAnomaliesInsufficient": "この取引先の履歴はまだ十分ではありません。",
   "invoiceWarningMissingVendorName": "仕入先名がありません",
   "invoiceWarningMissingInvoiceNumber": "請求書番号がありません",

@@ -176,7 +176,7 @@ MockClient _homeClient(
       final rows = wanted == null
           ? all
           : all.where((i) => i['status'] == wanted).toList();
-      return _json({'invoices': rows});
+      return _json({'items': rows, 'total': rows.length});
     }
     if (req.method == 'GET' && path == '/api/payments') {
       return _json({
