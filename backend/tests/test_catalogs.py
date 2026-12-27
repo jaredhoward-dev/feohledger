@@ -12,10 +12,21 @@ sequentially at the end.
 import uuid
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select, text
 
 from app.models.contract import Contract, ContractStatus, ContractType
-from app.models.procurement import Catalog, CatalogItem, CatalogType
+from app.models.procurement import (
+    Catalog,
+    CatalogItem,
+    CatalogType,
+    GoodsReceipt,
+    GRLineItem,
+    POLineItem,
+    PurchaseOrder,
+    PurchaseRequisition,
+    RequisitionLineItem,
+)
 from app.models.vendor import Vendor
 from app.models.workflow import AuditLog
 
@@ -230,6 +241,55 @@ async def test_delete_catalog_cascades_items(realdb):
             .all()
         )
         assert remaining == []
+
+
+def _bought(kind: str, org_id: uuid.UUID, item_id: uuid.UUID):
+    """A purchase document one of whose lines names the item."""
+    number = _uniq("DOC")
+    if kind == "requisition":
+        return PurchaseRequisition(
+            requisition_number=number,
+            title="Widgets",
+            requester_user_id=uuid.uuid4(),
+            organization_id=org_id,
+            line_items=[RequisitionLineItem(catalog_item_id=item_id)],
+        )
+    if kind == "purchase_order":
+        return PurchaseOrder(
+            po_number=number,
+            total=Decimal("10.00"),
+            organization_id=org_id,
+            line_items=[POLineItem(catalog_item_id=item_id)],
+        )
+    return GoodsReceipt(
+        gr_number=number,
+        organization_id=org_id,
+        line_items=[GRLineItem(catalog_item_id=item_id)],
+    )
+
+
+@pytest.mark.parametrize("kind", ["requisition", "purchase_order", "goods_receipt"])
+async def test_an_item_something_was_bought_with_is_not_deleted(realdb, kind):
+    """Alone or with its catalog: the line keeps what it was bought from
+    (decisions §999)."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        cid = (
+            await c.post("/api/catalogs", json={"name": _uniq("Used"), "catalog_type": "internal"})
+        ).json()["id"]
+        iid = (await c.post(f"/api/catalogs/{cid}/items", json={"name": "Widget"})).json()["id"]
+        async with realdb.sessionmaker("a")() as s:
+            s.add(_bought(kind, realdb.info("a").org_id, uuid.UUID(iid)))
+            await s.commit()
+
+        item = await c.delete(f"/api/catalogs/items/{iid}")
+        assert (item.status_code, item.json()["detail"]["code"]) == (409, "catalog_item_in_use")
+        whole = await c.delete(f"/api/catalogs/{cid}")
+        assert (whole.status_code, whole.json()["detail"]["code"]) == (409, "catalog_items_in_use")
+        assert (await c.get(f"/api/catalogs/{cid}")).json()["item_count"] == 1
+
+    async with realdb.sessionmaker("a")() as s:
+        actions = (await s.execute(select(AuditLog.action))).scalars().all()
+        assert not {"catalog.deleted", "catalog_item.deleted"} & set(actions)
 
 
 # ---------------------------------------------------------------------------

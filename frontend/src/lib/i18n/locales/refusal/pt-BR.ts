@@ -673,6 +673,7 @@ export const messages = {
 	'refusal.adminPasswordResetSelf': "Você não pode redefinir sua própria senha aqui. Altere-a pelo seu perfil.",
 	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
 	'refusal.punchoutNotPunchout': "Este catálogo não é um catálogo punch-out.",
+	'refusal.punchoutCatalogInactive': "Este catálogo está inativo, portanto não é possível iniciar um novo punch-out a partir dele. Um administrador ou gerente de contas a pagar pode reativá-lo.",
 	'refusal.punchoutNoUrl': "Este catálogo punch-out não tem uma URL de fornecedor utilizável.",
 	'refusal.punchoutNotConfigured': "O punch-out não está configurado para este espaço de trabalho: falta o segredo compartilhado do fornecedor.",
 	'refusal.punchoutProviderUnavailable': "O provedor de punch-out definido para este espaço de trabalho não está disponível.",
@@ -685,6 +686,9 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "O fornecedor enviou um carrinho que não pôde ser lido. Envie o carrinho novamente. Se acontecer de novo, peça ao fornecedor que verifique o formato dos carrinhos que envia.",
 	'refusal.punchoutCartNotReturned': "Este punch-out não tem um carrinho retornado para converter. Atualize-o ou inicie um novo punch-out.",
 	'refusal.punchoutSessionNotOpen': "Esta sessão punch-out já está fechada, então não há nada a descartar. Atualize a lista.",
+	'refusal.catalogHasPunchoutSessions': "Este catálogo não pode ser excluído porque sessões punch-out foram iniciadas a partir dele e são mantidas como registro. Para impedir novas sessões, abra o catálogo e torne-o inativo.",
+	'refusal.catalogItemsInUse': "Este catálogo não pode ser excluído porque uma requisição, um pedido de compra ou um recebimento de mercadorias faz referência a um dos itens dele. Para deixar de sugeri-lo aos compradores, abra o catálogo e torne-o inativo.",
+	'refusal.catalogItemInUse': "Este item não pode ser removido porque uma requisição, um pedido de compra ou um recebimento de mercadorias faz referência a ele.",
 	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
 	'refusal.punchoutTestNotSigned': "O retorno não tinha assinatura. Peça ao fornecedor que assine os carrinhos que envia com o segredo de assinatura combinado.",
 	'refusal.punchoutTestWrongSignature': "A assinatura do retorno está errada. Peça ao fornecedor que verifique se usa o segredo de assinatura combinado e se assina exatamente o conteúdo que envia.",

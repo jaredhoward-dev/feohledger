@@ -13,6 +13,7 @@ sequentially at the end.
 """
 
 import ast
+import asyncio
 import hashlib
 import hmac
 import json
@@ -22,7 +23,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, text, update
 
 from app.models.procurement import (
     Catalog,
@@ -2046,3 +2047,158 @@ def test_the_expiry_sweep_is_registered_on_by_default_and_never_sooner_than_an_h
     assert timedelta(hours=1) > CART_OVERDUE_AFTER
     with pytest.raises(ValidationError):
         Settings(punchout_session_expiry_hours=0)
+
+
+# ---------------------------------------------------------------------------
+# deleting a catalog that was shopped from, and Inactive instead (decisions §999)
+# ---------------------------------------------------------------------------
+
+
+async def _delete_catalog(realdb, cid: str, *, role: str = "ap_manager"):
+    async with realdb.client(key="a", role=role) as c:
+        return await c.delete(f"/api/catalogs/{cid}")
+
+
+async def _patch_catalog(realdb, cid: str, body: dict) -> None:
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (await c.patch(f"/api/catalogs/{cid}", json=body)).status_code == 200
+
+
+async def _deleted_rows(realdb, cid: str) -> int:
+    async with realdb.sessionmaker("a")() as s:
+        return (
+            await s.execute(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(AuditLog.action == "catalog.deleted", AuditLog.entity_id == uuid.UUID(cid))
+            )
+        ).scalar_one()
+
+
+@pytest.mark.parametrize("state", ["pending", "returned", "converted", "expired", "cancelled"])
+async def test_a_catalog_a_buyer_shopped_from_is_not_deleted(realdb, state):
+    """Whatever became of the session: it is the record behind its audit rows."""
+    cid = await _make_punchout_catalog(realdb)
+    sid = (await _start(realdb, cid))["session_id"]
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            update(PunchoutSession)
+            .where(PunchoutSession.id == uuid.UUID(sid))
+            .values(status=PunchoutSessionStatus(state))
+        )
+        await s.commit()
+
+    resp = await _delete_catalog(realdb, cid)
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "catalog_has_punchout_sessions"
+    assert "make it inactive instead" in detail["message"]
+    # Nothing was written, and the session is still there.
+    assert await _deleted_rows(realdb, cid) == 0
+    assert await _session_row(realdb, sid) is not None
+
+
+async def test_a_refused_delete_keeps_the_catalogs_tests(realdb):
+    cid = await _make_punchout_catalog(realdb)
+    await _start(realdb, cid)
+    async with realdb.client(key="a", role="admin") as c:
+        tested = (await c.post(f"/api/catalogs/{cid}/punchout/test")).json()["id"]
+    assert (await _delete_catalog(realdb, cid)).status_code == 409
+    assert await _session_row(realdb, tested) is not None
+
+
+async def test_a_punchout_catalog_nobody_shopped_from_is_deleted(realdb):
+    cid = await _make_punchout_catalog(realdb)
+    assert (await _delete_catalog(realdb, cid)).status_code == 204
+    assert await _deleted_rows(realdb, cid) == 1
+
+
+async def _until_blocked(mk) -> None:
+    """Return once Postgres reports a backend here waiting on a row lock."""
+    async with asyncio.timeout(10):
+        while True:
+            async with mk() as s:
+                waiting = await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'"
+                    )
+                )
+                if waiting.scalar_one():
+                    return
+            await asyncio.sleep(0.02)
+
+
+async def test_a_delete_waits_for_a_session_being_started_and_is_refused(realdb):
+    """The start has inserted its session and not committed: the delete can't see
+    the row yet, so it waits for it rather than failing on the foreign key."""
+    cid = await _make_punchout_catalog(realdb)
+    mk = realdb.sessionmaker("a")
+    async with mk() as starting:
+        starting.add(
+            PunchoutSession(
+                catalog_id=uuid.UUID(cid),
+                buyer_cookie=_uniq("poc_race"),
+                requested_by_user_id=uuid.uuid4(),
+                organization_id=realdb.info("a").org_id,
+            )
+        )
+        await starting.flush()
+        deleting = asyncio.create_task(_delete_catalog(realdb, cid))
+        await _until_blocked(mk)
+        await starting.commit()
+    resp = await deleting
+    assert (resp.status_code, resp.json()["detail"]["code"]) == (
+        409,
+        "catalog_has_punchout_sessions",
+    )
+
+
+@pytest.mark.parametrize("path", ["punchout/start", "punchout/test", "items"])
+async def test_what_a_delete_got_ahead_of_finds_no_catalog(realdb, path):
+    """The other order: the 404 of a catalog that is gone, not a failed insert."""
+    cid = await _make_punchout_catalog(realdb)
+    mk = realdb.sessionmaker("a")
+
+    async def add():
+        async with realdb.client(key="a", role="admin") as c:
+            body = {"name": "Widget"} if path == "items" else None
+            return await c.post(f"/api/catalogs/{cid}/{path}", json=body)
+
+    async with mk() as gone:
+        await gone.execute(delete(Catalog).where(Catalog.id == uuid.UUID(cid)))
+        adding = asyncio.create_task(add())
+        await _until_blocked(mk)
+        await gone.commit()
+    resp = await adding
+    assert (resp.status_code, resp.json()["detail"]) == (404, "Catalog not found")
+
+
+async def test_an_inactive_catalog_starts_no_session_but_finishes_an_open_one(realdb):
+    """Inactive is what a catalog that can't be deleted is offered, so it has to
+    stop new shopping. A cart already on its way is still taken and converted."""
+    slug = realdb.info("a").slug
+    cid = await _make_punchout_catalog(realdb)
+    started = await _start(realdb, cid)
+    await _patch_catalog(realdb, cid, {"is_active": False})
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        refused = await c.post(f"/api/catalogs/{cid}/punchout/start")
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "catalog_inactive"
+
+        cookie = started["buyer_cookie"]
+        await _post_cart(realdb, slug, cookie, _cart_envelope(buyer_cookie=cookie))
+        converted = await c.post(f"/api/catalogs/punchout/sessions/{started['session_id']}/convert")
+        assert converted.status_code == 200, converted.text
+
+    await _patch_catalog(realdb, cid, {"is_active": True})
+    await _start(realdb, cid)
+
+
+async def test_an_inactive_catalog_can_still_be_tested(realdb):
+    """So a supplier is checked before buyers are let in (decisions §991)."""
+    cid = await _make_punchout_catalog(realdb)
+    await _patch_catalog(realdb, cid, {"is_active": False})
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post(f"/api/catalogs/{cid}/punchout/test")).status_code == 200

@@ -604,6 +604,12 @@ PUNCHOUT_SECRET_HOST_UNBOUND = "punchout_secret_host_unbound"
 PUNCHOUT_SECRET_HOST_MISMATCH = "punchout_secret_host_mismatch"
 PUNCHOUT_START_MESSAGES: dict[str, str] = {
     "catalog_not_punchout": "This catalog is not a punch-out catalog.",
+    # Inactive is what a catalog that can't be deleted is offered, so it has to
+    # stop new shopping (decisions §999).
+    "catalog_inactive": (
+        "This catalog is inactive, so a new punch-out can't be started from it. An administrator "
+        "or AP manager can make it active again."
+    ),
     "no_punchout_url": "This punch-out catalog has no usable supplier URL.",
     "punchout_not_configured": (
         "Punch-out is not set up for this workspace: the supplier's shared secret is missing."
@@ -717,6 +723,40 @@ def punchout_session_not_open_detail() -> dict:
         PUNCHOUT_SESSION_NOT_OPEN,
         "This punch-out session is already closed, so there is nothing to discard. "
         "Refresh the list.",
+    )
+
+
+#: Why a catalog, or one of its items, can't be deleted (`DELETE
+#: /api/catalogs/{id}` and `/api/catalogs/items/{id}`, 409, decisions §999):
+#: another record was made from it and still names it. For a catalog the way
+#: forward is Inactive.
+CATALOG_HAS_PUNCHOUT_SESSIONS = "catalog_has_punchout_sessions"
+CATALOG_ITEMS_IN_USE = "catalog_items_in_use"
+CATALOG_ITEM_IN_USE = "catalog_item_in_use"
+
+
+def catalog_has_punchout_sessions_detail() -> dict:
+    return coded_refusal(
+        CATALOG_HAS_PUNCHOUT_SESSIONS,
+        "This catalog can't be deleted because punch-out sessions were started from it, and they "
+        "are kept as a record. To stop new ones, open the catalog and make it inactive instead.",
+    )
+
+
+def catalog_items_in_use_detail() -> dict:
+    return coded_refusal(
+        CATALOG_ITEMS_IN_USE,
+        "This catalog can't be deleted because a requisition, purchase order or goods receipt "
+        "refers to one of its items. To stop suggesting it to buyers, open the catalog and make "
+        "it inactive instead.",
+    )
+
+
+def catalog_item_in_use_detail() -> dict:
+    return coded_refusal(
+        CATALOG_ITEM_IN_USE,
+        "This item can't be removed because a requisition, purchase order or goods receipt "
+        "refers to it.",
     )
 
 

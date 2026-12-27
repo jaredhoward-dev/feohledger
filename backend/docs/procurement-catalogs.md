@@ -24,7 +24,7 @@ Two tables (already shipped in migration `0041_procurement`):
 | `catalog_type` | `internal` (holds `catalog_items`) or `punchout` (external supplier site) |
 | `vendor_id` | FK → `vendors` (nullable) — the owning supplier |
 | `punchout_url` | Punch-out site URL — the supplier hosted-catalog endpoint a buyer punches out to (see Punch-out below). http(s) only (`422` otherwise, the branding URLs' `looks_like_http_url` rule): the start URL built from it opens in the buyer's browser, and `PunchoutModal` also refuses to open anything but http(s), for a row stored before the check |
-| `is_active` | Inactive catalogs are excluded from guided buying |
+| `is_active` | Inactive catalogs are excluded from guided buying, and a buyer can't start a punch-out session on one (422 `catalog_inactive`, decisions §999). An open session is still finished, and an administrator can still test the supplier |
 | `is_preferred` | **Drives guided buying** — a preferred catalog's vendor is a preferred source |
 | `description` | Free-form |
 | `entity_id` | Subsidiary scope (`EntityMixin`) |
@@ -59,11 +59,11 @@ Every route is behind the auth dependency + `require_roles(...)` (gated by
 | `GET /catalogs/guided-buying` | Guided-buying suggestion (see below). Literal segment declared before `/{catalog_id}`. |
 | `GET /catalogs/{id}` | Catalog detail with items. |
 | `PATCH /catalogs/{id}` | Update catalog fields. |
-| `DELETE /catalogs/{id}` | Delete (items cascade). |
+| `DELETE /catalogs/{id}` | Delete (items cascade, and so do an administrator's punch-out tests). 409 when something was made from it (§ What can't be deleted). |
 | `GET /catalogs/{id}/items` | List a catalog's items (optional `is_active`). |
 | `POST /catalogs/{id}/items` | Add an item. |
 | `PATCH /catalogs/items/{item_id}` | Update an item. Literal `items` prefix declared before `/{catalog_id}`. |
-| `DELETE /catalogs/items/{item_id}` | Remove an item. |
+| `DELETE /catalogs/items/{item_id}` | Remove an item. 409 `catalog_item_in_use` when a purchase document names it. |
 
 Money serialises `Decimal` in (request) / `float` out (response), matching the
 expenses + contracts schemas. Optional `vendor_id` / `gl_account_id` are
@@ -91,6 +91,23 @@ on `PATCH` is not re-judged.
 The literal segments `guided-buying` and `items/{item_id}` are declared
 **before** the parametric `/{catalog_id}` route so they aren't captured as a
 `{catalog_id}` UUID (FastAPI matches in declaration order).
+
+### What can't be deleted
+
+Decisions §999. A row other records name is kept, and the 409 is a coded refusal
+stated in six locales. A refused delete writes nothing.
+
+| Code | Why |
+|---|---|
+| `catalog_has_punchout_sessions` | A buyer started a punch-out session on the catalog, whatever became of it: the session is the record behind its audit rows and its requisition. Offers Inactive. |
+| `catalog_items_in_use` | A requisition, purchase-order or goods-receipt line names one of the catalog's items. Offers Inactive. |
+| `catalog_item_in_use` | The same for one item, on `DELETE /catalogs/items/{item_id}`. |
+
+The question is asked of the whole workspace, not the caller's entity. The
+delete locks the catalog (then its items) before it asks, and a start, a test or
+a new item takes the foreign key's own lock on the catalog before it checks
+anything. So a delete racing a start either waits and is refused, or wins and
+the start is the ordinary 404.
 
 ## Guided buying
 
@@ -278,7 +295,7 @@ book the requisition, its approval cap and its budget draw in an invented one.
 
 | Endpoint | Auth | Notes |
 |----------|------|-------|
-| `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
+| `POST /catalogs/{id}/punchout/start` | admin / ap_manager / **ap_clerk** | Buyers shop, so a clerk may start. 422 coded refusal (`detail = {code, message, params}`, `api/refusals.punchout_start_refusal_detail`): `catalog_not_punchout` / `catalog_inactive` (decisions §999) / `no_punchout_url` / `punchout_not_configured` / `punchout_provider_not_configured` / `punchout_secret_host_unbound` / `punchout_secret_host_mismatch` (decisions §895) — fails closed. The web app states each in the reader's language (`frontend/src/lib/api/codedRefusals.ts`). |
 | `GET /catalogs/{id}/punchout/sessions` | admin / ap_manager / ap_clerk / cfo | The caller's **own** open (`pending` / `returned`) sessions on the catalog, as summaries: the panel's way back to a session it no longer holds (below, decisions §939). |
 | `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted, or `cart_overdue`: it has waited too long for one (below). `buyer_cookie`, and the `start_url` that carries it, are `null` for anyone but the buyer who started the session (decisions §991). |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
@@ -563,6 +580,11 @@ under. Two things close a session now, and each writes an audit row.
   this session and its cart?" for a returned one) with Discard and Keep, then
   the row leaves the list. A refusal is shown and the list is read again, since
   it means the list was stale.
+- **A session that closed while the panel held it.** Once a read answers
+  `expired` or `cancelled`, the panel says a cart sent from it is not accepted
+  (in the status line's live region, so it is announced) and offers Start where
+  Refresh was (decisions §999). The panel does not poll for it: an idle person
+  is signed out long before a session is a day old.
 
 ### Env vars
 
@@ -601,7 +623,7 @@ in-contract + item search), RBAC (clerk read-only / can't mutate; CFO can read
 guided buying), tenant isolation, and audit rows.
 
 `backend/tests/test_punchout.py` (realdb) — the punch-out round-trip: start
-(mock → start URL + pending session; non-punch-out / no-URL 422), the public
+(mock → start URL + pending session; non-punch-out / no-URL / inactive 422), the public
 secret-gated cart return (BuyerCookie + HMAC match stores the exact-`Decimal`
 cart; bad signature / unknown cookie / cookie mismatch → silent 204, no state
 change), convert (returned cart → requisition, exact total, idempotent + row-
@@ -619,3 +641,8 @@ or expired session dropped as `session_not_pending`, and the sweep (the age
 boundary, `returned` and `cancelled` left alone, the audit row, a second run,
 a backlog larger than one batch, the setting, one unreachable workspace). The
 row's side is `frontend/src/lib/components/modals/PunchoutResumeList.test.ts`.
+Deleting (decisions §999): a catalog with a session in any status is a 409 that
+writes nothing, both orders of a delete racing a start, and an inactive catalog;
+an item on a requisition, purchase-order or receipt line is in
+`tests/test_catalogs.py`. The panel's closed session is
+`frontend/src/lib/components/modals/PunchoutModal.test.ts`.

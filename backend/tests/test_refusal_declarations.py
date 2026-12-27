@@ -137,8 +137,6 @@ NEVER_SENT: dict[str, tuple[str, str]] = {
 BASELINE: dict[str, str] = {
     "DELETE /api/admin/roles/{role_id}": "404 409",
     "DELETE /api/admin/users/{user_id}": "404 409",
-    "DELETE /api/catalogs/items/{item_id}": "404",
-    "DELETE /api/catalogs/{catalog_id}": "404",
     "DELETE /api/invoices/{invoice_id}": "404 409",
     "DELETE /api/invoices/{invoice_id}/file": "404 409",
     "DELETE /api/partner/children/{child_id}": "404",

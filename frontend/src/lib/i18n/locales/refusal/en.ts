@@ -672,6 +672,7 @@ export const enRefusal = {
 	'refusal.adminPasswordResetSelf': "You can't reset your own password here. Change it from your profile instead.",
 	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
 	'refusal.punchoutNotPunchout': "This catalog is not a punch-out catalog.",
+	'refusal.punchoutCatalogInactive': "This catalog is inactive, so a new punch-out can't be started from it. An administrator or AP manager can make it active again.",
 	'refusal.punchoutNoUrl': "This punch-out catalog has no usable supplier URL.",
 	'refusal.punchoutNotConfigured': "Punch-out is not set up for this workspace: the supplier's shared secret is missing.",
 	'refusal.punchoutProviderUnavailable': "The punch-out provider set for this workspace is not available.",
@@ -684,6 +685,9 @@ export const enRefusal = {
 	'refusal.punchoutCartUnreadable': "The supplier sent a cart that could not be read. Send the cart again. If it happens again, ask the supplier to check the format of the carts they send.",
 	'refusal.punchoutCartNotReturned': "This punch-out has no returned cart to convert. Refresh it, or start a new punch-out.",
 	'refusal.punchoutSessionNotOpen': "This punch-out session is already closed, so there is nothing to discard. Refresh the list.",
+	'refusal.catalogHasPunchoutSessions': "This catalog can't be deleted because punch-out sessions were started from it, and they are kept as a record. To stop new ones, open the catalog and make it inactive instead.",
+	'refusal.catalogItemsInUse': "This catalog can't be deleted because a requisition, purchase order or goods receipt refers to one of its items. To stop suggesting it to buyers, open the catalog and make it inactive instead.",
+	'refusal.catalogItemInUse': "This item can't be removed because a requisition, purchase order or goods receipt refers to it.",
 	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
 	'refusal.punchoutTestNotSigned': "The return had no signature. Ask the supplier to sign the carts they send, with the signing secret agreed with them.",
 	'refusal.punchoutTestWrongSignature': "The return's signature is wrong. Ask the supplier to check that they use the signing secret agreed with them, and that they sign exactly the content they send.",

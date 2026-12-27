@@ -673,6 +673,7 @@ export const messages = {
 	'refusal.adminPasswordResetSelf': "Aquí no puede restablecer su propia contraseña. Cámbiela desde su perfil.",
 	// Why a punch-out session could not start (`api/refusals.PUNCHOUT_START_MESSAGES`, decisions §895).
 	'refusal.punchoutNotPunchout': "Este catálogo no es un catálogo punch-out.",
+	'refusal.punchoutCatalogInactive': "Este catálogo está inactivo, por lo que no se puede iniciar un nuevo punch-out desde él. Un administrador o un responsable de cuentas por pagar puede volver a activarlo.",
 	'refusal.punchoutNoUrl': "Este catálogo punch-out no tiene una URL de proveedor utilizable.",
 	'refusal.punchoutNotConfigured': "El punch-out no está configurado para este espacio de trabajo: falta el secreto compartido del proveedor.",
 	'refusal.punchoutProviderUnavailable': "El proveedor de punch-out definido para este espacio de trabajo no está disponible.",
@@ -685,6 +686,9 @@ export const messages = {
 	'refusal.punchoutCartUnreadable': "El proveedor envió un carrito que no se pudo leer. Vuelva a enviar el carrito. Si ocurre de nuevo, pida al proveedor que revise el formato de los carritos que envía.",
 	'refusal.punchoutCartNotReturned': "Este punch-out no tiene ningún carrito devuelto que convertir. Actualícelo o inicie un nuevo punch-out.",
 	'refusal.punchoutSessionNotOpen': "Esta sesión punch-out ya está cerrada, así que no hay nada que descartar. Actualice la lista.",
+	'refusal.catalogHasPunchoutSessions': "Este catálogo no se puede eliminar porque se iniciaron sesiones punch-out desde él, y se conservan como registro. Para impedir otras nuevas, abra el catálogo y márquelo como inactivo.",
+	'refusal.catalogItemsInUse': "Este catálogo no se puede eliminar porque una solicitud de compra, una orden de compra o una recepción de mercancías hace referencia a uno de sus artículos. Para dejar de sugerirlo a los compradores, abra el catálogo y márquelo como inactivo.",
+	'refusal.catalogItemInUse': "Este artículo no se puede quitar porque una solicitud de compra, una orden de compra o una recepción de mercancías hace referencia a él.",
 	// What was wrong with the return a punch-out test got (`api/refusals.PUNCHOUT_TEST_MESSAGES`, decisions §991).
 	'refusal.punchoutTestNotSigned': "El carrito llegó sin firma. Pida al proveedor que firme los carritos que envía con el secreto de firma acordado.",
 	'refusal.punchoutTestWrongSignature': "La firma del carrito es incorrecta. Pida al proveedor que compruebe que usa el secreto de firma acordado y que firma exactamente el contenido que envía.",

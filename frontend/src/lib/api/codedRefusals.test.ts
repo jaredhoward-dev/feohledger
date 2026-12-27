@@ -282,6 +282,7 @@ describe('codedRefusalText', () => {
 		['credential_block_unopenable', 'refusal.credentialBlockUnopenable'],
 		['card_webhook_secret_format', 'refusal.cardWebhookSecretFormat'],
 		['catalog_not_punchout', 'refusal.punchoutNotPunchout'],
+		['catalog_inactive', 'refusal.punchoutCatalogInactive'],
 		['no_punchout_url', 'refusal.punchoutNoUrl'],
 		['punchout_not_configured', 'refusal.punchoutNotConfigured'],
 		['punchout_provider_not_configured', 'refusal.punchoutProviderUnavailable'],
@@ -293,6 +294,9 @@ describe('codedRefusalText', () => {
 		['unreadable_cart', 'refusal.punchoutCartUnreadable'],
 		['punchout_cart_not_returned', 'refusal.punchoutCartNotReturned'],
 		['punchout_session_not_open', 'refusal.punchoutSessionNotOpen'],
+		['catalog_has_punchout_sessions', 'refusal.catalogHasPunchoutSessions'],
+		['catalog_items_in_use', 'refusal.catalogItemsInUse'],
+		['catalog_item_in_use', 'refusal.catalogItemInUse'],
 		['punchout_test_not_signed', 'refusal.punchoutTestNotSigned'],
 		['punchout_test_wrong_signature', 'refusal.punchoutTestWrongSignature'],
 		['punchout_test_too_large', 'refusal.punchoutTestTooLarge'],
@@ -2089,7 +2093,7 @@ describe('a merge refused while a duplicate holds approved unpaid invoices (deci
 });
 
 describe.each([
-	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 6, 'punchout_secret_host_mismatch'],
+	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 7, 'punchout_secret_host_mismatch'],
 	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned'],
 	['PUNCHOUT_TEST_MESSAGES', 'punchout_test_problem_detail', 5, 'punchout_test_not_signed']
 ])('the punch-out refusals in `api/refusals.py` %s', (name, detailFn, count, viaConstant) => {
