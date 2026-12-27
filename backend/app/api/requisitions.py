@@ -71,6 +71,7 @@ from app.services.procurement_controls import (
 )
 from app.services.requisition_service import (
     build_line_items,
+    claim_po_number,
     convert_requisition_to_po,
     line_items_differ,
     recompute_total,
@@ -920,9 +921,9 @@ async def convert_to_po(
     # referenced PO) is refused here, never rebuilt.
     _raise_if(requisition_convert_refusal(req, po_exists=False))
 
-    # Derive the PO number from the requisition number so the link is traceable
-    # and a retry that somehow reached here would build the same number.
-    po_number = f"PO-{req.requisition_number}"
+    # Built from the requisition number so the link is traceable, and free: the
+    # number is how an invoice finds its PO (`claim_po_number`).
+    po_number = await claim_po_number(db, org_id, req.requisition_number)
     po = convert_requisition_to_po(req, org_id=org_id, po_number=po_number)
     db.add(po)
     await db.flush()

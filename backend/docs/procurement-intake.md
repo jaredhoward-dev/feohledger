@@ -81,7 +81,9 @@ the same blob under `review_reason` without disturbing the requester's answers.
 | `needed_by` | `needed_by` (override via the request body) |
 | `entity_id` | `entity_id` (inherited) |
 
-The resulting requisition number is `REQ-<intake request_number>`.
+The resulting requisition number is `REQ-<intake request_number>`, or the request
+number alone when the prefix would take it past the column's 50 characters
+(`intake_service.requisition_number_for`; it was a 500, decisions §1020).
 
 **Idempotency** — the route checks `intake.converted_requisition_id` *before*
 creating anything. A second call (e.g. a double-click) finds the existing link,
@@ -134,7 +136,7 @@ duplicate supplier record.
 |---|---|---|
 | `GET /intake` | admin / ap_manager / ap_clerk / cfo | paginated, entity-scoped; filter `?status=`, `?type=`, search `?search=` (number/title/vendor_name). `?held_by=<user id>`: exactly the open intake requests holding that person's delete or erasure (`api/held_by.held_by_ids`), workspace-wide whatever entity is selected; 403 without `user.manage` (decisions §820) |
 | `GET /intake/summary` | admin / ap_manager / ap_clerk / cfo | whole-set `by_status` counts, sharing `_intake_list_filters` with the list so the page's `openCount` / `reviewCount` KPIs can't describe only the loaded page; honours `?held_by=` the same way (decisions §820) |
-| `POST /intake` | admin / ap_manager / ap_clerk / cfo | `request_number` auto-generated (`INTK-<year>-<seq>`) when omitted. `requester_user_id` is **always the authenticated caller** — see below. `vendor_id` is resolved entity-scoped (`404` on unknown / out-of-entity) |
+| `POST /intake` | admin / ap_manager / ap_clerk / cfo | `request_number` auto-generated (`INTK-<year>-<seq>`, one past the highest used this year) when omitted. `requester_user_id` is **always the authenticated caller** — see below. `vendor_id` is resolved entity-scoped (`404` on unknown / out-of-entity) |
 | `GET /intake/{id}` | admin / ap_manager / ap_clerk / cfo | |
 | `PATCH /intake/{id}` | admin / ap_manager / ap_clerk / cfo | open-only (`422` otherwise); `vendor_id` re-resolved the same way |
 | `DELETE /intake/{id}` | admin / ap_manager / ap_clerk / cfo | **409 once converted** — see below |

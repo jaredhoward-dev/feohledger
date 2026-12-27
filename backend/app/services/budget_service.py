@@ -85,7 +85,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import Text, and_, case, cast, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice, InvoiceStatus
@@ -328,7 +328,7 @@ def _budget_dimension_column():
     )
 
 
-def _po_relief_subquery(budget_ids: Sequence[uuid.UUID]):
+def _po_relief_subquery(budgets: Sequence[Budget]):
     """Per (budget, converted PO): the realised invoice spend this budget's
     ``actual`` leg already counts for that PO.
 
@@ -357,22 +357,31 @@ def _po_relief_subquery(budget_ids: Sequence[uuid.UUID]):
     headroom back that ``/budgets/check`` then approved against.
     ``_invoice_po_attribution`` ranks every candidate PO (converted or not —
     the matcher doesn't care how a PO was created) and only the top-ranked one
-    is relieved."""
+    is relieved.
+
+    **A multi-PO split** names several POs and is counted in ``actual`` whole,
+    so it relieves each of its legs by that leg's share
+    (``_split_po_attribution``)."""
+    budget_ids = [b.id for b in budgets]
     match_col = _budget_dimension_column()
-    attribution = _invoice_po_attribution(budget_ids)
+    single = _invoice_po_attribution(budget_ids)
+    split = _split_po_attribution(budgets)
+    attribution = union_all(
+        select(single.c.invoice_id, single.c.po_id, literal(1).label("share")).where(
+            single.c.rank == 1
+        ),
+        select(split.c.invoice_id, split.c.po_id, split.c.share),
+    ).subquery()
     return (
         select(
             Budget.id.label("budget_id"),
             PurchaseOrder.id.label("po_id"),
-            func.sum(Invoice.amount).label("invoiced"),
+            func.sum(Invoice.amount * attribution.c.share).label("invoiced"),
         )
         .select_from(Budget)
         .join(PurchaseRequisition, PurchaseRequisition.budget_id == Budget.id)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseRequisition.converted_po_id)
-        .join(
-            attribution,
-            and_(attribution.c.po_id == PurchaseOrder.id, attribution.c.rank == 1),
-        )
+        .join(attribution, attribution.c.po_id == PurchaseOrder.id)
         .join(Invoice, Invoice.id == attribution.c.invoice_id)
         .where(
             Budget.id.in_(budget_ids),
@@ -431,9 +440,112 @@ def _invoice_po_attribution(budget_ids: Sequence[uuid.UUID]):
     )
 
 
-async def _committed_po_legs(
-    db: AsyncSession, budget_ids: Sequence[uuid.UUID]
-) -> dict[uuid.UUID, _Leg]:
+def _split_po_attribution(budgets: Sequence[Budget]):
+    """Every (invoice, leg) pair of a multi-PO split, with the ``share`` of the
+    invoice that leg answers for (decisions §1020).
+
+    The split agent writes a combined reference ("PO-A,PO-B") that names no
+    single PO, so ``_invoice_po_attribution`` finds none: the invoice sat in
+    ``actual`` at its full amount while every leg stayed committed in full.
+
+    **Which POs are its legs** is ``po_matching._split_legs``' rule: the
+    reference holds two or more numbers, and every one resolves, within
+    ``split_po_ids``, to a PO in the invoice's entity and (when it names one) of
+    its vendor, the newest per number. If any does not, the matcher reads no
+    split and neither does this; a reference a person edited back to one PO is
+    the single-PO rule's.
+
+    **The share** is the leg's part of the legs' combined total, the figure the
+    split was matched on: nothing records how one bill divides between orders.
+    With no such figure (a leg in another currency or recording none, one the
+    ERP no longer vouches for, or a combined total of zero) nothing is relieved,
+    and the commitments stand: over-stating what is spoken for refuses a
+    requisition a person can look at, under-stating it approves an overspend.
+    """
+    converted_ids = (
+        select(cast(PurchaseRequisition.converted_po_id, Text))
+        .where(
+            PurchaseRequisition.budget_id.in_([b.id for b in budgets]),
+            PurchaseRequisition.status == RequisitionStatus.converted,
+            PurchaseRequisition.converted_po_id.is_not(None),
+        )
+        .scalar_subquery()
+    )
+    # Restates the dimension match the relief join applies, so the scan uses the
+    # dimension indexes (`_invoice_scan_narrowing`'s reason).
+    values: dict[BudgetDimension, set[str]] = defaultdict(set)
+    for budget in budgets:
+        values[budget.dimension].add(budget.dimension_value)
+    written = (
+        select(
+            Invoice.id.label("invoice_id"),
+            Invoice.entity_id,
+            Invoice.vendor_id,
+            Invoice.currency,
+            Invoice.split_po_ids,
+            func.btrim(func.unnest(func.string_to_array(Invoice.po_number, ","))).label("number"),
+        )
+        .where(
+            or_(*(_DIMENSION_MATCH_COLUMN[dim].in_(vals) for dim, vals in values.items())),
+            Invoice.split_po_ids.has_any(func.array(converted_ids)),
+            realised_invoice_clause(),
+        )
+        .subquery()
+    )
+    cited = select(written).where(written.c.number != "").distinct().subquery()
+    # LEFT JOIN: a number no leg answers to must be seen, since it voids the split.
+    ranked = (
+        select(
+            cited.c.invoice_id,
+            PurchaseOrder.id.label("po_id"),
+            PurchaseOrder.total,
+            and_(
+                PO_TOTAL_VOUCHED, func.upper(PurchaseOrder.currency) == func.upper(cited.c.currency)
+            ).label("comparable"),
+            func.row_number()
+            .over(
+                partition_by=(cited.c.invoice_id, cited.c.number),
+                order_by=(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc()),
+            )
+            .label("rank"),
+        )
+        .select_from(cited)
+        .outerjoin(
+            PurchaseOrder,
+            and_(
+                PurchaseOrder.po_number == cited.c.number,
+                cited.c.split_po_ids.has_key(cast(PurchaseOrder.id, Text)),
+                or_(cited.c.entity_id.is_(None), PurchaseOrder.entity_id == cited.c.entity_id),
+                or_(cited.c.vendor_id.is_(None), PurchaseOrder.vendor_id == cited.c.vendor_id),
+            ),
+        )
+        .subquery()
+    )
+    whole = {"partition_by": ranked.c.invoice_id}
+    legs = (
+        select(
+            ranked.c.invoice_id,
+            ranked.c.po_id,
+            ranked.c.total,
+            func.sum(ranked.c.total).over(**whole).label("combined"),
+            func.count().over(**whole).label("numbers"),
+            func.bool_and(func.coalesce(ranked.c.comparable, False)).over(**whole).label("sound"),
+        )
+        .where(ranked.c.rank == 1)
+        .subquery()
+    )
+    return (
+        select(
+            legs.c.invoice_id,
+            legs.c.po_id,
+            (legs.c.total / func.nullif(legs.c.combined, 0)).label("share"),
+        )
+        .where(legs.c.numbers >= 2, legs.c.sound, legs.c.combined > 0)
+        .subquery()
+    )
+
+
+async def _committed_po_legs(db: AsyncSession, budgets: Sequence[Budget]) -> dict[uuid.UUID, _Leg]:
     """Leg 2 — POs that these budgets' converted requisitions turned into,
     each net of the invoices ``actual`` already counts for it (never below
     zero — see ``_po_relief_subquery``)."""
@@ -444,7 +556,8 @@ async def _committed_po_legs(
     # currency); then it is the PO's figure being summed, and its own label is
     # the one that says what it is. A PO recording none is excluded and
     # counted, like any other row this budget cannot price (decisions §197).
-    relief = _po_relief_subquery(budget_ids)
+    budget_ids = [b.id for b in budgets]
+    relief = _po_relief_subquery(budgets)
     # Clamped at zero: an over-billed PO has no commitment left, but a NEGATIVE
     # one would hand the overspend back to the budget as headroom. The overage
     # is already in `actual`, where it belongs.
@@ -586,7 +699,7 @@ async def compute_budget_spends(
         return {}
     budget_ids = [b.id for b in budgets]
     req_legs = await _committed_requisition_legs(db, budget_ids)
-    po_legs = await _committed_po_legs(db, budget_ids)
+    po_legs = await _committed_po_legs(db, budgets)
     actual_legs = await _actual_invoice_legs(db, budgets)
     return {
         b.id: _assemble_spend(
