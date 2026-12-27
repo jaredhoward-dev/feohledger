@@ -546,8 +546,8 @@ async def _email_of(realdb, uid) -> str:
         return (await s.get(User, uid)).email
 
 
-async def _admin_notices(realdb, name: str) -> list[Notification]:
-    async with realdb.sessionmaker("a")() as s:
+async def _admin_notices(realdb, name: str, *, key="a") -> list[Notification]:
+    async with realdb.sessionmaker(key)() as s:
         rows = (
             (
                 await s.execute(
@@ -1499,3 +1499,139 @@ async def test_an_erasure_that_fails_after_another_workspace_s_handover_runs_aga
         assert again.status_code == 200, again.text
     assert (await _read(realdb, in_a))[0] == a.users["cfo"]
     assert len(await _trail(realdb, uid, key="b")) == 1  # not handed over twice
+
+
+async def _named_workflow(realdb, uid, *, key="a") -> str:
+    """An active workflow whose only approver is ``uid``; its name."""
+    moved = await _workflow(realdb, _specific(uid), key=key)
+    async with realdb.sessionmaker(key)() as s:
+        return (await s.get(WorkflowDefinition, moved)).name
+
+
+async def _told_in_app(realdb, name: str, *, key="a") -> int:
+    """How many in-app notices of ``name`` moving the workspace's admin has."""
+    admin = realdb.info(key).users["admin"]
+    rows = await _admin_notices(realdb, name, key=key)
+    return [row.recipient_user_id for row in rows].count(admin)
+
+
+def _failing_commit(patched, module, erase: str, session: str) -> None:
+    """Make the commit of ``session`` (``control_db`` or ``tenant_db``) that
+    follows ``module``'s erasure fail, once."""
+    real = getattr(module, erase)
+
+    def _boom(_session):
+        raise RuntimeError("commit failed")
+
+    async def _erase(**kwargs):
+        result = await real(**kwargs)
+        event.listen(kwargs[session].sync_session, "before_commit", _boom, once=True)
+        return result
+
+    patched.setattr(module, erase, _erase)
+
+
+@pytest.mark.parametrize("failing", ["control_db", "tenant_db"])
+@pytest.mark.asyncio
+async def test_a_failed_account_deletion_emails_no_workspace_s_admins(
+    realdb, pat, session_redis, emails, monkeypatch, failing
+):
+    """The other workspace commits its handover first, then this one, then the
+    control plane. Whichever later commit fails, the account stands and nobody
+    is emailed that a member was erased (decisions §992). The in-app row stays
+    wherever the move committed, and asking again tells only the workspaces it
+    still moves something in."""
+    from app.api import account_privacy
+
+    uid, a, b = pat["user_id"], realdb.info("a"), realdb.info("b")
+    await _ended_in_b(realdb, uid)
+    in_a = await _named_workflow(realdb, uid)
+    in_b = await _named_workflow(realdb, uid, key="b")
+    token = await _sign_in(realdb, "a", pat)
+    a_committed = failing == "control_db"
+    async with (
+        _owned_by(realdb, a.users["cfo"]),
+        _owned_by(realdb, b.users["cfo"], key="b"),
+    ):
+        with monkeypatch.context() as patched:
+            _failing_commit(patched, account_privacy, "erase_user", failing)
+            with pytest.raises(RuntimeError, match="commit failed"):
+                await _own_erase(realdb, token)
+        await drain_post_commit()
+        assert emails == []
+        async with realdb.control_sessionmaker()() as s:
+            assert (await s.get(User, uid)).email == pat["email"]
+        assert await _told_in_app(realdb, in_b, key="b") == 1
+        assert await _told_in_app(realdb, in_a) == int(a_committed)
+
+        # The attempt had already ended their sessions, so they sign in again.
+        token = await _sign_in(realdb, "a", pat)
+        again = await _own_erase(realdb, token)
+        assert again.status_code == 200, again.text
+    await drain_post_commit()
+    assert await _told_in_app(realdb, in_b, key="b") == 1
+    assert await _told_in_app(realdb, in_a) == 1
+    assert emails.count(await _email_of(realdb, b.users["admin"])) == 0
+    assert emails.count(await _email_of(realdb, a.users["admin"])) == int(not a_committed)
+
+
+@pytest.mark.asyncio
+async def test_an_account_deletion_emails_each_workspace_s_admins_once(
+    realdb, pat, session_redis, emails
+):
+    uid, a, b = pat["user_id"], realdb.info("a"), realdb.info("b")
+    await _ended_in_b(realdb, uid)
+    names = {key: await _named_workflow(realdb, uid, key=key) for key in ("a", "b")}
+    token = await _sign_in(realdb, "a", pat)
+    async with (
+        _owned_by(realdb, a.users["cfo"]),
+        _owned_by(realdb, b.users["cfo"], key="b"),
+    ):
+        done = await _own_erase(realdb, token)
+    assert done.status_code == 200, done.text
+    await drain_post_commit()
+    for key, name in names.items():
+        assert await _told_in_app(realdb, name, key=key) == 1
+        admin = await _email_of(realdb, realdb.info(key).users["admin"])
+        assert emails.count(admin) == 1
+        # Neither the person nor the other workspace's workflow is named.
+        (body,) = {r.body for r in await _admin_notices(realdb, name, key=key)}
+        assert pat["email"] not in body
+        assert names["b" if key == "a" else "a"] not in body
+    assert pat["email"] not in emails
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.asyncio
+async def test_the_workspace_s_erasure_emails_its_admins_only_once_it_lands(
+    realdb, emails, monkeypatch, shared
+):
+    """The same for the workspace's own erasure, whether the account or only
+    the membership goes: its database commits before the control plane."""
+    from app.api import privacy
+
+    person = await _person(realdb, also_in_b=shared)
+    uid, a = person["user_id"], realdb.info("a")
+    try:
+        admin = await _email_of(realdb, a.users["admin"])
+        first = await _named_workflow(realdb, uid)
+        async with _owned_by(realdb, a.users["cfo"]):
+            with monkeypatch.context() as patched:
+                _failing_commit(patched, privacy, "erase_subject", "control_db")
+                with pytest.raises(RuntimeError, match="commit failed"):
+                    await _admin_erase(realdb, person["email"])
+            await drain_post_commit()
+            assert emails == []
+            assert await _is_member(realdb, uid)
+            assert await _told_in_app(realdb, first) == 1
+
+            # Given another workflow before the retry, which moves only that.
+            second = await _named_workflow(realdb, uid)
+            done = await _admin_erase(realdb, person["email"])
+            assert done.status_code == 200, done.text
+        await drain_post_commit()
+        assert emails.count(admin) == 1
+        assert await _told_in_app(realdb, first) == 1
+        assert await _told_in_app(realdb, second) == 1
+    finally:
+        await _drop(realdb, uid)

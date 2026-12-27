@@ -110,9 +110,10 @@ class Handover:
         """Send the admins' email and push when ``other`` commits, not when
         ``session`` does, and never if ``other`` rolls back. For a caller
         whose own change lands in ``other`` after this session commits: a
-        leave commits the workspace first and the control plane second, and
-        the email says the member left (decisions §962). The in-app rows stay
-        in ``session``, with the move they describe."""
+        leave and an erasure commit the workspace first and the control plane
+        last, and the email says the member left or was erased (decisions
+        §962, §992). The in-app rows stay in ``session``, with the move they
+        describe."""
         from app.services.post_commit import move_post_commit_jobs
 
         move_post_commit_jobs(self.session, other, self.admin_notice_jobs)

@@ -134,8 +134,8 @@ def move_post_commit_jobs(source, target, factories: list[Callable[[], Awaitable
     """Move the jobs `factories` still queued on `source` to `target`'s
     transaction: they run when `target` commits instead, and are dropped if it
     rolls back. For a request that commits two databases in turn, when what a
-    job tells someone is only true once the SECOND commit lands (the leave's
-    handover notice, decisions §962). A factory no longer queued on `source`
+    job tells someone is only true once the SECOND commit lands (a leave's
+    or an erasure's handover notice, decisions §962, §992). A factory no longer queued on `source`
     (dropped by a rolled-back savepoint) is not moved."""
     wanted = {id(factory) for factory in factories}
     jobs = source.info.get(_JOBS_KEY) or []
