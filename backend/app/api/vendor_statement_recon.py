@@ -463,7 +463,12 @@ async def _detail_response(
 # --------------------------------------------------------------------------- #
 
 
-@router.post("", response_model=ReconciliationResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ReconciliationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def create_reconciliation(
     body: ReconciliationCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -925,7 +930,11 @@ async def close_readiness(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/{recon_id}", response_model=ReconciliationResponse)
+@router.get(
+    "/{recon_id}",
+    response_model=ReconciliationResponse,
+    responses=refusal_responses({404: "No such reconciliation."}),
+)
 async def get_reconciliation(
     recon_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1047,7 +1056,11 @@ async def resolve_line(
     return await _detail_response(db, run)
 
 
-@router.delete("/{recon_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{recon_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such reconciliation."}),
+)
 async def delete_reconciliation(
     recon_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

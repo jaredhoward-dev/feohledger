@@ -753,7 +753,11 @@ async def credit_memo_status_counts(
 
 # Literal path, declared before every `/{memo_id}` route for the same reason as
 # `/counts`.
-@router.get("/eligible-invoices", response_model=EligibleInvoiceListResponse)
+@router.get(
+    "/eligible-invoices",
+    response_model=EligibleInvoiceListResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_invoices_eligible_for_new_memo(
     vendor_id: uuid.UUID = Query(..., description="The vendor the new memo credits"),
     amount: Decimal | None = Query(
@@ -797,7 +801,11 @@ async def list_invoices_eligible_for_new_memo(
     )
 
 
-@router.get("/{memo_id}/eligible-invoices", response_model=EligibleInvoiceListResponse)
+@router.get(
+    "/{memo_id}/eligible-invoices",
+    response_model=EligibleInvoiceListResponse,
+    responses=refusal_responses({404: "No such credit memo.", 409: "The memo is not open."}),
+)
 async def list_invoices_eligible_for_memo(
     memo_id: uuid.UUID,
     search: str | None = Query(
@@ -1037,7 +1045,13 @@ async def create_credit_memo(
     return _to_response(memo, vendor_name=vendor.name, invoice_number=invoice_number)
 
 
-@router.patch("/{memo_id}", response_model=CreditMemoResponse)
+@router.patch(
+    "/{memo_id}",
+    response_model=CreditMemoResponse,
+    responses=refusal_responses(
+        {404: "No such credit memo or vendor.", 409: "The memo is not open, or has been applied."}
+    ),
+)
 async def update_credit_memo(
     memo_id: uuid.UUID,
     body: CreditMemoUpdate,
@@ -1211,7 +1225,13 @@ async def apply_credit_memo(
     return _to_response(memo, vendor_name=vendor_name, invoice_number=invoice.invoice_number)
 
 
-@router.post("/{memo_id}/void", response_model=CreditMemoResponse)
+@router.post(
+    "/{memo_id}/void",
+    response_model=CreditMemoResponse,
+    responses=refusal_responses(
+        {404: "No such credit memo.", 409: "The memo is applied or already void."}
+    ),
+)
 async def void_credit_memo(
     memo_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

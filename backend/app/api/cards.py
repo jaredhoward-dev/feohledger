@@ -1282,7 +1282,9 @@ async def _mint_one_locked(
 @router.get(
     "/{card_id}/details",
     response_model=CardDetailsResponse,
-    responses=refusal_responses({404: "No such card."}),
+    responses=refusal_responses(
+        {404: "No such card.", 409: "The card provider is suspended or not supported."}
+    ),
 )
 async def get_card_details(
     card_id: uuid.UUID,

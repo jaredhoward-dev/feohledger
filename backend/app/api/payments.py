@@ -2188,7 +2188,7 @@ async def _remittance_contexts(
     return contexts
 
 
-@router.get("/{payment_id}/remittance")
+@router.get("/{payment_id}/remittance", responses=refusal_responses({404: "No such payment."}))
 async def get_payment_remittance(
     payment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2223,7 +2223,11 @@ async def get_payment_remittance(
     )
 
 
-@router.get("/{payment_id}", response_model=PaymentResponse)
+@router.get(
+    "/{payment_id}",
+    response_model=PaymentResponse,
+    responses=refusal_responses({404: "No such payment."}),
+)
 async def get_payment(
     payment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3651,7 +3655,13 @@ async def release_compliance_hold(
     return PaymentResponse.from_db(payment, invoice)
 
 
-@router.post("/{payment_id}/compliance/dismiss", response_model=PaymentResponse)
+@router.post(
+    "/{payment_id}/compliance/dismiss",
+    response_model=PaymentResponse,
+    responses=refusal_responses(
+        {404: "No such payment.", 409: "The payment is not on a compliance hold."}
+    ),
+)
 async def dismiss_compliance_hold(
     payment_id: uuid.UUID,
     body: DismissComplianceHoldRequest,
@@ -3872,7 +3882,13 @@ class RecordUsdFigureRequest(BaseModel):
         return value
 
 
-@router.put("/{payment_id}/usd-reported-amount", response_model=PaymentResponse)
+@router.put(
+    "/{payment_id}/usd-reported-amount",
+    response_model=PaymentResponse,
+    responses=refusal_responses(
+        {404: "No such payment.", 409: "The payment does not take a US-dollar figure."}
+    ),
+)
 async def record_payment_usd_figure(
     payment_id: uuid.UUID,
     body: RecordUsdFigureRequest,
@@ -4305,7 +4321,9 @@ async def _lock_run_payments_then_invoices(
 @router.post(
     "/record-outside",
     response_model=PaymentResponse,
-    responses=refusal_responses({404: "No such invoice."}),
+    responses=refusal_responses(
+        {404: "No such invoice.", 409: "The invoice cannot be recorded as paid."}
+    ),
 )
 async def record_payment_outside(
     body: RecordPaymentOutsideRequest,
@@ -4888,7 +4906,7 @@ def run_action_refusals(
     }
 
 
-@router.get("/runs/{run_id}")
+@router.get("/runs/{run_id}", responses=refusal_responses({404: "No such payment run."}))
 async def get_payment_run(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -5038,7 +5056,12 @@ async def get_payment_run(
     }
 
 
-@router.post("/runs/{run_id}/approve")
+@router.post(
+    "/runs/{run_id}/approve",
+    responses=refusal_responses(
+        {404: "No such payment run.", 409: "The run's status does not allow this."}
+    ),
+)
 async def approve_payment_run(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -5104,7 +5127,12 @@ async def approve_payment_run(
     }
 
 
-@router.post("/runs/{run_id}/cancel")
+@router.post(
+    "/runs/{run_id}/cancel",
+    responses=refusal_responses(
+        {404: "No such payment run.", 409: "The run's status does not allow this."}
+    ),
+)
 async def cancel_payment_run(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -6023,7 +6051,15 @@ async def _dispatch_run_payments(
     }
 
 
-@router.post("/runs/{run_id}/execute")
+@router.post(
+    "/runs/{run_id}/execute",
+    responses=refusal_responses(
+        {
+            404: "No such payment run.",
+            409: "The run cannot be executed, or the payment or card provider cannot be used.",
+        }
+    ),
+)
 async def execute_payment_run(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -6086,7 +6122,15 @@ async def execute_payment_run(
     )
 
 
-@router.post("/runs/{run_id}/record-outside")
+@router.post(
+    "/runs/{run_id}/record-outside",
+    responses=refusal_responses(
+        {
+            404: "No such payment run.",
+            409: "The run or one of its invoices cannot be recorded as paid.",
+        }
+    ),
+)
 async def record_run_paid_outside(
     run_id: uuid.UUID,
     body: RecordRunOutsideRequest,
@@ -6373,7 +6417,15 @@ async def get_run_remittance(
     )
 
 
-@router.get("/runs/{run_id}/nacha")
+@router.get(
+    "/runs/{run_id}/nacha",
+    responses=refusal_responses(
+        {
+            404: "No such payment run.",
+            409: "The run, or a payment in it, cannot go in a NACHA file.",
+        }
+    ),
+)
 async def export_run_nacha(
     run_id: uuid.UUID,
     effective_date: IsoDate | None = Query(None),
@@ -6631,7 +6683,12 @@ class VoidNachaExportRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-@router.post("/runs/{run_id}/nacha/void")
+@router.post(
+    "/runs/{run_id}/nacha/void",
+    responses=refusal_responses(
+        {404: "No such payment run.", 409: "The run has no NACHA export this applies to."}
+    ),
+)
 async def void_nacha_export(
     run_id: uuid.UUID,
     body: VoidNachaExportRequest,
@@ -6681,7 +6738,12 @@ async def void_nacha_export(
     return {"id": str(run.id), "status": run.status}
 
 
-@router.post("/runs/{run_id}/nacha/verify")
+@router.post(
+    "/runs/{run_id}/nacha/verify",
+    responses=refusal_responses(
+        {404: "No such payment run.", 409: "The run has no NACHA export this applies to."}
+    ),
+)
 async def verify_run_nacha(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -6911,7 +6973,12 @@ async def resume_payment_run(
     )
 
 
-@router.post("/runs/{run_id}/sync-erp")
+@router.post(
+    "/runs/{run_id}/sync-erp",
+    responses=refusal_responses(
+        {404: "No such payment run.", 409: "The run has no settled payment to sync."}
+    ),
+)
 async def retry_run_erp_sync(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -7019,7 +7086,15 @@ def count_retryable_failures(active: Iterable[Payment]) -> int:
     return sum(1 for p in active if p.status in RETRYABLE_PAYMENT_STATUSES and is_retry_safe(p))
 
 
-@router.post("/runs/{run_id}/retry-failed")
+@router.post(
+    "/runs/{run_id}/retry-failed",
+    responses=refusal_responses(
+        {
+            404: "No such payment run.",
+            409: "Nothing in the run can be retried, or a provider cannot be used.",
+        }
+    ),
+)
 async def retry_failed_payments(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

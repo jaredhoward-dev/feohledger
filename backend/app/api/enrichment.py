@@ -675,6 +675,9 @@ async def vendor_consolidation_suggestions(
 @router.post(
     "/vendors/consolidation/merge",
     response_model=VendorMergeResponse,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendors cannot be merged; the code says why."}
+    ),
 )
 async def merge_vendor_consolidation(
     body: VendorMergeRequest,

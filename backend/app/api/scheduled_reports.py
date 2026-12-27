@@ -132,7 +132,11 @@ async def create_scheduled_report(
     return ScheduledReportResponse.from_db(row)
 
 
-@router.get("/{schedule_id}", response_model=ScheduledReportResponse)
+@router.get(
+    "/{schedule_id}",
+    response_model=ScheduledReportResponse,
+    responses=refusal_responses({404: "No such scheduled report."}),
+)
 async def get_scheduled_report(
     schedule_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -208,7 +212,11 @@ async def update_scheduled_report(
     return ScheduledReportResponse.from_db(row)
 
 
-@router.delete("/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{schedule_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such scheduled report."}),
+)
 async def delete_scheduled_report(
     schedule_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

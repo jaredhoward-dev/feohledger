@@ -18,6 +18,7 @@ from app.api.deps import (
     require_entitlement,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.organization_billing_drift import guard_billing_drift_thresholds
 from app.api.organization_close_materiality import guard_close_materiality
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL, guard_owned_keys
@@ -1398,7 +1399,11 @@ async def get_custom_domains(
     )
 
 
-@router.put("/branding/custom-domains", response_model=CustomDomainsConfig)
+@router.put(
+    "/branding/custom-domains",
+    response_model=CustomDomainsConfig,
+    responses=refusal_responses({409: "A requested domain is registered to another workspace."}),
+)
 async def update_custom_domains(
     body: CustomDomainsConfig,
     org: Organization = Depends(get_tenant),
@@ -1611,7 +1616,7 @@ async def _record_saved_erp_test(
         await record_connection_check(org.id, digest, datetime.now(UTC))
 
 
-@router.post("/test-erp")
+@router.post("/test-erp", responses=refusal_responses({400: "No ERP configuration was given."}))
 async def test_erp_connection(
     request: dict | None = None,
     org: Organization = Depends(get_tenant),
@@ -1841,7 +1846,9 @@ def _scim_hash(org: Organization) -> str | None:
     return org.scim_bearer_hash or legacy or None
 
 
-@router.post("/test-payments")
+@router.post(
+    "/test-payments", responses=refusal_responses({400: "No payment configuration was given."})
+)
 async def test_payment_connection(
     request: dict | None = None,
     org: Organization = Depends(get_tenant),
@@ -1901,7 +1908,9 @@ async def test_payment_connection(
         return {"success": False, "message": "Connection failed — check your configuration"}
 
 
-@router.post("/test-extraction")
+@router.post(
+    "/test-extraction", responses=refusal_responses({400: "No extraction configuration was given."})
+)
 async def test_extraction_connection(
     request: dict | None = None,
     org: Organization = Depends(get_tenant),

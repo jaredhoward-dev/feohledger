@@ -29,6 +29,7 @@ from app.api.deps import (
 )
 from app.api.erp_listing_sync import read_listing_committing_pages
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -1038,7 +1039,7 @@ async def bulk_screen_vendors(
     )
 
 
-@router.post("/bulk/export")
+@router.post("/bulk/export", responses=refusal_responses({404: "None of the vendors exist."}))
 async def bulk_export_vendors(
     body: VendorBulkExportRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1512,7 +1513,11 @@ async def screening_review_queue(
     )
 
 
-@router.get("/{vendor_id}", response_model=VendorResponse)
+@router.get(
+    "/{vendor_id}",
+    response_model=VendorResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def get_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1628,7 +1633,16 @@ async def create_vendor(
     return VendorResponse.from_db(vendor)
 
 
-@router.patch("/{vendor_id}", response_model=VendorResponse)
+@router.patch(
+    "/{vendor_id}",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The status move is not allowed, or a change is already pending approval.",
+        }
+    ),
+)
 async def update_vendor(
     vendor_id: uuid.UUID,
     body: VendorUpdate,
@@ -1770,6 +1784,9 @@ async def update_vendor(
     "/{vendor_id}/bank-change",
     response_model=VendorChangeRequestResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "A bank-details change is already pending approval."}
+    ),
 )
 async def request_bank_change(
     vendor_id: uuid.UUID,
@@ -1805,7 +1822,13 @@ async def request_bank_change(
     return VendorChangeRequestResponse.from_db(req, names=names, reveal=False)
 
 
-@router.delete("/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{vendor_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor has retained history and cannot be deleted."}
+    ),
+)
 async def delete_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1903,7 +1926,11 @@ async def delete_vendor(
     await db.commit()
 
 
-@router.post("/{vendor_id}/screen", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/screen",
+    response_model=VendorResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def screen_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1957,7 +1984,11 @@ async def screen_vendor(
     return resp
 
 
-@router.get("/{vendor_id}/screening-history", response_model=list[SanctionsCheckResponse])
+@router.get(
+    "/{vendor_id}/screening-history",
+    response_model=list[SanctionsCheckResponse],
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def vendor_screening_history(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2003,7 +2034,11 @@ async def vendor_screening_history(
     return [SanctionsCheckResponse.from_db(c, labels[c.id]) for c in rows]
 
 
-@router.post("/{vendor_id}/block", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/block",
+    response_model=VendorResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def block_vendor_payments(
     vendor_id: uuid.UUID,
     body: VendorBlockRequest | None = None,
@@ -2053,7 +2088,11 @@ async def block_vendor_payments(
     return resp
 
 
-@router.post("/{vendor_id}/unblock", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/unblock",
+    response_model=VendorResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def unblock_vendor_payments(
     vendor_id: uuid.UUID,
     body: VendorBlockRequest | None = None,
@@ -2149,6 +2188,12 @@ async def _lock_vendor_for_adjudication(
     "/{vendor_id}/screening/adjudicate",
     response_model=SanctionsAdjudicationResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The stored screen cannot be adjudicated, or is not the one that was reviewed.",
+        }
+    ),
 )
 async def adjudicate_sanctions_false_positive(
     vendor_id: uuid.UUID,
@@ -2183,6 +2228,9 @@ async def adjudicate_sanctions_false_positive(
 @router.post(
     "/{vendor_id}/screening/adjudication/revoke",
     response_model=list[SanctionsAdjudicationResponse],
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "There is no adjudication in force to revoke."}
+    ),
 )
 async def revoke_sanctions_adjudication(
     vendor_id: uuid.UUID,
@@ -2215,7 +2263,13 @@ async def revoke_sanctions_adjudication(
     return [SanctionsAdjudicationResponse.from_db(adj) for adj in rows]
 
 
-@router.post("/{vendor_id}/verify", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/verify",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor's status does not allow this decision."}
+    ),
+)
 async def verify_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2264,7 +2318,13 @@ async def verify_vendor(
     return VendorResponse.from_db(vendor)
 
 
-@router.post("/{vendor_id}/reject", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/reject",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor's status does not allow this decision."}
+    ),
+)
 async def reject_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2322,7 +2382,16 @@ async def reject_vendor(
     return resp
 
 
-@router.post("/{vendor_id}/cancel-cards", response_model=VendorCardRevocationResponse)
+@router.post(
+    "/{vendor_id}/cancel-cards",
+    response_model=VendorCardRevocationResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The vendor is active and not payment-blocked, so its cards are not revoked.",
+        }
+    ),
+)
 async def cancel_vendor_cards(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2371,7 +2440,11 @@ def _erp_link_items(links) -> list[VendorErpLinkItem]:
     ]
 
 
-@router.get("/{vendor_id}/erp-links", response_model=VendorErpLinksResponse)
+@router.get(
+    "/{vendor_id}/erp-links",
+    response_model=VendorErpLinksResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_erp_links(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2439,7 +2512,16 @@ async def _erp_adapter_for_link(org: Organization, control_db: AsyncSession):
     return adapter, connection_realm(erp_config)
 
 
-@router.post("/{vendor_id}/erp-links/search", response_model=VendorErpSearchResponse)
+@router.post(
+    "/{vendor_id}/erp-links/search",
+    response_model=VendorErpSearchResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The ERP cannot be searched now, or the vendor is already linked.",
+        }
+    ),
+)
 async def search_vendor_erp_records(
     vendor_id: uuid.UUID,
     body: VendorErpSearchRequest,
@@ -2492,7 +2574,16 @@ async def search_vendor_erp_records(
     )
 
 
-@router.post("/{vendor_id}/erp-links/link", response_model=VendorErpLinkResponse)
+@router.post(
+    "/{vendor_id}/erp-links/link",
+    response_model=VendorErpLinkResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor, or no such supplier record in the ERP.",
+            409: "The ERP cannot be read, or the vendor or record cannot be linked.",
+        }
+    ),
+)
 async def link_vendor_erp_record(
     vendor_id: uuid.UUID,
     body: VendorErpLinkRequest,
@@ -2563,7 +2654,16 @@ async def link_vendor_erp_record(
     )
 
 
-@router.post("/{vendor_id}/erp-links/unlink", response_model=VendorErpUnlinkResponse)
+@router.post(
+    "/{vendor_id}/erp-links/unlink",
+    response_model=VendorErpUnlinkResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor, or it has no link in that ERP company.",
+            409: "An invoice of the vendor is in flight to that ERP company.",
+        }
+    ),
+)
 async def unlink_vendor_erp(
     vendor_id: uuid.UUID,
     body: VendorErpUnlinkRequest,
@@ -2618,7 +2718,10 @@ async def unlink_vendor_erp(
     )
 
 
-@router.post("/sync-erp")
+@router.post(
+    "/sync-erp",
+    responses=refusal_responses({400: "No ERP is configured, or its type is not supported."}),
+)
 async def sync_vendors_from_erp_endpoint(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
@@ -2758,7 +2861,11 @@ async def sync_vendors_from_erp_endpoint(
     return {"success": True, "message": message, **result}
 
 
-@router.post("/import-csv", status_code=status.HTTP_200_OK)
+@router.post(
+    "/import-csv",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({400: "The file is not UTF-8 encoded."}),
+)
 async def import_vendors_from_csv(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -2829,7 +2936,11 @@ async def _get_vendor_or_404(db: AsyncSession, vendor_id: uuid.UUID) -> Vendor:
     return vendor
 
 
-@router.get("/{vendor_id}/portal-users", response_model=list[PortalUserResponse])
+@router.get(
+    "/{vendor_id}/portal-users",
+    response_model=list[PortalUserResponse],
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_portal_users(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2939,6 +3050,12 @@ def portal_reset_notice_email(
     "/{vendor_id}/portal-users",
     response_model=PortalInviteResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The address already has a portal user, active or deactivated.",
+        }
+    ),
 )
 async def invite_vendor_portal_user(
     vendor_id: uuid.UUID,
@@ -3103,6 +3220,7 @@ async def _lock_portal_user_or_404(
 @router.post(
     "/{vendor_id}/portal-users/{vendor_user_id}/deactivate",
     response_model=PortalUserResponse,
+    responses=refusal_responses({404: "No such portal user."}),
 )
 async def deactivate_vendor_portal_user(
     vendor_id: uuid.UUID,
@@ -3166,6 +3284,7 @@ async def deactivate_vendor_portal_user(
 @router.post(
     "/{vendor_id}/portal-users/{vendor_user_id}/reactivate",
     response_model=PortalUserResponse,
+    responses=refusal_responses({404: "No such portal user.", 409: "The portal user was erased."}),
 )
 async def reactivate_vendor_portal_user(
     vendor_id: uuid.UUID,
@@ -3232,6 +3351,9 @@ async def reactivate_vendor_portal_user(
 @router.post(
     "/{vendor_id}/portal-users/{vendor_user_id}/reset-password",
     response_model=PortalInviteResponse,
+    responses=refusal_responses(
+        {404: "No such vendor or portal user.", 409: "The portal user is deactivated."}
+    ),
 )
 async def reset_vendor_portal_user_password(
     vendor_id: uuid.UUID,
@@ -3465,7 +3587,17 @@ async def _lock_change_request_and_vendor(
     return await _get_scoped_change_request_for_update(db, request_id, entity_id), vendor
 
 
-@router.post("/change-requests/{request_id}/approve", response_model=VendorChangeRequestResponse)
+@router.post(
+    "/change-requests/{request_id}/approve",
+    response_model=VendorChangeRequestResponse,
+    responses=refusal_responses(
+        {
+            400: "The request's change type is unknown.",
+            404: "No such change request, or its vendor is gone.",
+            409: "The request is already resolved, or what it would change has moved since.",
+        }
+    ),
+)
 async def approve_change_request(
     request_id: uuid.UUID,
     body: VendorChangeReviewRequest | None = None,
@@ -3653,7 +3785,13 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     return VendorChangeRequestResponse.from_db(req, names=names, reveal=True)
 
 
-@router.post("/change-requests/{request_id}/reject", response_model=VendorChangeRequestResponse)
+@router.post(
+    "/change-requests/{request_id}/reject",
+    response_model=VendorChangeRequestResponse,
+    responses=refusal_responses(
+        {404: "No such change request.", 409: "The request is already resolved."}
+    ),
+)
 async def reject_change_request(
     request_id: uuid.UUID,
     body: VendorChangeReviewRequest | None = None,

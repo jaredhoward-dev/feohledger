@@ -306,7 +306,7 @@ async def get_cashflow_whatif(
     }
 
 
-@router.get("/cash_position")
+@router.get("/cash_position", responses=refusal_responses({400: "A parameter is not a number."}))
 async def get_cash_position(
     granularity: str = Query("week", pattern="^(day|week|month)$"),
     horizon_days: int = Query(90, ge=7, le=730),

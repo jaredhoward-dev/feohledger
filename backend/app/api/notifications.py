@@ -146,7 +146,11 @@ async def get_preferences(
     return NotificationPrefs(**(user.membership.notification_prefs or {}))
 
 
-@router.patch("/preferences", response_model=NotificationPrefs)
+@router.patch(
+    "/preferences",
+    response_model=NotificationPrefs,
+    responses=refusal_responses({409: "The caller is no longer a member of the workspace."}),
+)
 async def update_preferences(
     body: NotificationPrefsUpdate,
     ctrl_db: AsyncSession = Depends(get_control_db),
@@ -245,7 +249,11 @@ async def _release_device(
     )
 
 
-@router.post("/device-token", response_model=DeviceTokenResponse)
+@router.post(
+    "/device-token",
+    response_model=DeviceTokenResponse,
+    responses=refusal_responses({409: "The caller is no longer a member of the workspace."}),
+)
 async def register_device_token(
     body: DeviceTokenRegister,
     ctrl_db: AsyncSession = Depends(get_control_db),

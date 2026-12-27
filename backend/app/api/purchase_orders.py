@@ -265,7 +265,7 @@ async def _get_scoped_po(
     return po
 
 
-@router.get("/{po_id}")
+@router.get("/{po_id}", responses=refusal_responses({404: "No such purchase order."}))
 async def get_purchase_order(
     po_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -484,7 +484,12 @@ async def _refresh_po_lines(db: AsyncSession, po: PurchaseOrder, payload_lines) 
     return "refreshed"
 
 
-@router.post("/sync-erp", responses=refusal_responses({400: "No supported ERP is configured."}))
+@router.post(
+    "/sync-erp",
+    responses=refusal_responses(
+        {400: "No supported ERP is configured.", 409: "The ERP connection is lost."}
+    ),
+)
 async def sync_pos_from_erp(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),

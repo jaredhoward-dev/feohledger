@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.schemas.android_release import AndroidReleaseManifest
@@ -35,7 +36,11 @@ ANDROID_RELEASE_UNAVAILABLE = "android_release_unavailable"
 _CACHE_CONTROL = "public, max-age=60"
 
 
-@router.get("/android-latest", response_model=AndroidReleaseManifest)
+@router.get(
+    "/android-latest",
+    response_model=AndroidReleaseManifest,
+    responses=refusal_responses({404: "No Android release is published yet."}),
+)
 async def android_latest(request: Request, response: Response) -> AndroidReleaseManifest:
     await check_rate_limit(
         "android_release",

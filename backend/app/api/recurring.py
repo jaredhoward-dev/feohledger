@@ -469,7 +469,11 @@ async def create_template(
     return await _respond(db, template)
 
 
-@router.get("/{template_id}", response_model=RecurringTemplateResponse)
+@router.get(
+    "/{template_id}",
+    response_model=RecurringTemplateResponse,
+    responses=refusal_responses({404: "No such recurring template."}),
+)
 async def get_template(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -480,7 +484,11 @@ async def get_template(
     return await _respond(db, template)
 
 
-@router.patch("/{template_id}", response_model=RecurringTemplateResponse)
+@router.patch(
+    "/{template_id}",
+    response_model=RecurringTemplateResponse,
+    responses=refusal_responses({404: "No such recurring template."}),
+)
 async def update_template(
     template_id: uuid.UUID,
     body: RecurringTemplateUpdate,
@@ -780,7 +788,16 @@ async def pause_template(
     return await _respond(db, template)
 
 
-@router.post("/{template_id}/resume", response_model=RecurringTemplateResponse)
+@router.post(
+    "/{template_id}/resume",
+    response_model=RecurringTemplateResponse,
+    responses=refusal_responses(
+        {
+            404: "No such recurring template.",
+            409: "The template is not paused, or its failed period cannot be back-filled.",
+        }
+    ),
+)
 async def resume_template(
     template_id: uuid.UUID,
     body: RecurringResumeRequest | None = None,
@@ -946,7 +963,13 @@ async def end_template(
 # --------------------------------------------------------------------------- #
 
 
-@router.post("/{template_id}/generate-now", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{template_id}/generate-now",
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {404: "No such recurring template.", 409: "The template has ended."}
+    ),
+)
 async def generate_now(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1082,7 +1105,11 @@ def _generate_payload(invoice: Invoice, period_key: str) -> str:
     )
 
 
-@router.get("/{template_id}/upcoming-schedule", response_model=UpcomingScheduleResponse)
+@router.get(
+    "/{template_id}/upcoming-schedule",
+    response_model=UpcomingScheduleResponse,
+    responses=refusal_responses({404: "No such recurring template."}),
+)
 async def upcoming_schedule(
     template_id: uuid.UUID,
     count: int = Query(6, ge=1, le=60),
@@ -1106,7 +1133,11 @@ async def upcoming_schedule(
     )
 
 
-@router.get("/{template_id}/history", response_model=GeneratedHistoryResponse)
+@router.get(
+    "/{template_id}/history",
+    response_model=GeneratedHistoryResponse,
+    responses=refusal_responses({404: "No such recurring template."}),
+)
 async def template_history(
     template_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

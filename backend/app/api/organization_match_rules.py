@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
@@ -421,7 +422,11 @@ async def put_org_match_rule(
     return await _read(org, tdb)
 
 
-@router.put("/vendors/{vendor_id}", response_model=MatchRulesOut)
+@router.put(
+    "/vendors/{vendor_id}",
+    response_model=MatchRulesOut,
+    responses=refusal_responses({404: "No such vendor or GL account."}),
+)
 async def put_vendor_match_rule(
     vendor_id: uuid.UUID,
     body: MatchRuleBody,

@@ -400,7 +400,11 @@ async def budget_rollup(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/check", response_model=BudgetCheckResponse)
+@router.get(
+    "/check",
+    response_model=BudgetCheckResponse,
+    responses=refusal_responses({404: "No such budget."}),
+)
 async def check_budget(
     budget_id: uuid.UUID = Query(...),
     amount: Decimal = Query(..., ge=0),
@@ -436,7 +440,11 @@ async def check_budget(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{budget_id}", response_model=BudgetResponse)
+@router.get(
+    "/{budget_id}",
+    response_model=BudgetResponse,
+    responses=refusal_responses({404: "No such budget."}),
+)
 async def get_budget(
     budget_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -446,7 +454,11 @@ async def get_budget(
     return _to_response(await _get_budget_or_404(db, budget_id, entity_id))
 
 
-@router.get("/{budget_id}/spend", response_model=BudgetSpendResponse)
+@router.get(
+    "/{budget_id}/spend",
+    response_model=BudgetSpendResponse,
+    responses=refusal_responses({404: "No such budget."}),
+)
 async def get_budget_spend(
     budget_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -476,7 +488,11 @@ async def get_budget_spend(
     )
 
 
-@router.patch("/{budget_id}", response_model=BudgetResponse)
+@router.patch(
+    "/{budget_id}",
+    response_model=BudgetResponse,
+    responses=refusal_responses({404: "No such budget."}),
+)
 async def update_budget(
     budget_id: uuid.UUID,
     body: BudgetUpdate,

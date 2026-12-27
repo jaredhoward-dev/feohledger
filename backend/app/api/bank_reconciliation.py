@@ -926,7 +926,11 @@ async def outstanding_items(
     )
 
 
-@router.get("/{statement_id}", response_model=BankStatementResponse)
+@router.get(
+    "/{statement_id}",
+    response_model=BankStatementResponse,
+    responses=refusal_responses({404: "No such bank statement."}),
+)
 async def get_statement(
     statement_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1110,7 +1114,11 @@ async def resolve_transaction(
     return await _detail_response(db, stmt)
 
 
-@router.delete("/{statement_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{statement_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such bank statement."}),
+)
 async def delete_statement(
     statement_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

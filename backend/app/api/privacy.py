@@ -56,6 +56,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
 from app.api.refusals import (
     ERASURE_OVERRIDE_NOT_DEFERRED,
@@ -244,7 +245,11 @@ async def _audit_refused_unmasked_export(
     await db.commit()
 
 
-@router.post("/dsar", response_model=DSARResponse)
+@router.post(
+    "/dsar",
+    response_model=DSARResponse,
+    responses=refusal_responses({404: "No such person in this workspace."}),
+)
 async def dsar_export(
     body: DSARRequest,
     org: Organization = Depends(get_tenant),
@@ -402,7 +407,10 @@ async def dsar_export(
     )
 
 
-@router.get("/dsar/{request_id}/bundle")
+@router.get(
+    "/dsar/{request_id}/bundle",
+    responses=refusal_responses({404: "No such request, or the person is gone."}),
+)
 async def dsar_full_bundle(
     request_id: uuid.UUID,
     org: Organization = Depends(get_tenant),
@@ -508,7 +516,16 @@ async def dsar_full_bundle(
     )
 
 
-@router.post("/erasure", response_model=ErasureResponse)
+@router.post(
+    "/erasure",
+    response_model=ErasureResponse,
+    responses=refusal_responses(
+        {
+            404: "No such person in this workspace.",
+            409: "Open records, a report being sent or the last-admin rule hold the erasure.",
+        }
+    ),
+)
 async def erasure(
     body: ErasureRequest,
     org: Organization = Depends(get_tenant),
@@ -871,7 +888,13 @@ async def _lock_deferred_erasure(
     return row
 
 
-@router.post("/requests/{request_id}/extension", response_model=DataSubjectRequestSummary)
+@router.post(
+    "/requests/{request_id}/extension",
+    response_model=DataSubjectRequestSummary,
+    responses=refusal_responses(
+        {404: "No such request.", 409: "The request is not deferred, or cannot be extended again."}
+    ),
+)
 async def extend_deferred_erasure(
     request_id: uuid.UUID,
     body: ErasureExtensionRequest,
@@ -962,7 +985,16 @@ async def extend_deferred_erasure(
     return summary
 
 
-@router.post("/requests/{request_id}/override", response_model=ErasureResponse)
+@router.post(
+    "/requests/{request_id}/override",
+    response_model=ErasureResponse,
+    responses=refusal_responses(
+        {
+            404: "No such request, or the person is gone.",
+            409: "The request is not deferred, or something still holds the erasure.",
+        }
+    ),
+)
 async def override_deferred_erasure(
     request_id: uuid.UUID,
     body: ErasureOverrideRequest,

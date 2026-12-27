@@ -479,7 +479,11 @@ async def list_my_invoices(
     )
 
 
-@router.get("/invoices/{invoice_id}", response_model=PortalInvoiceListItem)
+@router.get(
+    "/invoices/{invoice_id}",
+    response_model=PortalInvoiceListItem,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_my_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -502,7 +506,9 @@ async def get_my_invoice(
     return _portal_invoice_item(inv, rejection_reason=reason, scheduled_date=scheduled)
 
 
-@router.get("/invoices/{invoice_id}/einvoice")
+@router.get(
+    "/invoices/{invoice_id}/einvoice", responses=refusal_responses({404: "No such invoice."})
+)
 async def get_my_invoice_einvoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -593,7 +599,10 @@ async def get_my_invoice_einvoice(
     )
 
 
-@router.get("/invoices/{invoice_id}/file")
+@router.get(
+    "/invoices/{invoice_id}/file",
+    responses=refusal_responses({404: "No such invoice, or it has no file."}),
+)
 async def get_my_invoice_file(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1329,7 +1338,11 @@ async def list_my_purchase_orders(
     )
 
 
-@router.get("/purchase-orders/{po_id}", response_model=PortalPODetail)
+@router.get(
+    "/purchase-orders/{po_id}",
+    response_model=PortalPODetail,
+    responses=refusal_responses({404: "No such purchase order."}),
+)
 async def get_my_purchase_order(
     po_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1626,7 +1639,9 @@ async def _flip_purchase_order_once(
 # ---------- Remittance ----------
 
 
-@router.get("/payments/{payment_id}/remittance")
+@router.get(
+    "/payments/{payment_id}/remittance", responses=refusal_responses({404: "No such payment."})
+)
 async def get_my_payment_remittance(
     payment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1752,7 +1767,11 @@ async def _company_info(
     )
 
 
-@router.get("/company", response_model=PortalCompanyInfoResponse)
+@router.get(
+    "/company",
+    response_model=PortalCompanyInfoResponse,
+    responses=refusal_responses({404: "The supplier record is gone."}),
+)
 async def get_my_company(
     db: AsyncSession = Depends(get_tenant_db),
     vu: VendorUser = Depends(get_current_vendor_user),
@@ -1780,7 +1799,17 @@ def _proposed_contact_email(raw: str | None) -> str | None:
     return value
 
 
-@router.patch("/company", response_model=PortalCompanyInfoResponse)
+@router.patch(
+    "/company",
+    response_model=PortalCompanyInfoResponse,
+    responses=refusal_responses(
+        {
+            400: "The email address is not valid.",
+            404: "The supplier record is gone.",
+            409: "A change of this type is already pending review.",
+        }
+    ),
+)
 async def update_my_company(
     body: PortalCompanyInfoUpdateRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1969,6 +1998,13 @@ async def _stage_change(
     "/company/bank-change",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=PortalChangeRequestResponse,
+    responses=refusal_responses(
+        {
+            400: "The bank details are not valid.",
+            404: "The supplier record is gone.",
+            409: "A bank-details change is already pending review.",
+        }
+    ),
 )
 async def request_bank_change(
     body: PortalBankChangeRequest,
@@ -2028,7 +2064,12 @@ async def request_bank_change(
     "/company/tax-id-change",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=PortalChangeRequestResponse,
-    responses={204: {"description": "The exact mask of the TIN on file: nothing staged"}},
+    responses={
+        204: {"description": "The exact mask of the TIN on file: nothing staged"},
+        **refusal_responses(
+            {404: "The supplier record is gone.", 409: "A tax ID change is already pending review."}
+        ),
+    },
 )
 async def request_tax_id_change(
     body: PortalTaxIdChangeRequest,
@@ -2108,7 +2149,11 @@ async def list_my_change_requests(
 # consumed by `services.tax_1099` so a W-8 vendor isn't reported 1099-ready.
 
 
-@router.get("/company/tax-form", response_model=PortalTaxFormResponse)
+@router.get(
+    "/company/tax-form",
+    response_model=PortalTaxFormResponse,
+    responses=refusal_responses({404: "The supplier record is gone."}),
+)
 async def get_my_tax_form(
     db: AsyncSession = Depends(get_tenant_db),
     vu: VendorUser = Depends(get_current_vendor_user),
@@ -2133,7 +2178,16 @@ async def get_my_tax_form(
     )
 
 
-@router.post("/company/tax-form", response_model=PortalTaxFormResponse)
+@router.post(
+    "/company/tax-form",
+    response_model=PortalTaxFormResponse,
+    responses=refusal_responses(
+        {
+            400: "Unknown form type, or a file that cannot be accepted.",
+            404: "The supplier record is gone.",
+        }
+    ),
+)
 async def upload_my_tax_form(
     file: UploadFile = File(...),
     form_type: str = Form(default="w9"),
@@ -2195,7 +2249,10 @@ async def upload_my_tax_form(
     )
 
 
-@router.get("/company/tax-form/file")
+@router.get(
+    "/company/tax-form/file",
+    responses=refusal_responses({404: "The supplier record is gone, or no tax form is on file."}),
+)
 async def get_my_tax_form_file(
     db: AsyncSession = Depends(get_tenant_db),
     vu: VendorUser = Depends(get_current_vendor_user),
@@ -2401,7 +2458,13 @@ async def list_my_discount_offers(
     )
 
 
-@router.post("/discount-offers/{offer_id}/accept", response_model=PortalDiscountOfferResponse)
+@router.post(
+    "/discount-offers/{offer_id}/accept",
+    response_model=PortalDiscountOfferResponse,
+    responses=refusal_responses(
+        {404: "No such discount offer.", 409: "The offer can no longer be accepted."}
+    ),
+)
 async def accept_my_discount_offer(
     offer_id: uuid.UUID,
     body: PortalAcceptOfferRequest | None = None,
@@ -2485,7 +2548,13 @@ async def accept_my_discount_offer(
     return _portal_offer_response(offer, invoice_number=invoice_number, today=today)
 
 
-@router.post("/discount-offers/{offer_id}/decline", response_model=PortalDiscountOfferResponse)
+@router.post(
+    "/discount-offers/{offer_id}/decline",
+    response_model=PortalDiscountOfferResponse,
+    responses=refusal_responses(
+        {404: "No such discount offer.", 409: "The offer can no longer be declined."}
+    ),
+)
 async def decline_my_discount_offer(
     offer_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2540,7 +2609,11 @@ async def get_my_notification_preferences(
     return PortalNotificationPreferencesResponse(**prefs_to_response(vu.notification_prefs))
 
 
-@router.patch("/notification-preferences", response_model=PortalNotificationPreferencesResponse)
+@router.patch(
+    "/notification-preferences",
+    response_model=PortalNotificationPreferencesResponse,
+    responses=refusal_responses({404: "The supplier record is gone."}),
+)
 async def update_my_notification_preferences(
     body: PortalNotificationPreferencesUpdateRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2589,7 +2662,7 @@ async def update_my_notification_preferences(
 # ---------- Card reveal (no auth — token is the credential) ----------
 
 
-@router.get("/cards/{token}")
+@router.get("/cards/{token}", responses=refusal_responses({404: "The reveal link is not valid."}))
 async def reveal_card(
     token: str,
     response: Response,
@@ -2857,7 +2930,11 @@ async def _portal_org(ctrl_db: AsyncSession, organization_id: uuid.UUID):
     ).scalar_one_or_none()
 
 
-@router.get("/invoices/{invoice_id}/chat", response_model=PortalChatThreadResponse)
+@router.get(
+    "/invoices/{invoice_id}/chat",
+    response_model=PortalChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_portal_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2940,6 +3017,7 @@ async def _post_portal_chat_message(
     "/invoices/{invoice_id}/chat",
     response_model=PortalChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such invoice."}),
 )
 async def post_portal_chat(
     invoice_id: uuid.UUID,
@@ -2959,6 +3037,7 @@ async def post_portal_chat(
     "/invoices/{invoice_id}/chat/attachments",
     response_model=PortalChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({400: "The file cannot be accepted.", 404: "No such invoice."}),
 )
 async def post_portal_chat_attachment(
     invoice_id: uuid.UUID,

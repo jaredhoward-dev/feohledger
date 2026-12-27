@@ -35,6 +35,7 @@ from app.api.auth import (
     session_is_own_proof,
 )
 from app.api.deps import get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -152,7 +153,12 @@ async def email_change_status(
     )
 
 
-@router.post("", response_model=EmailChangePending, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "",
+    response_model=EmailChangePending,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses({409: "The address cannot be changed now; the code says why."}),
+)
 async def request_email_change(
     body: EmailChangeRequestBody,
     request: Request,
@@ -258,7 +264,11 @@ async def cancel_email_change(
         )
 
 
-@router.post("/confirm", response_model=EmailChangeConfirmed)
+@router.post(
+    "/confirm",
+    response_model=EmailChangeConfirmed,
+    responses=refusal_responses({409: "The address cannot be changed now; the code says why."}),
+)
 async def confirm_email_change(
     body: EmailChangeConfirmBody,
     user: User = Depends(get_current_user),

@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ALL_ROLES, ROLE_ADMIN, get_org_id, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -174,7 +175,9 @@ async def inbound_webhook(
 # ---------------------------------------------------------------------------
 
 
-@admin_router.get("", status_code=status.HTTP_200_OK)
+@admin_router.get(
+    "", status_code=status.HTTP_200_OK, responses=refusal_responses({404: "The workspace is gone."})
+)
 async def get_intake_address(
     ctrl_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(*ALL_ROLES)),
@@ -207,7 +210,11 @@ async def get_intake_address(
     }
 
 
-@admin_router.post("/rotate-token", status_code=status.HTTP_200_OK)
+@admin_router.post(
+    "/rotate-token",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({404: "The workspace is gone."}),
+)
 async def rotate_intake_token(
     ctrl_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(ROLE_ADMIN)),

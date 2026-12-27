@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_permission
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_INVOICE_APPROVE
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
@@ -160,7 +161,13 @@ def _parse_delegate_until(raw: str) -> datetime:
     return parsed
 
 
-@router.post("/delegation", response_model=DelegationResponse)
+@router.post(
+    "/delegation",
+    response_model=DelegationResponse,
+    responses=refusal_responses(
+        {404: "No such delegate.", 409: "The caller is no longer a member of the workspace."}
+    ),
+)
 async def set_delegation(
     body: SetDelegateRequest,
     db: AsyncSession = Depends(get_control_db),
