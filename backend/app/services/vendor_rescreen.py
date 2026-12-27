@@ -72,6 +72,10 @@ logger = logging.getLogger(__name__)
 # these (from anything else) is a new flag worth surfacing.
 _FLAGGED_STATUSES = frozenset({"match", "review"})
 
+#: How often a hit on a vendor merged away mid-screen is written before giving
+#: up (a deadlock or a lost connection): no later tick selects that vendor.
+_MERGED_HIT_ATTEMPTS = 3
+
 
 def _still_due(vendor: Vendor, cutoff: datetime) -> bool:
     """Re-test, under the row lock, the predicate the id query selected on.
@@ -235,7 +239,11 @@ async def _sweep_tenant(
 
                     # Phase B: `with_for_update` bypasses the identity map, so
                     # this is a real `SELECT ... FOR UPDATE` on exactly one row.
-                    vendor = await db.get(Vendor, vendor_id, with_for_update=True)
+                    # `key_share`: an invoice being added for it does not wait.
+                    vendor = await db.get(Vendor, vendor_id, with_for_update={"key_share": True})
+                    # Only a hit on a vendor merged away meanwhile is tried again
+                    # below: any other vendor is still due on the next tick.
+                    attempts = 1
                     if (
                         vendor is not None
                         and screening.result != "clear"
@@ -251,6 +259,7 @@ async def _sweep_tenant(
                         # lets `record_screen` take its locks in id order.
                         await db.rollback()
                         vendor = await db.get(Vendor, vendor_id, populate_existing=True)
+                        attempts = _MERGED_HIT_ATTEMPTS
                     elif (
                         vendor is None
                         or not _still_due(vendor, cutoff)
@@ -270,15 +279,24 @@ async def _sweep_tenant(
                     # that was NOT already flagged flipping into match / review.
                     was_flagged = vendor.screening_status in _FLAGGED_STATUSES
 
-                    outcome = await record_screen(
-                        db,
-                        vendor=vendor,
-                        screening=screening,
-                        organization_id=vendor.organization_id,
-                        org_settings=org_settings,
-                        check_type="periodic",
-                    )
-                    await db.commit()
+                    while True:
+                        attempts -= 1
+                        try:
+                            outcome = await record_screen(
+                                db,
+                                vendor=vendor,
+                                screening=screening,
+                                organization_id=organization_id,
+                                org_settings=org_settings,
+                                check_type="periodic",
+                            )
+                            await db.commit()
+                            break
+                        except Exception:
+                            if attempts <= 0:
+                                raise
+                            await db.rollback()
+                            vendor = await db.get(Vendor, vendor_id, populate_existing=True)
                     screened += 1
                 except Exception as exc:  # noqa: BLE001 — one vendor must not halt the tenant
                     # Class only — a sanctions-adapter or asyncpg error message

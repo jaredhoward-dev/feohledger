@@ -15,6 +15,7 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -354,6 +355,188 @@ async def test_a_merge_waits_for_an_uncommitted_hit_and_then_refuses(realdb, ver
         assert res.json()["detail"]["code"] == VENDOR_MERGE_UNRESOLVED_SCREEN
     async with realdb.sessionmaker(TENANT)() as s:
         assert not (await merge_chain(s, duplicate)).merged
+
+
+async def _canonical_locked_first(realdb, name: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """A pair whose canonical every in-order locker takes before the duplicate."""
+    while True:
+        canonical, duplicate = await _pair(realdb, name)
+        if canonical < duplicate:
+            return canonical, duplicate
+
+
+_EDITS = {
+    "patch": ("PATCH", "/api/vendors/{id}", {"name": "Renamed Trading"}),
+    "w9": ("PATCH", "/api/tax/vendors/{id}/w9", {"tax_id": "12-3456789"}),
+    "tin_verify": ("POST", "/api/tax/vendors/{id}/tin-verify", {"tax_id": "12-3456789"}),
+    "enrichment": (
+        "POST",
+        "/api/enrichment/vendors/{id}/apply",
+        {"fields": [{"field": "name", "value": "Renamed Trading"}]},
+    ),
+}
+
+
+async def _edit(realdb, how: str, vendor_id):
+    method, path, body = _EDITS[how]
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        return await c.request(method, path.format(id=vendor_id), json=body)
+
+
+async def _beside_an_in_order_locker(realdb, canonical, duplicate, request):
+    """Run ``request`` while another session holds the canonical and then takes
+    the duplicate, as an ERP sync or a merge does. A request holding the
+    duplicate while it waits for the canonical would close a cycle."""
+    async with realdb.sessionmaker(TENANT)() as other:
+
+        async def lock(vendor_id):
+            await other.execute(
+                select(Vendor.id).where(Vendor.id == vendor_id).with_for_update(key_share=True)
+            )
+
+        await lock(canonical)
+        task = asyncio.create_task(request)
+        await _until_waiting(realdb, task)
+        await other.execute(text("SET LOCAL lock_timeout = '5s'"))
+        await lock(duplicate)
+        await other.commit()
+    return await task
+
+
+@pytest.mark.parametrize("how", list(_EDITS))
+async def test_an_edit_beside_an_in_order_locker_keeps_its_hit(realdb, how):
+    canonical, duplicate = await _canonical_locked_first(realdb, "Contended")
+    await _merged(realdb, canonical, duplicate)
+    with _Provider(MATCH).installed():
+        res = await _beside_an_in_order_locker(
+            realdb, canonical, duplicate, _edit(realdb, how, duplicate)
+        )
+    assert res.status_code == 200, res.text
+    await _assert_held(realdb, canonical, duplicate, MATCH)
+
+
+async def test_a_revoke_beside_an_in_order_locker_holds_the_canonical(realdb):
+    canonical, duplicate = await _canonical_locked_first(realdb, "Contended Revoke")
+    hit = await _screen(realdb, duplicate, REVIEW, unblock=True)
+    assert (await _adjudicate(realdb, duplicate, hit)).status_code == 201
+    await _merged(realdb, canonical, duplicate)
+    path = f"{duplicate}/screening/adjudication/revoke"
+    res = await _beside_an_in_order_locker(
+        realdb, canonical, duplicate, _post(realdb, path, "cfo", reason="New evidence.")
+    )
+    assert res.status_code == 200, res.text
+    assert (await _load(realdb, canonical)).payments_blocked is True
+
+
+async def test_an_invoice_for_a_vendor_being_screened_does_not_wait(realdb):
+    canonical, duplicate = await _pair(realdb, "Invoiced")
+    await _merged(realdb, canonical, duplicate)
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as screening, mk() as entry:
+        await _record(realdb, screening, duplicate, MATCH)
+        await entry.execute(text("SET LOCAL lock_timeout = '2s'"))
+        for vendor_id in (canonical, duplicate):
+            entry.add(
+                Invoice(
+                    organization_id=realdb.info(TENANT).org_id,
+                    invoice_number=f"NOWAIT-{uuid.uuid4().hex[:8]}",
+                    vendor_name="Invoiced",
+                    vendor_id=vendor_id,
+                    amount=Decimal("10.00"),
+                    currency="USD",
+                    status=InvoiceStatus.new,
+                    correlation_id=uuid.uuid4(),
+                )
+            )
+        await entry.commit()
+        await screening.commit()
+    assert (await _load(realdb, canonical)).payments_blocked is True
+
+
+async def test_a_tin_changed_during_its_check_is_not_stamped_verified(realdb):
+    """The vendor is locked after the TIN provider answers, so it can move."""
+    vendor_id = await _vendor(realdb, "Rekeyed")
+
+    async def _set(value):
+        async with realdb.sessionmaker(TENANT)() as s:
+            await s.execute(update(Vendor).where(Vendor.id == vendor_id).values(tax_id=value))
+            await s.commit()
+
+    class _Tin:
+        provider_name = "mock"
+
+        async def validate(self, **_):
+            await _set("98-7654321")
+            return SimpleNamespace(is_valid=True)
+
+    await _set("12-3456789")
+    with patch("app.api.tax._require_tin_adapter", lambda org: _Tin()):
+        async with realdb.client(key=TENANT, role="ap_manager") as c:
+            res = await c.post(f"/api/tax/vendors/{vendor_id}/tin-verify", json={})
+    assert res.status_code == 409, res.text
+    vendor = await _load(realdb, vendor_id)
+    assert (vendor.tax_id, vendor.tin_verified_at) == ("98-7654321", None)
+
+
+# --- an answer that cannot be stored ------------------------------------------
+
+_SECRET = "Named Person 1970-01-01"
+
+
+def _audit_fails(times: int | None = None):
+    """The ``vendor.screened`` row fails, ``times`` times or always."""
+    from app.services import vendor_screening
+
+    real = vendor_screening.dispatch_audit
+    failed = 0
+
+    async def _dispatch(*args, **kw):
+        nonlocal failed
+        if times is None or failed < times:
+            failed += 1
+            raise RuntimeError(_SECRET)
+        return await real(*args, **kw)
+
+    return patch.object(vendor_screening, "dispatch_audit", _dispatch)
+
+
+@pytest.mark.parametrize("how", [*_EDITS, "screen", "bulk"])
+async def test_a_match_that_cannot_be_stored_fails_the_request(realdb, how, caplog):
+    vendor_id = await _vendor(realdb, "Unstored")
+    with _Provider(MATCH).installed(), _audit_fails():
+        if how == "screen":
+            res = await _post(realdb, f"{vendor_id}/screen")
+        elif how == "bulk":
+            res = await _post(realdb, "bulk/screen", ids=[str(vendor_id)])
+        else:
+            res = await _edit(realdb, how, vendor_id)
+    assert res.status_code == 503, res.text
+    assert _SECRET not in res.text
+    assert _SECRET not in caplog.text
+    # The edit went with it: nothing says this vendor was changed and screened.
+    vendor = await _load(realdb, vendor_id)
+    assert (vendor.name, vendor.tax_id, vendor.last_screened_at) == ("Unstored", None, None)
+    assert await _checks(realdb, vendor_id) == []
+
+
+async def test_a_vendor_is_not_created_without_the_hit_on_it(realdb):
+    with _Provider(MATCH).installed(), _audit_fails():
+        async with realdb.client(key=TENANT, role="ap_manager") as c:
+            res = await c.post("/api/vendors", json={"name": "Never Made", "code": "NM-1"})
+    assert res.status_code == 503, res.text
+    async with realdb.sessionmaker(TENANT)() as s:
+        assert await s.scalar(select(Vendor.id).where(Vendor.name == "Never Made")) is None
+
+
+async def test_a_sweep_hit_merged_mid_call_is_tried_again(realdb):
+    """No later tick selects a retired vendor."""
+    canonical, duplicate = await _pair(realdb, "Sweep Retried")
+    await _only_due(realdb, duplicate)
+    provider = _Provider(MATCH, lambda: _merged(realdb, canonical, duplicate))
+    with _audit_fails(times=1):
+        assert await _sweep(realdb, provider) == (1, 1, 0)
+    assert provider.calls == 1
+    await _assert_held(realdb, canonical, duplicate, MATCH)
 
 
 # --- a stamp taken off a retired vendor's hit ---------------------------------

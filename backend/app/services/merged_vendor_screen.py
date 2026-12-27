@@ -105,6 +105,16 @@ async def lock_merge_chain(db: AsyncSession, vendor_id: uuid.UUID) -> MergeChain
     """Lock ``vendor_id`` and the vendors it was merged into, and return the
     chain as it stands under those locks. Held to the caller's commit.
 
+    Called BEFORE the transaction writes or locks any vendor: one that already
+    holds ``vendor_id`` would take the others out of order, and could wait in a
+    cycle with a sync, a bulk change or a merge that holds the canonical. An edit
+    that ends in a screen calls :func:`lock_vendor_for_edit` first; the screen's
+    own call then finds every row held.
+
+    ``FOR NO KEY UPDATE``: it excludes a merge and every other vendor locker or
+    writer, but not the foreign-key check of an invoice being added for one of
+    these vendors.
+
     A merge locks the same rows, all in id order. So a merge that committed
     first is seen here, and one that comes later waits, then reads the screen
     this transaction stored and refuses. The rows are taken in id order too: a
@@ -118,7 +128,7 @@ async def lock_merge_chain(db: AsyncSession, vendor_id: uuid.UUID) -> MergeChain
             select(Vendor.id)
             .where(Vendor.id.in_([vendor_id, *chain.vendor_ids]))
             .order_by(Vendor.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         current = await merge_chain(db, vendor_id)
         if current == chain:
@@ -126,6 +136,18 @@ async def lock_merge_chain(db: AsyncSession, vendor_id: uuid.UUID) -> MergeChain
             return chain
         await savepoint.rollback()
         chain = current
+
+
+async def lock_vendor_for_edit(db: AsyncSession, vendor_id: uuid.UUID) -> Vendor | None:
+    """Lock a vendor about to be edited, screened or judged, with the vendors it
+    was merged into (:func:`lock_merge_chain`), and return it as locked. None
+    when there is no such vendor. The first vendor lock of the transaction."""
+    await lock_merge_chain(db, vendor_id)
+    return (
+        await db.execute(
+            select(Vendor).where(Vendor.id == vendor_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
 
 
 async def hold_canonical(
@@ -164,7 +186,7 @@ async def hold_canonical(
             await db.execute(
                 select(Vendor)
                 .where(Vendor.id == target_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
         ).scalar_one()

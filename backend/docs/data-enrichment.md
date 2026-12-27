@@ -739,7 +739,7 @@ named fields change, never a silent overwrite of everything.
   payment — but `FEOH_VENDOR_RESCREEN_ENABLED` is off by default, so the
   vendor dashboard and the screening review queue could show a stale `clear`
   indefinitely. Best-effort inside a SAVEPOINT: a provider outage never fails
-  the apply. `address` / `website` are not identity fields and do not
+  the apply, but an answer that cannot be stored does (503, decisions §988). `address` / `website` are not identity fields and do not
   re-screen (a real provider is a metered call).
 
 ## Config (org settings, all safe defaults — no key required)

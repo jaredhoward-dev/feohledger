@@ -71,13 +71,19 @@ retired vendor would hold nothing (`services/merged_vendor_screen`, decisions
   its own to adjudicate may be screened, since nothing else could settle it.
 - **A screen in flight while the merge commits is recorded, and its hit moves.**
   `record_screen`, which every stored screen goes through, locks the vendor and
-  the ones it was merged into, in id order as a merge does. Either the merge
+  the ones it was merged into (`FOR NO KEY UPDATE`, so an invoice being entered
+  for one does not wait), in id order as a merge does. Either the merge
   waits, reads the hit and refuses, or the screen reads the merge. Then an
   undecided `match` or `review` sets `payments_blocked` on the canonical, closes
   its live cards and writes `vendor.payment_blocked` there (`trigger:
   merged_vendor_screen`, `merged_vendor_id`, `newly_blocked`). The check is
   stored on the canonical with `screened_vendor_id` naming the retired vendor,
   as a merge would have left it.
+- **An edit that ends in a screen takes those locks first**, before it changes
+  anything (`lock_vendor_for_edit`): `PATCH /vendors/{id}`, the W-9 and TIN
+  edits, an enrichment apply, a change-request approval, and a revoke. Holding
+  the retired vendor and then asking for the canonical could deadlock with a
+  sync, a bulk change or a merge.
 - **The same when a retired vendor's hit loses its adjudication**, by a revoke
   or an edit of its name, tax id or bank details.
 - **The block stays until the hit is decided.** `/unblock` answers 409
@@ -157,15 +163,19 @@ org_settings, check_type, actor_id=None, correlation_id=None,
 sanctions_adapter=None)` is the single primitive. It runs the adapter, appends a
 `sanctions_checks` row, denormalises `screening_status` / `last_screened_at`,
 sets `payments_blocked` on a `match`, and writes a PII-free `vendor.screened`
-audit row. It mutates the session but does **not** commit — the caller owns the
+audit row. A provider answer that cannot be stored raises
+`ScreenNotRecordedError` (503), on every path below: it may be a hit, so the
+request fails and nothing it changed is kept (decisions §988). "Best-effort"
+below means only that a provider that is down or fails does not stop the write.
+It mutates the session but does **not** commit — the caller owns the
 transaction (mirrors `check_payment_compliance`). Returns a `ScreenOutcome`.
 
 Call sites:
 
 - **Vendor create / update** (`api/vendors.py`) — `check_type="initial"`. Update
   re-screens only when an identity field changed (`name`, `tax_id`,
-  `bank_details.country`, beneficial owners). Best-effort: a screening failure
-  never blocks the vendor write. Gated by `FEOH_VENDOR_SCREENING_ENABLED`.
+  `bank_details.country`, beneficial owners). Best-effort: a provider
+  failure never blocks the vendor write. Gated by `FEOH_VENDOR_SCREENING_ENABLED`.
 - **Other tax-ID writers** — `PATCH /api/tax/vendors/{id}/w9`, the
   `POST /api/tax/vendors/{id}/tin-verify` override, and ERP vendor sync
   (`services/vendor_sync.py`, for an existing row whose `name` or `tax_id` the
@@ -189,7 +199,7 @@ Call sites:
   payment hold, which also refuses its ERP push (decisions §286). A `paid`
   invoice is out of reach when the change lands, so voiding its payment
   re-raises the flag when the bank change was approved after that payment was
-  made. Best-effort — a screening
+  made. Best-effort — a provider
   failure never blocks applying the approved change. Gated by
   `FEOH_VENDOR_SCREENING_ENABLED`.
 
@@ -387,11 +397,11 @@ flips to `match` / `review`. Disabled by default (`FEOH_VENDOR_RESCREEN_ENABLED`
 
 **The provider is called with no lock held**: the vendor is read unlocked,
 screened (`vendor_screening.call_sanctions_provider`), then re-read
-`FOR UPDATE`, re-checked (still active, still due, same screened inputs) and
+`FOR NO KEY UPDATE`, re-checked (still active, still due, same screened inputs) and
 recorded (`vendor_screening.record_screen`), so a bank-change approval, block or
 deactivation never waits on the provider. A result for a vendor that changed
 meanwhile is dropped, except a hit on one merged away: no later tick would screen
-it, so it is recorded and holds the canonical (§ A hit on a merged-away vendor).
+it, so it is recorded, three tries, and holds the canonical (§ A hit on a merged-away vendor).
 
 **Each vendor is screened and committed on its own**, and a vendor whose screen
 raises is logged (exception CLASS only), counted in `RescreenResult.vendor_failures`,

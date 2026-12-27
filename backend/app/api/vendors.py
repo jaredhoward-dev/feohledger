@@ -131,6 +131,7 @@ from app.services.email_text import (
 )
 from app.services.erp_link_realm import connection_realm
 from app.services.merged_vendor_screen import (
+    lock_vendor_for_edit,
     manual_screen_refusal,
     undecided_merged_screen_refusal,
 )
@@ -171,7 +172,11 @@ from app.services.vendor_notifications import (
     notify_vendor_of_change_request_outcome,
     vendor_notice_locale,
 )
-from app.services.vendor_screening import screen_best_effort, screen_vendor_record
+from app.services.vendor_screening import (
+    ScreenNotRecordedError,
+    screen_best_effort,
+    screen_vendor_record,
+)
 from app.services.vendor_sync import sync_vendors_from_erp
 from app.services.vendor_tax_id import rekey_tax_id, resolve_masked_tax_id
 from app.services.workflow_engine import VALID_TRANSITIONS
@@ -285,7 +290,11 @@ async def _stage_ap_bank_change(
     takes the same lock in `api/portal._stage_change`) both read "nothing
     pending" and both insert.
     """
-    await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
+    # `key_share`, the strength the edit already holds it at: a plain `FOR UPDATE`
+    # would wait for any invoice being added for this vendor.
+    await db.execute(
+        select(Vendor.id).where(Vendor.id == vendor.id).with_for_update(key_share=True)
+    )
     dup = (
         await db.execute(
             select(VendorChangeRequest).where(
@@ -1021,6 +1030,10 @@ async def bulk_screen_vendors(
                 check_type="manual",
                 actor_id=user.id,
             )
+        except ScreenNotRecordedError:
+            # The provider answered, perhaps with a hit: not a skipped row. The
+            # results before it are committed.
+            raise
         except Exception as exc:  # noqa: BLE001
             # Log the exception type only, never the message/traceback — a
             # sanctions adapter's error string could embed a vendor
@@ -1657,13 +1670,9 @@ async def update_vendor(
     # the committed row, or a merge committing between this read and the write
     # (`services/vendor_merge` locks the same rows) would leave a merged vendor
     # reopened as `unverified`.
-    result = await db.execute(
-        select(Vendor)
-        .where(Vendor.id == vendor_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    vendor = result.scalar_one_or_none()
+    # With the vendors it was merged into: the re-screen below may have to hold
+    # them, and taking them after this row could deadlock (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
@@ -1969,6 +1978,8 @@ async def screen_vendor(
             check_type="manual",
             actor_id=user.id,
         )
+    except ScreenNotRecordedError:
+        raise
     except Exception as exc:  # noqa: BLE001
         # Log the exception type, never the message/traceback. A sanctions
         # adapter's error string could embed a vendor identifier; interpolating
@@ -2177,14 +2188,8 @@ async def _lock_vendor(
     # For the unblock and the adjudication routes. Locked, so two reviewers cannot
     # both pass the gate and stamp twice (the partial unique index would refuse
     # the second as a 500 otherwise).
-    vendor = (
-        await db.execute(
-            select(Vendor)
-            .where(Vendor.id == vendor_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    # With the vendors it was merged into: a revoke may hold them (§988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
     return vendor
@@ -3497,14 +3502,8 @@ async def _lock_change_request_and_vendor(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Change request not found", include_shared=True
     )
-    vendor = (
-        await db.execute(
-            select(Vendor)
-            .where(Vendor.id == vendor_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    # With the vendors it was merged into, which the re-screen may hold (§988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
     return await _get_scoped_change_request_for_update(db, request_id, entity_id), vendor
