@@ -1,11 +1,14 @@
 """Which HTTP statuses a route refuses with, read from the source (no database).
 
-Used by ``test_refusal_declarations.py`` (decisions §960, §993). ``statuses_of``
+Used by ``test_refusal_declarations.py`` (decisions §960, §993, §1007). ``statuses_of``
 starts at a function and evaluates every ``raise`` that can leave it, following
 
 * functions defined in the SAME module that it calls or passes along, nested
   functions, and the methods of same-module classes it builds, transitively,
   with each call's own arguments bound (``_refuse(409, ...)``);
+* ONE call out of that module, to a function of any other ``app`` module
+  (``services.review.approve_invoice``, ``tenant.ensure_in_entity_scope``), read
+  with its own module's helpers; a call it makes to a third module is not read;
 * a ``raise build()`` or ``raise refusal.http()`` into whatever function built
   the exception, in any ``app`` module;
 * a status held in a constant, a literal, a parameter, a conditional, a dict of
@@ -43,7 +46,7 @@ _UNREADABLE = object()
 #: What each function body declares, read once per function.
 _COLLECTED: dict[ast.AST, tuple[dict, dict, dict]] = {}
 #: Results that depended on no argument, so any call gives the same answer.
-_SETTLED: dict[tuple[str, ast.AST], frozenset[Status]] = {}
+_SETTLED: dict[tuple[str, ast.AST, bool], frozenset[Status]] = {}
 
 
 @cache
@@ -76,8 +79,11 @@ class _Scope:
         module: dict[str, Any],
         label: str,
         parent: _Scope | None = None,
+        home: bool = True,
     ) -> None:
         self.node = node
+        #: Still in the module reading started in, so one call out is followed.
+        self.home = home
         self.module = module
         self.label = label
         self.parent = parent
@@ -105,7 +111,7 @@ class _Scope:
                 self.defs[n.name] = n
                 outer = {x for s in ast.walk(n) if isinstance(s, ast.Nonlocal) for x in s.names}
                 if outer:
-                    inner = _Scope(n, self.module, self.label, self)
+                    inner = _Scope(n, self.module, self.label, self, self.home)
                     for name in outer:
                         self.locals.setdefault(name, []).extend(inner.locals.get(name, []))
             elif isinstance(n, (ast.Import, ast.ImportFrom)):
@@ -231,13 +237,15 @@ class _Reader:
         if isinstance(target, _FUNCTIONS):
             assert caller is not None
             home = caller.owner(target.name) or caller
-            scope = _Scope(target, home.module, f"{home.label}.{target.name}", home)
+            scope = _Scope(target, home.module, f"{home.label}.{target.name}", home, home.home)
         else:
             fn = inspect.unwrap(target)
             node = _tree(fn)
             if node is None:
                 return None
-            scope = _Scope(node, fn.__globals__, f"{fn.__module__}.{fn.__qualname__}")
+            label = f"{fn.__module__}.{fn.__qualname__}"
+            near = caller is None or (caller.home and caller.module is fn.__globals__)
+            scope = _Scope(node, fn.__globals__, label, home=near)
         if call is not None and caller is not None:
             scope.bind(call, caller)
         return scope
@@ -265,7 +273,7 @@ class _Reader:
         )
 
     def once(self, what: str, scope: _Scope, work: Callable[[], Found]) -> Found:
-        key = (what, scope.node)
+        key = (what, scope.node, scope.home)
         if key in _SETTLED:
             return _SETTLED[key]
         if key in self.active:
@@ -286,6 +294,10 @@ class _Reader:
             home = scope.owner(func.id)
             if home is not None and func.id in home.defs:
                 return home.defs[func.id]
+            if home is not None and func.id in home.bound and func.id not in home.locals:
+                self.particular += 1
+                value, where = home.bound[func.id]
+                return where.static(value)
         return scope.static(func)
 
     # -- statements ------------------------------------------------------
@@ -316,7 +328,7 @@ class _Reader:
                 if isinstance(target, type):
                     for member in vars(target).values():
                         if inspect.isfunction(member):
-                            found |= self.raises(self.enter(member))
+                            found |= self.raises(self.enter(member, scope))
                 else:
                     found |= self.raises(self.enter(target, scope, call))
                 if call is not None:
@@ -336,7 +348,11 @@ class _Reader:
         if not callable(target):
             return False
         fn = inspect.unwrap(target)
-        return inspect.isfunction(fn) and fn.__module__ == scope.module.get("__name__")
+        if not inspect.isfunction(fn):
+            return False
+        if fn.__module__ == scope.module.get("__name__"):
+            return True
+        return scope.home and fn.__module__.startswith("app.")
 
     @staticmethod
     def catcher(node: ast.Try | ast.TryStar, scope: _Scope) -> ast.ExceptHandler | None:
@@ -486,7 +502,7 @@ class _Reader:
         home = scope.owner(expr.id)
         if home is None:
             return unread
-        key = ("name", read.__name__, home.node, expr.id)
+        key = ("name", read.__name__, home.node, expr.id, home.home)
         if key in self.active:
             self.particular += 1
             return NOTHING

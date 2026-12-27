@@ -5,15 +5,16 @@ own; a refusal the code raises itself (``raise HTTPException(404, ...)``) is
 missing from the OpenAPI schema unless the route lists it in ``responses=``. A
 client generator then has no type for it and a schema fuzzer reports a status
 the schema says cannot happen. §676 documented every 422; this guard covers the
-other three coded refusal statuses (decisions §960, §993).
+other three coded refusal statuses (decisions §960, §993, §1007).
 
 How it reads a route, with no database: it walks the route table
 (``iter_route_contexts``) and ``tests/refusal_scanner.py`` evaluates every
 ``raise`` the handler can reach in its own module: its body, the helpers it
 calls (a ``_get_or_404``, a ``_refuse(409, ...)``), and the dependencies that
-module defines, transitively. Each status must be in the operation's
-``responses`` in ``app.openapi()``, which includes what the route's router
-declares for all of its routes.
+module defines, transitively, and one call further, into any other ``app``
+module (a ``services/`` function, ``ensure_in_entity_scope``). Each status must
+be in the operation's ``responses`` in ``app.openapi()``, which includes what the
+route's router declares for all of its routes.
 
 A status that cannot be resolved (``exc.status_code`` of a service's error) is
 ``?``, and fails like an undeclared one. Either make the code say it, or read
@@ -22,17 +23,16 @@ the code and record the answer in ``READ_BY_HAND``.
 What it still cannot see, so a green run does not mean every refusal is
 declared:
 
-* a refusal raised inside another module: a dependency such as ``get_tenant``,
-  ``ensure_in_entity_scope``, a ``services/`` function;
+* a refusal two modules away: a service that calls another service, a method of
+  an object a service returned;
+* a dependency another module defines (``get_tenant``, ``require_permission``);
 * an exception other than ``HTTPException`` that ``app.main`` maps to a status.
 
 Routes left out of the schema (``include_in_schema=False``) are skipped: they
 have no published operation to declare a response on.
 
 ``BASELINE`` lists the routes that still owe a declaration, with the statuses.
-It only shrinks: a route that newly raises an undeclared refusal fails, and so
-does a baselined entry that has since been declared (or stopped raising)
-without being removed here.
+It is empty, and stays so: declare a new refusal on its route instead.
 """
 
 from __future__ import annotations
@@ -45,6 +45,9 @@ from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.api.refusals import ActionRefusal
 from app.main import app
+from app.services.erp_send import start_erp_send
+from app.services.workflow_engine import get_invoice_for_update
+from app.tenant import ensure_in_entity_scope
 from tests.refusal_scanner import route_statuses, statuses_of
 
 CHECKED_STATUSES = frozenset({400, 404, 409})
@@ -64,6 +67,9 @@ _OWNER = "app.api.workspace_owner._refused: exc.status"
 _DISPUTE = "app.api.workspace_owner._dispute_refused: exc.status"
 _EXTERNAL = "app.api.payments._external_refusal_http: r.http_status"
 _ERP_LINK = "app.api.vendors._erp_adapter_for_link: exc.status_code"
+#: Our own database refusing a page of the ERP's rows: a 500, never an
+#: ``HTTPException`` (neither sync's page hook raises one).
+_ERP_PAGE = "app.api.erp_listing_sync.read_listing_committing_pages: wrapped.original"
 READ_BY_HAND: dict[str, dict[str, str]] = {
     "POST /api/enrichment/vendors/consolidation/merge": {
         "app.api.enrichment.merge_vendor_consolidation: exc.status_code": "404 409"
@@ -76,6 +82,24 @@ READ_BY_HAND: dict[str, dict[str, str]] = {
     "POST /api/expense-reports/{report_id}/approve": {
         "app.services.expense_controls.report_approve_check: cfo.refusal": ""
     },
+    # `erp_bill_void.VoidRefused`: 409, or a 403 / 502 this guard does not check.
+    "GET /api/invoices/{invoice_id}/erp-bill-confirmation": {
+        "app.api.workflow.lookup_erp_bill_to_confirm: refused_.status_code": "409"
+    },
+    "GET /api/invoices/{invoice_id}/erp-orphan-bill": {
+        "app.api.workflow.lookup_erp_orphan_bill: refused_.status_code": "409"
+    },
+    "POST /api/invoices/{invoice_id}/confirm-erp-bill": {
+        "app.api.workflow.confirm_erp_bill: refused_.status_code": "409"
+    },
+    "POST /api/invoices/{invoice_id}/void-erp": {
+        "app.api.workflow.void_erp: refused.status_code": "409"
+    },
+    "POST /api/invoices/{invoice_id}/void-erp-orphan-bill": {
+        "app.api.workflow.void_erp_orphan_bill: refused.status_code": "409"
+    },
+    "POST /api/gl-accounts/sync-erp": {_ERP_PAGE: ""},
+    "POST /api/vendors/sync-erp": {_ERP_PAGE: ""},
     "POST /api/organization/owner/claim": {_OWNER: "409"},
     "POST /api/organization/owner/claim/back-domain": {_OWNER: "404 409"},
     "POST /api/organization/owner/claim/cancel": {_OWNER: "404 409"},
@@ -115,6 +139,7 @@ READ_BY_HAND: dict[str, dict[str, str]] = {
 #: exist. A status listed here is unguarded on that route, so before adding a
 #: raise of the same status there, take the entry out.
 _REREAD = "Only the re-read of the row the request has just created answers it."
+_NEW_INVOICE = "The invoice this request creates always may go from new to pending."
 NEVER_SENT: dict[str, tuple[str, str]] = {
     "GET /api/credit-memos": (
         "409",
@@ -126,87 +151,25 @@ NEVER_SENT: dict[str, tuple[str, str]] = {
     "POST /api/expense-policies": ("404", _REREAD),
     "POST /api/expense-preapprovals": ("404", _REREAD),
     "POST /api/expense-reports": ("404", _REREAD),
+    "POST /api/exceptions/bulk/resolve": (
+        "409",
+        "Each row is asked clear_refusal first, under its lock, and skipped when it answers.",
+    ),
+    "POST /api/invoices/upload": ("409", _NEW_INVOICE),
+    "POST /api/invoices/{invoice_id}/unlink-contract": (
+        "400",
+        "Unlinking names no contract, so the shared helper has no contract id to parse.",
+    ),
+    "POST /api/portal/invoices": ("409", _NEW_INVOICE),
     "POST /api/vendors": (
         "409",
         "_stage_ap_bank_change refuses a second pending change; a new vendor has none.",
     ),
 }
 
-#: ``"METHOD /path": "statuses still undeclared"``, sorted. Remove a line (or a
-#: status from it) when the route declares what it raises. Never add one for a new raise.
-BASELINE: dict[str, str] = {
-    "DELETE /api/admin/roles/{role_id}": "404 409",
-    "DELETE /api/admin/users/{user_id}": "404 409",
-    "DELETE /api/catalogs/items/{item_id}": "404",
-    "DELETE /api/catalogs/{catalog_id}": "404",
-    "DELETE /api/invoices/{invoice_id}": "404 409",
-    "DELETE /api/invoices/{invoice_id}/file": "404 409",
-    "DELETE /api/partner/children/{child_id}": "404",
-    "DELETE /api/partner/invitations/{invitation_id}": "404 409",
-    "GET /api/catalogs/punchout/sessions/{session_id}": "404",
-    "GET /api/catalogs/{catalog_id}": "404",
-    "GET /api/catalogs/{catalog_id}/items": "404",
-    "GET /api/catalogs/{catalog_id}/punchout/sessions": "404",
-    "GET /api/invoices/assignable-reviewers": "404",
-    "GET /api/invoices/vendor-suggestions": "404",
-    "GET /api/invoices/{invoice_id}": "404",
-    "GET /api/invoices/{invoice_id}/audit-log": "404",
-    "GET /api/invoices/{invoice_id}/chat": "404",
-    "GET /api/invoices/{invoice_id}/einvoice": "400 404",
-    "GET /api/invoices/{invoice_id}/erp-bill-confirmation": "409 ?",
-    "GET /api/invoices/{invoice_id}/erp-orphan-bill": "409 ?",
-    "GET /api/invoices/{invoice_id}/export": "404",
-    "GET /api/invoices/{invoice_id}/peppol-transmissions": "404",
-    "GET /api/invoices/{invoice_id}/review-actions": "404",
-    "GET /api/invoices/{invoice_id}/summary": "404",
-    "GET /api/invoices/{invoice_id}/workflow": "404",
-    "GET /api/partner/children/{child_id}/branding": "404",
-    "GET /api/partner/children/{child_id}/detach-preview": "404",
-    "GET /api/workflows/{workflow_id}/export": "404",
-    "GET /api/workflows/{workflow_id}/versions": "404",
-    "PATCH /api/admin/roles/{role_id}": "404",
-    "PATCH /api/admin/users/{user_id}": "404 409",
-    "PATCH /api/catalogs/items/{item_id}": "400 404",
-    "PATCH /api/catalogs/{catalog_id}": "400 404",
-    "PATCH /api/workflows/{workflow_id}": "404 409",
-    "POST /api/admin/roles": "400 409",
-    "POST /api/admin/users": "404 409",
-    "POST /api/admin/users/bulk-delete": "404 409",
-    "POST /api/admin/users/{user_id}/confirm-independent": "404 409",
-    "POST /api/admin/users/{user_id}/delete-override": "404 409",
-    "POST /api/admin/users/{user_id}/revoke-sessions": "404 409",
-    "POST /api/catalogs": "400 404",
-    "POST /api/catalogs/punchout/sessions/{session_id}/convert": "404",
-    "POST /api/catalogs/{catalog_id}/items": "400 404",
-    "POST /api/invoices/bulk-recode-gl": "400",
-    "POST /api/invoices/bulk/export": "404",
-    "POST /api/invoices/import-csv": "400",
-    "POST /api/invoices/upload": "400",
-    "POST /api/invoices/{invoice_id}/assign": "404 409",
-    "POST /api/invoices/{invoice_id}/chat": "400 404",
-    "POST /api/invoices/{invoice_id}/chat/attachments": "400 404",
-    "POST /api/invoices/{invoice_id}/chat/reopen": "404",
-    "POST /api/invoices/{invoice_id}/chat/resolve": "404",
-    "POST /api/invoices/{invoice_id}/confirm-erp-bill": "409 ?",
-    "POST /api/invoices/{invoice_id}/extract": "400 409",
-    "POST /api/invoices/{invoice_id}/file": "400 409",
-    "POST /api/invoices/{invoice_id}/peppol-send": "400 404",
-    "POST /api/invoices/{invoice_id}/recall-approval": "409",
-    "POST /api/invoices/{invoice_id}/reset-extraction": "409",
-    "POST /api/invoices/{invoice_id}/resubmit": "409",
-    "POST /api/invoices/{invoice_id}/route-intercompany": "400 404 409",
-    "POST /api/invoices/{invoice_id}/summary/regenerate": "404",
-    "POST /api/invoices/{invoice_id}/unlink-contract": "400",
-    "POST /api/invoices/{invoice_id}/void-erp": "?",
-    "POST /api/invoices/{invoice_id}/void-erp-orphan-bill": "?",
-    "POST /api/partner/children": "400 409",
-    "POST /api/partner/children/provision": "409",
-    "POST /api/partner/children/{child_id}/members": "404 409",
-    "POST /api/partner/children/{child_id}/owner": "404 409",
-    "POST /api/workflows/{workflow_id}/versions": "404",
-    "PUT /api/invoices/{invoice_id}/file": "400 404 409",
-    "PUT /api/partner/children/{child_id}/branding": "404",
-}
+#: ``"METHOD /path": "statuses still undeclared"``, sorted. Never add one for a
+#: new raise; the scanner reading further is the one reason to fill it again.
+BASELINE: dict[str, str] = {}
 
 
 def _fmt(statuses) -> str:
@@ -278,6 +241,10 @@ def _refuse(code, detail="x"):
 
 def _built(code=409):
     return HTTPException(code, "built")
+
+
+def _raise_as(error):
+    raise error("x")
 
 
 def _gate(row):
@@ -423,6 +390,46 @@ def test_scanner_drops_a_refusal_the_caller_swallows():
     assert statuses_of(replaced) == {409}
 
 
+def test_scanner_follows_one_call_into_another_module():
+    async def looks_up(db):
+        await ensure_in_entity_scope(db, None, None, None, detail="gone")
+
+    async def through_a_helper(db):
+        async def load():
+            return await get_invoice_for_update(db, None)
+
+        await load()
+
+    async def swallowed(db):
+        try:
+            await get_invoice_for_update(db, None)
+        except HTTPException:
+            return None
+
+    async def pushes(db):
+        await start_erp_send(db)
+
+    assert statuses_of(looks_up) == {404}
+    assert statuses_of(through_a_helper) == {404}
+    assert statuses_of(swallowed) == frozenset()
+    # Its own 409s, and not the 404 of the invoice lookup it calls in a third
+    # module, though the same lookup is read when a handler calls it.
+    assert 404 in statuses_of(get_invoice_for_update)
+    assert 409 in statuses_of(pushes) and 404 not in statuses_of(pushes)
+
+
+def test_scanner_reads_an_exception_class_handed_in():
+    def not_an_http_refusal():
+        _raise_as(ValueError)
+
+    def an_http_refusal():
+        _raise_as(HTTPException)
+
+    assert statuses_of(not_an_http_refusal) == frozenset()
+    (unread,) = statuses_of(an_http_refusal)
+    assert isinstance(unread, str)
+
+
 def test_scanner_reads_the_dependencies_the_module_defines():
     def endpoint(row=Depends(_load_or_404)):
         return row
@@ -460,7 +467,7 @@ def test_no_new_undeclared_refusal():
     }
     assert new == {}, (
         "These routes raise a 400 / 404 / 409 their `responses=` does not "
-        f"declare (decisions §960, §993). Declare it on the route: {new}. "
+        f"declare (decisions §960, §993, §1007). Declare it on the route: {new}. "
         f"A `?` is a status the scanner could not resolve: {unresolved}"
     )
 
