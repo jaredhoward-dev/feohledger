@@ -23,10 +23,12 @@ import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/main.dart';
+import 'package:feohledger_mobile/screens/contract_detail_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
 import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/screens/legal_accept_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
+import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
@@ -113,7 +115,7 @@ void main() {
     WorkspaceStore.instance.reset();
     SignInPrefill.take();
     await OfflineStore.instance.clear();
-    PushService.instance.takePendingInvoiceLink();
+    PushService.instance.takePendingLink();
     ApiClient().debugConfigure();
     // Settings queries local_auth in initState; keep biometrics "unavailable".
     messenger.setMockMethodCallHandler(
@@ -680,8 +682,51 @@ void main() {
       await pumpFrames(tester, frames: 10);
 
       expect(find.byType(InvoiceDetailScreen), findsOneWidget);
-      expect(PushService.instance.pendingInvoiceLink.value, isNull);
+      expect(PushService.instance.pendingLink.value, isNull);
     });
+
+    // The same map and gates as the notification center (decisions §1001).
+    // `_homeHandler` signs in as an AP clerk.
+    for (final (label, data, screen) in <(String, Map<String, dynamic>, Type)>[
+      (
+        'a contract notice opens the contract',
+        {
+          'event_type': 'contract_renewal_due',
+          'entity_type': 'contract',
+          'entity_id': 'c1',
+        },
+        ContractDetailScreen,
+      ),
+      (
+        "a notice the reader's role cannot open opens the notification center",
+        {
+          'event_type': 'approvals_handed_over',
+          'entity_type': 'workflow_definition',
+        },
+        NotificationsScreen,
+      ),
+      (
+        'a notice with no phone screen opens the notification center',
+        {'event_type': 'ai_invoice_usage', 'entity_type': 'billing'},
+        NotificationsScreen,
+      ),
+    ]) {
+      testWidgets('a tap on $label', (tester) async {
+        FlutterSecureStorage.setMockInitialValues({
+          'auth_token': 'tok',
+          'tenant_slug': 'acme',
+        });
+        ApiClient().debugConfigure(client: _homeClient());
+        await tester.pumpWidget(const APApp());
+        await pumpFrames(tester);
+
+        PushService.instance.openFromNotification(data);
+        await pumpFrames(tester, frames: 10);
+
+        expect(find.byType(screen), findsOneWidget);
+        expect(PushService.instance.pendingLink.value, isNull);
+      });
+    }
 
     testWidgets('a tap while acceptance is required is held behind the accept '
         'step, then opens once accepted', (tester) async {
@@ -763,9 +808,9 @@ void main() {
       expect(find.byType(LoginScreen), findsOneWidget);
     });
 
-    test('a notification without an invoice id holds nothing', () {
+    test('a notification naming nothing holds nothing', () {
       PushService.instance.openFromNotification({'type': 'digest'});
-      expect(PushService.instance.pendingInvoiceLink.value, isNull);
+      expect(PushService.instance.pendingLink.value, isNull);
     });
   });
   // Decisions §505: the server refuses an unaccepted user everywhere but the

@@ -4,18 +4,31 @@ import 'package:feohledger_mobile/l10n/enum_labels.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// One row in the notification center: event label, title, optional body and a
 /// short relative time. Unread rows carry a leading dot + bolder title.
 /// Composes a single screen-reader announcement (WCAG 1.3.1 / 4.1.2).
+///
+/// A row that opens nothing has no [onTap] and is not announced as a button;
+/// [note] says why, and [onMarkRead] puts a button of its own beside the row,
+/// since there is no tap to mark it read.
 class NotificationListTile extends StatelessWidget {
   final AppNotification notification;
   final VoidCallback? onTap;
+
+  /// Why the row opens nothing here, shown under it and announced with it.
+  final String? note;
+
+  /// Marks the row read without opening anything; null shows no button.
+  final VoidCallback? onMarkRead;
 
   const NotificationListTile({
     super.key,
     required this.notification,
     this.onTap,
+    this.note,
+    this.onMarkRead,
   });
 
   /// "5 minutes ago" / "3 hours ago" / "2 days ago" (ICU plurals, so each
@@ -37,6 +50,7 @@ class NotificationListTile extends StatelessWidget {
       if (notification.body != null && notification.body!.isNotEmpty)
         notification.body!,
       _relativeTime(l),
+      ?note,
     ];
     return parts.join(', ');
   }
@@ -45,7 +59,9 @@ class NotificationListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final unread = !notification.isRead;
-    return Semantics(
+    final row = Semantics(
+      // Its own node, so the mark-read button beside it stays separate.
+      container: true,
       label: _semanticLabel(l),
       button: onTap != null,
       // The row's tap rides on the labelled node itself: excludeSemantics
@@ -89,15 +105,19 @@ class NotificationListTile extends StatelessWidget {
                 ),
               Row(
                 children: [
-                  Text(
-                    notificationEventLabel(l, notification.eventType),
-                    style: TextStyle(
-                      color: Colors.grey.shade700,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                  // Wraps: the longest event names do not fit a narrow phone
+                  // beside the time.
+                  Expanded(
+                    child: Text(
+                      notificationEventLabel(l, notification.eventType),
+                      style: TextStyle(
+                        color: Colors.grey.shade700,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   Text(
                     _relativeTime(l),
                     style: TextStyle(
@@ -107,10 +127,30 @@ class NotificationListTile extends StatelessWidget {
                   ),
                 ],
               ),
+              if (note != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    note!,
+                    style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  ),
+                ),
             ],
           ),
         ),
       ),
+    );
+    if (onMarkRead == null) return row;
+    return Row(
+      children: [
+        Expanded(child: row),
+        LabelledIconButton(
+          label: l.notificationMarkReadNamed(notification.title),
+          tooltip: l.notificationMarkRead,
+          icon: const Icon(Icons.done),
+          onPressed: onMarkRead,
+        ),
+      ],
     );
   }
 }

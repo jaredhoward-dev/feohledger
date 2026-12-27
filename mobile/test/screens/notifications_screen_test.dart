@@ -9,12 +9,19 @@ import 'package:http/testing.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/screens/cash_flow_screen.dart';
+import 'package:feohledger_mobile/screens/contract_detail_screen.dart';
+import 'package:feohledger_mobile/screens/exception_detail_screen.dart';
+import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
+import 'package:feohledger_mobile/screens/workflows_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
+import 'package:feohledger_mobile/stores/cash_flow_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
+import 'package:feohledger_mobile/stores/workflow_store.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
 
@@ -271,7 +278,8 @@ void main() {
     expect(lastUnreadOnly, 'true');
   });
 
-  testWidgets('tapping a notification marks it read', (tester) async {
+  testWidgets('a row that opens nothing is marked read by its own button',
+      (tester) async {
     var readPosts = 0;
     ApiClient().debugConfigure(
       client: MockClient((req) async {
@@ -292,13 +300,217 @@ void main() {
     await _pumpUntil(tester, find.byType(NotificationListTile));
     expect(store.unread, 1);
 
-    // contract row → no navigation, just mark read.
-    await tester.tap(find.byType(NotificationListTile).first);
+    // A contract row without its id: the row itself does nothing.
+    await tester.tap(find.text('Invoice approved').first);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(readPosts, 0);
+
+    await tester.tap(find.bySemanticsLabel('Mark read: Invoice approved'));
     await _pumpUntilTrue(tester, () => readPosts >= 1);
 
     expect(readPosts, 1);
     expect(store.notifications.first.isRead, isTrue);
     expect(store.unread, 0);
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel('Mark read: Invoice approved'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a refused mark-read by that button says so', (tester) async {
+    ApiClient().debugConfigure(
+      client: MockClient(
+        (req) async => req.method == 'POST'
+            ? http.Response('{"detail": "no"}', 500)
+            : _page([_notificationJson('1', entityId: null)]),
+      ),
+    );
+
+    await tester.pumpWidget(_localized(const NotificationsScreen()));
+    await _pumpUntil(tester, find.byType(NotificationListTile));
+    await tester.tap(find.bySemanticsLabel('Mark read: Invoice approved'));
+    await _pumpUntil(tester, find.text('Could not mark as read'));
+
+    expect(find.text('Could not mark as read'), findsOneWidget);
+  });
+
+  group('what a row opens', () {
+    http.Response json(Object body, [int status = 200]) => http.Response(
+          jsonEncode(body),
+          status,
+          headers: {'content-type': 'application/json'},
+        );
+
+    /// Signs in with [roles] and shows the center holding one notice.
+    Future<void> show(
+      WidgetTester tester,
+      List<String> roles, {
+      required String entityType,
+      required String eventType,
+      String? entityId,
+    }) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => req.url.path == '/api/auth/login'
+              ? json({'access_token': 'tok'})
+              : json({
+                  'id': 'u1',
+                  'email': 'demo@acme.com',
+                  'full_name': 'Demo User',
+                  'organization_id': 'org1',
+                  'roles': roles,
+                  'permissions': const <String>[],
+                }),
+        ),
+      );
+      await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'POST') {
+            return json({'id': '1', 'read_at': '2026-01-02T10:00:00Z'});
+          }
+          if (req.url.path.endsWith('/notifications')) {
+            return _page([
+              {
+                ..._notificationJson(
+                  '1',
+                  title: 'The notice',
+                  entityType: entityType,
+                  entityId: entityId,
+                ),
+                'event_type': eventType,
+              },
+            ]);
+          }
+          // The opened screen's own reads: only that it opened matters here.
+          return json({'detail': 'Not found'}, 404);
+        }),
+      );
+      await tester.pumpWidget(_localized(const NotificationsScreen()));
+      await _pumpUntil(tester, find.byType(NotificationListTile));
+    }
+
+    bool isButton(WidgetTester tester) => tester
+        .getSemantics(find.bySemanticsLabel(RegExp('The notice, ')))
+        .flagsCollection
+        .isButton;
+
+    tearDown(() {
+      AuthStore.instance.reset();
+      WorkflowStore.instance.reset();
+      CashFlowStore.instance.reset();
+    });
+
+    // One row per route: the type and event the backend writes, a role that
+    // may open the screen, and (where the screen is gated) one that may not.
+    const routes = <(String, String, String?, Type, String, String?)>[
+      ('invoice', 'invoice_paid', 'i1', InvoiceDetailScreen, 'ap_clerk', null),
+      (
+        'contract',
+        'contract_renewal_due',
+        'c1',
+        ContractDetailScreen,
+        'ap_clerk',
+        null,
+      ),
+      (
+        'exception',
+        'erp_bill_flagged',
+        'e1',
+        ExceptionDetailScreen,
+        'ap_manager',
+        'cfo',
+      ),
+      (
+        'workflow_definition',
+        'approvals_handed_over',
+        null,
+        WorkflowsScreen,
+        'admin',
+        'ap_manager',
+      ),
+      (
+        'cash_position',
+        'cash_shortfall_projected',
+        null,
+        CashFlowScreen,
+        'cfo',
+        'ap_manager',
+      ),
+    ];
+
+    for (final (type, event, id, screen, role, refused) in routes) {
+      testWidgets('$event opens $screen for $role', (tester) async {
+        final handle = tester.ensureSemantics();
+        await show(
+          tester,
+          [role],
+          entityType: type,
+          eventType: event,
+          entityId: id,
+        );
+        expect(isButton(tester), isTrue);
+        expect(find.byIcon(Icons.done), findsNothing);
+
+        await tester.tap(find.byType(NotificationListTile));
+        await _pumpUntil(tester, find.byType(screen));
+        expect(find.byType(screen), findsOneWidget);
+        expect(store.notifications.first.isRead, isTrue);
+        await tester.pumpAndSettle();
+        handle.dispose();
+      });
+
+      if (refused == null) continue;
+      testWidgets('$event is not a button for $refused, and says why',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await show(
+          tester,
+          [refused],
+          entityType: type,
+          eventType: event,
+          entityId: id,
+        );
+        expect(isButton(tester), isFalse);
+        expect(find.text('Your role can’t open this'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('The notice, .*Your role can’t open')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('The notice'));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(screen), findsNothing);
+        handle.dispose();
+      });
+    }
+
+    for (final (type, event) in [
+      ('organization', 'erp_connection_expiring'),
+      ('organization', 'erp_call_quota'),
+      ('organization', 'partner_linked'),
+      ('billing', 'ai_invoice_usage'),
+      ('privacy_request', 'erasure_deferred'),
+    ]) {
+      testWidgets('$event is not a button, and points at the web app',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await show(tester, ['admin'], entityType: type, eventType: event);
+        expect(isButton(tester), isFalse);
+        expect(find.text('Open this in the web app'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('The notice, .*Open this in the web')),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel('Mark read: The notice'),
+          findsOneWidget,
+        );
+        handle.dispose();
+      });
+    }
   });
 
   group('a CFO run notice', () {
@@ -381,7 +593,10 @@ void main() {
       await tester.pumpWidget(_localized(const NotificationsScreen()));
       await _pumpUntil(tester, find.byType(NotificationListTile));
 
-      await tester.tap(find.byType(NotificationListTile).first);
+      expect(find.text('Your role can’t open this'), findsOneWidget);
+      await tester.tap(
+        find.bySemanticsLabel('Mark read: Payment run awaits your approval'),
+      );
       await _pumpUntilTrue(tester, () => store.notifications.first.isRead);
 
       expect(find.byType(PaymentQueueScreen), findsNothing);

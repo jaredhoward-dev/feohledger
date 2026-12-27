@@ -275,6 +275,28 @@ void main() {
               ),
               onTap: () {},
             ),
+          // The rows that open nothing: why, and their own button.
+          Builder(
+            builder: (context) {
+              final l = AppLocalizations.of(context);
+              return Column(
+                children: [
+                  for (final note in [l.notificationOnWeb, l.notificationNoAccess])
+                    NotificationListTile(
+                      notification: AppNotification(
+                        id: note,
+                        eventType: 'ai_invoice_usage',
+                        entityType: 'billing',
+                        title: 'INV-001',
+                        createdAt: now,
+                      ),
+                      note: note,
+                      onMarkRead: () {},
+                    ),
+                ],
+              );
+            },
+          ),
         ],
       ),
       allowed: {'INV-001', 'ACME'},

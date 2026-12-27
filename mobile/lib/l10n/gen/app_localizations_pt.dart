@@ -6561,6 +6561,26 @@ class AppLocalizationsPt extends AppLocalizations {
     );
     return 'Muitas tentativas. Aguarde $_temp0 e tente novamente.';
   }
+
+  @override
+  String get notificationOnWeb => 'Abra no aplicativo web';
+
+  @override
+  String get notificationNoAccess => 'Sua função não pode abrir isto';
+
+  @override
+  String get notificationMarkRead => 'Marcar como lida';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return 'Marcar como lida: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => 'Não foi possível marcar como lida';
+
+  @override
+  String get notificationMarkedRead => 'Marcada como lida';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -13116,4 +13136,24 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     );
     return 'Muitas tentativas. Aguarde $_temp0 e tente novamente.';
   }
+
+  @override
+  String get notificationOnWeb => 'Abra no aplicativo web';
+
+  @override
+  String get notificationNoAccess => 'Sua função não pode abrir isto';
+
+  @override
+  String get notificationMarkRead => 'Marcar como lida';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return 'Marcar como lida: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => 'Não foi possível marcar como lida';
+
+  @override
+  String get notificationMarkedRead => 'Marcada como lida';
 }

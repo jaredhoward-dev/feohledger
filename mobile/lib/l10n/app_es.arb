@@ -1450,5 +1450,11 @@
   "accountEmailStepUpCode": "Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.",
   "accountEmailStepUpFailed": "No se aceptó esa contraseña o ese código. Revíselo y vuelva a intentarlo.",
   "accountEmailRateLimited": "Demasiados intentos. Espere un momento e inténtelo de nuevo.",
-  "accountEmailRateLimitedMinutes": "Demasiados intentos. Espere {minutes, plural, one {{minutes} minuto} other {{minutes} minutos}} e inténtelo de nuevo."
+  "accountEmailRateLimitedMinutes": "Demasiados intentos. Espere {minutes, plural, one {{minutes} minuto} other {{minutes} minutos}} e inténtelo de nuevo.",
+  "notificationOnWeb": "Ábralo en la aplicación web",
+  "notificationNoAccess": "Su rol no puede abrir esto",
+  "notificationMarkRead": "Marcar como leída",
+  "notificationMarkReadNamed": "Marcar como leída: {title}",
+  "notificationMarkReadFailed": "No se pudo marcar como leída",
+  "notificationMarkedRead": "Marcada como leída"
 }

@@ -13,6 +13,11 @@ import type { Notification } from '#lib/types/notification.ts';
  * destination rather than a row that quietly marks itself read and goes
  * nowhere (which is how every non-invoice notification behaved before).
  *
+ * The phone's half is `NotificationLink.destination`
+ * (`mobile/lib/models/notification.dart`); its
+ * `notification_routes_parity_test.dart` parses this map and fails until a
+ * new type, event or page here is decided there too (decisions §1001).
+ *
  * A resolver returns `null` when the row has nowhere to go (a record-scoped
  * type whose `entity_id` is missing). The surfaces render such a row as plain
  * text, never as a control that looks clickable.

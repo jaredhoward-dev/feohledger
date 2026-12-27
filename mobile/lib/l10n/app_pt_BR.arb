@@ -1644,5 +1644,11 @@
   "accountEmailStepUpCode": "Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.",
   "accountEmailStepUpFailed": "Essa senha ou esse código não foi aceito. Confira e tente novamente.",
   "accountEmailRateLimited": "Muitas tentativas. Aguarde um pouco e tente novamente.",
-  "accountEmailRateLimitedMinutes": "Muitas tentativas. Aguarde {minutes, plural, one {{minutes} minuto} other {{minutes} minutos}} e tente novamente."
+  "accountEmailRateLimitedMinutes": "Muitas tentativas. Aguarde {minutes, plural, one {{minutes} minuto} other {{minutes} minutos}} e tente novamente.",
+  "notificationOnWeb": "Abra no aplicativo web",
+  "notificationNoAccess": "Sua função não pode abrir isto",
+  "notificationMarkRead": "Marcar como lida",
+  "notificationMarkReadNamed": "Marcar como lida: {title}",
+  "notificationMarkReadFailed": "Não foi possível marcar como lida",
+  "notificationMarkedRead": "Marcada como lida"
 }

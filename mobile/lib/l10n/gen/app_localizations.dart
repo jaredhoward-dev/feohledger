@@ -9073,6 +9073,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Too many attempts. Wait {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} and try again.'**
   String accountEmailRateLimitedMinutes(int minutes);
+
+  /// Line on a notification row whose page exists only in the web app; the row is not a button.
+  ///
+  /// In en, this message translates to:
+  /// **'Open this in the web app'**
+  String get notificationOnWeb;
+
+  /// Line on a notification row whose screen the reader's role cannot open; the row is not a button.
+  ///
+  /// In en, this message translates to:
+  /// **'Your role can’t open this'**
+  String get notificationNoAccess;
+
+  /// Tooltip of the button that marks one notification read, on a row that opens nothing.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark read'**
+  String get notificationMarkRead;
+
+  /// The same button as a screen reader hears it, naming the notification.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark read: {title}'**
+  String notificationMarkReadNamed(String title);
+
+  /// Snackbar: marking one notification read failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not mark as read'**
+  String get notificationMarkReadFailed;
+
+  /// Announced when one notification was marked read by its button.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as read'**
+  String get notificationMarkedRead;
 }
 
 class _AppLocalizationsDelegate

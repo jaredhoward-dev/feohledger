@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/config.dart';
+import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/models/push_device.dart';
 
 /// Push notification service — Firebase Cloud Messaging.
@@ -53,7 +54,7 @@ class PushService {
   /// Root navigator key, wired into `MaterialApp.navigatorKey` in main.dart.
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-  /// The invoice a tapped notification asked to open, held until the root
+  /// What a tapped notification asked to open, held until the root
   /// `AuthGate` can show it.
   ///
   /// This service never pushes a route itself. A tap can arrive while the app
@@ -61,26 +62,29 @@ class PushService {
   /// Privacy accept step (decisions §498) — pushing an invoice detail from
   /// here put an approvable invoice on top of that step, and the server does
   /// not gate on the flag. The gate is the one place that knows whether the
-  /// app shell is reachable, so it opens the link then, and only then.
-  final ValueNotifier<String?> pendingInvoiceLink = ValueNotifier<String?>(null);
+  /// app shell is reachable, so it opens the link then, and only then, by the
+  /// notification center's own route map and role gates.
+  final ValueNotifier<NotificationLink?> pendingLink =
+      ValueNotifier<NotificationLink?>(null);
 
-  /// Record the deep link a notification's [data] carries (`invoice_id`).
+  /// Record the deep link a notification's [data] carries
+  /// ([NotificationLink.fromPushData]).
   /// The FCM tap handlers call this; tests call it directly, since a unit test
   /// cannot build a `RemoteMessage` delivery.
   void openFromNotification(Map<String, dynamic> data) {
-    final invoiceId = data['invoice_id'];
-    if (invoiceId is! String || invoiceId.isEmpty) {
-      debugPrint('[push] Tap carried no invoice_id — nothing to navigate to');
+    final link = NotificationLink.fromPushData(data);
+    if (link == null) {
+      debugPrint('[push] Tap named nothing to navigate to');
       return;
     }
-    pendingInvoiceLink.value = invoiceId;
+    pendingLink.value = link;
   }
 
   /// The gate takes the link as it opens it, so it opens once.
-  String? takePendingInvoiceLink() {
-    final id = pendingInvoiceLink.value;
-    pendingInvoiceLink.value = null;
-    return id;
+  NotificationLink? takePendingLink() {
+    final link = pendingLink.value;
+    pendingLink.value = null;
+    return link;
   }
 
   bool _initialized = false;

@@ -1450,5 +1450,11 @@
   "accountEmailStepUpCode": "Bestätigen Sie, dass Sie es sind: Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, ändern Sie Ihre Adresse in der Web-App.",
   "accountEmailStepUpFailed": "Dieses Passwort oder dieser Code wurde nicht akzeptiert. Prüfen Sie die Eingabe und versuchen Sie es erneut.",
   "accountEmailRateLimited": "Zu viele Versuche. Warten Sie eine Weile und versuchen Sie es dann erneut.",
-  "accountEmailRateLimitedMinutes": "Zu viele Versuche. Warten Sie {minutes, plural, one {{minutes} Minute} other {{minutes} Minuten}} und versuchen Sie es dann erneut."
+  "accountEmailRateLimitedMinutes": "Zu viele Versuche. Warten Sie {minutes, plural, one {{minutes} Minute} other {{minutes} Minuten}} und versuchen Sie es dann erneut.",
+  "notificationOnWeb": "In der Web-App öffnen",
+  "notificationNoAccess": "Ihre Rolle kann dies nicht öffnen",
+  "notificationMarkRead": "Als gelesen markieren",
+  "notificationMarkReadNamed": "Als gelesen markieren: {title}",
+  "notificationMarkReadFailed": "Markieren als gelesen fehlgeschlagen",
+  "notificationMarkedRead": "Als gelesen markiert"
 }
