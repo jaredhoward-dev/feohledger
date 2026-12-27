@@ -354,3 +354,55 @@ async def test_sync_erp_writes_one_summary_audit_row(realdb, _restore_settings):
     assert [r.action for r in rows] == ["gl_account.synced_from_erp"]
     assert rows[0].details["adapter"] == "mock"
     assert rows[0].details["created"] == resp.json()["created"]
+
+
+# ---------------------------------------------------------------------------
+# create: what the chart may hold (decisions §1026)
+# ---------------------------------------------------------------------------
+
+
+async def test_create_trims_the_code_so_one_account_is_not_held_twice(realdb):
+    """`"6000 "` used to pass the duplicate check beside `"6000"`: two rows the
+    chart shows alike, only one of which an invoice's code resolves to."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        first = await c.post("/api/gl-accounts", json={"code": "6000", "name": "Software"})
+        assert first.status_code == 201, first.text
+        padded = await c.post("/api/gl-accounts", json={"code": " 6000 ", "name": "Software"})
+        assert padded.status_code == 409, padded.text
+        other = await c.post(
+            "/api/gl-accounts", json={"code": " 6100 ", "name": " Travel ", "parent_code": " 6000 "}
+        )
+        assert other.status_code == 201, other.text
+        rows = {r["code"]: r for r in (await c.get("/api/gl-accounts")).json()}
+    assert rows["6100"]["name"] == "Travel"
+    assert rows["6100"]["parent_code"] == "6000"
+
+
+async def test_create_refuses_blank_and_overlong_fields_with_a_422(realdb):
+    """A blank code was stored, and a type longer than its column was a 500."""
+    base = {"code": "6200", "name": "Meals"}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for bad in ({"code": "  "}, {"name": "  "}, {"account_type": "x" * 51}):
+            resp = await c.post("/api/gl-accounts", json={**base, **bad})
+            assert resp.status_code == 422, (bad, resp.text)
+        assert (await c.get("/api/gl-accounts")).json() == []
+
+
+async def test_create_cannot_close_a_parent_loop(realdb):
+    """The PATCH refuses a loop; create made one by naming itself, or by
+    creating the account another row already names as its parent."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        own = await c.post(
+            "/api/gl-accounts", json={"code": "7000", "name": "A", "parent_code": "7000"}
+        )
+        assert own.status_code == 422, own.text
+        # An unknown parent is allowed (it may arrive later) ...
+        child = await c.post(
+            "/api/gl-accounts", json={"code": "7100", "name": "B", "parent_code": "7200"}
+        )
+        assert child.status_code == 201, child.text
+        # ... but it may not then hang under its own child.
+        loop = await c.post(
+            "/api/gl-accounts", json={"code": "7200", "name": "C", "parent_code": "7100"}
+        )
+        assert loop.status_code == 422, loop.text

@@ -534,7 +534,9 @@ can never go negative. Its status guard is the other half of the contract: a
 credit is refused on a `paid` or `done` invoice, because netting only happens
 when a payment is built or executed and neither status will see another one — a
 credit applied there would be consumed while reducing nothing. A
-`payment_scheduled` invoice stays creditable: the executor's
+`payment_scheduled` invoice stays creditable while its payment has not been sent
+(once it has, or while a virtual card is out, the credit is refused: decisions
+§1026): the executor's
 `net_amount_changed` refusal (below) fails the stale booked payment retry-safely
 and the rebuilt run pays net (`docs/decisions.md` §202). Pinned by
 `tests/test_payment_create_credit_memo_netting.py` (standalone) and
@@ -1055,8 +1057,8 @@ re-sent.
   the run builder's refusal of the same name. Dispatch would refuse it anyway, so
   booking a fresh attempt would only add noise.
 - `net_amount_changed` — a credit memo applied while the payment sat `failed`
-  (`credit_memos.py` refuses only a `paid` or `done` invoice, and never looks at
-  an existing payment) means the failed row's `amount` is no longer what the
+  (`credit_memos.py` refuses an invoice whose live payment was sent, and a
+  `failed` payment is not live) means the failed row's `amount` is no longer what the
   vendor is owed. The retry re-derives `net_payable_amount` and **skips**; the amount is never
   silently adjusted, so the operator builds a fresh run through the full gate
   set.
