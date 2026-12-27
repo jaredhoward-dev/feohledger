@@ -51,7 +51,7 @@ from app.models.owner_claim import OwnerClaim
 from app.models.ownership_dispute import STATUS_OPEN, OwnershipDispute
 from app.models.user import User
 from app.services import audit_outbox, mfa, password_reset
-from app.services.account_address import set_account_email
+from app.services.account_address import distrust_mailbox, set_account_email
 from app.services.email_adapters import EmailMessage, get_email_adapter
 from app.services.email_text import name_for_email
 from app.services.signup_verifications import forget_address
@@ -307,6 +307,44 @@ async def end_old_address(db: AsyncSession, account: User) -> None:
     not brought back by a rollback. Raises :class:`LinksNotEnded` when the
     store cannot be reached; the caller rolls back, so nothing was changed.
     """
+    await _end_what_is_stored(db, account)
+    try:
+        await end_mailed_links(account.id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Address not changed (user=%s): %s", account.id, type(exc).__name__)
+        raise LinksNotEnded() from exc
+
+
+async def distrust_old_address(db: AsyncSession, account: User) -> None:
+    """The half of :func:`end_old_address` that needs no store, for a member
+    who ends the request inactive while the change of address has to wait for
+    the directory's retry (decisions §1004). The caller commits.
+
+    Password links stay in the store until it answers. They open nothing for
+    an account with no membership in force, and
+    :func:`end_links_on_reactivation` ends them before it has one again."""
+    distrust_mailbox(account)
+    await _end_what_is_stored(db, account)
+
+
+async def end_links_on_reactivation(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Before the commit that puts an ended membership back in force: end the
+    password links and the sign-in code of an account whose address was ever
+    changed or due to be. Raises :class:`LinksNotEnded`; the caller rolls back.
+
+    Not for every account: ending them is felt in the person's other
+    workspaces, and a mailbox nobody disowned is still theirs."""
+    if await db.scalar(select(User.email_changed_at).where(User.id == user_id)) is None:
+        return
+    try:
+        await end_mailed_links(user_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Member not reactivated (user=%s): %s", user_id, type(exc).__name__)
+        raise LinksNotEnded() from exc
+
+
+async def _end_what_is_stored(db: AsyncSession, account: User) -> None:
+    """The waiting change of address, and the roster's promise of a link."""
     # Deleted, not left to `_still_good`: a second rename back to the address
     # it was asked from would make it good again.
     await cancel(db, account.id)
@@ -321,11 +359,6 @@ async def end_old_address(db: AsyncSession, account: User) -> None:
         # Their set-password link dies below, so the roster stops promising it.
         membership.invite_expires_at = now
     await db.flush()
-    try:
-        await end_mailed_links(account.id)
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Address not changed (user=%s): %s", account.id, type(exc).__name__)
-        raise LinksNotEnded() from exc
 
 
 async def end_links_minted_meanwhile(user_id: uuid.UUID) -> bool:

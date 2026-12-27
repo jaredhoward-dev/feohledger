@@ -1148,6 +1148,11 @@ USER_ROLES_REQUIRED = "user_roles_required"
 MEMBER_EMAIL_CHANGE_UNAVAILABLE = "member_email_change_unavailable"
 
 
+#: A member was to be reactivated and the links mailed to an address they were
+#: moved away from could not be ended (decisions §1004).
+MEMBER_REACTIVATION_UNAVAILABLE = "member_reactivation_unavailable"
+
+
 def _require_a_role(roles: list[Role]) -> None:
     """Refuse a grant set that leaves the person with no role at all."""
     if not roles:
@@ -1851,6 +1856,18 @@ async def update_user(
                     MEMBER_EMAIL_CHANGE_UNAVAILABLE,
                     "The email address could not be changed just now, so nothing was saved. "
                     "Try again.",
+                ),
+            ) from None
+    elif not was_active and "is_active" in changed_fields:
+        try:
+            await email_change.end_links_on_reactivation(db, user_id)
+        except email_change.LinksNotEnded:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=coded_refusal(
+                    MEMBER_REACTIVATION_UNAVAILABLE,
+                    "The user could not be reactivated just now, so nothing was saved. Try again.",
                 ),
             ) from None
     await db.commit()

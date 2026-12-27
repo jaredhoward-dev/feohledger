@@ -19,7 +19,8 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from redis.exceptions import ConnectionError as StoreDown
+from sqlalchemy import delete, select, text, update
 
 from app.api.scim import patch_user, replace_user
 from app.models.email_change import EmailChangeRequest
@@ -27,7 +28,7 @@ from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.workflow import AuditLog
-from app.schemas.scim import SCIMPatchOp, SCIMPatchRequest, SCIMUserCreate
+from app.schemas.scim import SCIMName, SCIMPatchOp, SCIMPatchRequest, SCIMUserCreate
 from app.services import email_change, mfa, password_reset
 from tests.members import add_member
 
@@ -304,3 +305,246 @@ async def test_a_confirmation_racing_the_rename_is_refused(realdb, member, renam
             await confirming
         await s.rollback()
     assert await _address(realdb, member) == member.new
+
+
+# --- a directory that renames and deactivates in one write ---------------------
+
+
+@pytest.fixture
+def store(monkeypatch):
+    """The whole store away and back: ``store.down()`` / ``store.up()``. Only
+    the fakes the autouse fixture installed are switched."""
+    from app.services import rate_limit
+
+    modules = (rate_limit, mfa, password_reset)
+    real = [m.get_redis for m in modules]
+
+    async def _refused():
+        raise StoreDown("store down")
+
+    def _down(only=modules):
+        for m in only:
+            monkeypatch.setattr(m, "get_redis", _refused)
+
+    def _up():
+        for m, getter in zip(modules, real, strict=True):
+            monkeypatch.setattr(m, "get_redis", getter)
+
+    return SimpleNamespace(down=_down, up=_up, links_only=(mfa, password_reset))
+
+
+@pytest.fixture(params=["put", "patch", "patch_root"])
+def directory(request, realdb):
+    """``await directory(member, address, active)``: ``(status, detail)``."""
+
+    async def _write(member, address, active):
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, realdb.info("a").org_id)
+            try:
+                if request.param == "put":
+                    body = SCIMUserCreate(
+                        userName=address,
+                        name=SCIMName(givenName="Rena", familyName="Left"),
+                        active=active,
+                    )
+                    out = await replace_user(member.id, body, _REQUEST, org, s)
+                else:
+                    name = {"givenName": "Rena", "familyName": "Left"}
+                    value = {"userName": address, "active": active, "name": name}
+                    ops = [SCIMPatchOp(op="replace", value=value)]
+                    if request.param == "patch":
+                        ops = [
+                            SCIMPatchOp(op="replace", value={"name": name}),
+                            SCIMPatchOp(op="replace", path="userName", value=address),
+                            SCIMPatchOp(op="replace", path="active", value=active),
+                        ]
+                    body = SCIMPatchRequest(Operations=ops)
+                    out = await patch_user(member.id, body, _REQUEST, org, s)
+            except HTTPException as exc:
+                return exc.status_code, exc.detail
+        assert out.userName == address
+        return 200, None
+
+    return _write
+
+
+async def _state(realdb, member) -> tuple[str, str, bool]:
+    async with realdb.control_sessionmaker()() as s:
+        return tuple(
+            (
+                await s.execute(
+                    select(User.email, User.full_name, Membership.is_active)
+                    .join(Membership, Membership.user_id == User.id)
+                    .where(User.id == member.id)
+                )
+            ).one()
+        )
+
+
+@pytest.mark.parametrize("outage", ["everything", "links_only"])
+async def test_a_leaver_is_shut_out_when_the_rename_has_to_wait(
+    realdb, member, directory, store, monkeypatch, outage
+):
+    """Only the address waits. The 503 makes the directory send it again; the
+    retries change nothing twice, and the one that gets through moves the
+    address and ends the links."""
+    ended = []
+
+    async def _revoke(user_id, organization_id):
+        ended.append(user_id)
+        return []
+
+    monkeypatch.setattr("app.api.scim.revoke_membership_sessions", _revoke)
+    held = await _mailed(realdb, member)
+    if outage == "everything":
+        store.down()
+    else:
+        store.down(store.links_only)
+
+    status, detail = await directory(member, member.new, False)
+    assert status == 503 and detail["status"] == "503"
+    assert await _state(realdb, member) == (member.email, "Rena Left", False)
+    assert ended == [member.id]
+    (row,) = await _trail(realdb, member)
+    assert row["is_active"] is False and row["previous_is_active"] is True
+    assert row["address_change_held"] is True
+    assert "email" not in row and "email" not in row["changed_fields"]
+    assert await _waiting_change(realdb, member) is False
+
+    # Still down: the same answer, and nothing done or recorded twice.
+    assert (await directory(member, member.new, False))[0] == 503
+    assert await _state(realdb, member) == (member.email, "Rena Left", False)
+    assert ended == [member.id] and len(await _trail(realdb, member)) == 1
+
+    store.up()
+    status, detail = await directory(member, member.new, False)
+    assert status == 200, detail
+    assert await _state(realdb, member) == (member.new, "Rena Left", False)
+    assert await _links_live(member, held) == [False, False]
+    rows = await _trail(realdb, member)
+    assert len(rows) == 2
+    assert sorted(r["changed_fields"] for r in rows)[0] == ["email"]
+    # And once more: no change at all.
+    assert (await directory(member, member.new, False))[0] == 200
+    assert len(await _trail(realdb, member)) == 2
+
+
+async def test_an_active_member_is_not_half_updated(realdb, member, directory, store):
+    """Nothing is urgent about a rename alone: held whole, as it was."""
+    store.down()
+    status, _ = await directory(member, member.new, True)
+    assert status == 503
+    assert await _state(realdb, member) == (member.email, "Rena Moved", True)
+    assert await _trail(realdb, member) == []
+
+
+async def test_a_plain_deactivation_needs_no_store(realdb, member, directory, store):
+    """A directory that PUTs the whole user sends the same address with it."""
+    store.down()
+    status, detail = await directory(member, member.email, False)
+    assert status == 200, detail
+    assert (await _state(realdb, member))[2] is False
+    assert "address_change_held" not in (await _trail(realdb, member))[-1]
+
+
+@pytest.mark.parametrize("door", ["scim", "admin", "invitation"])
+async def test_reactivated_with_the_rename_still_owed(realdb, member, store, door):
+    """The links in the old mailbox outlived the outage. They open nothing
+    while the membership is ended, and must not once it is back: each way back
+    ends them first, and does not go through while it cannot."""
+    from app.api.email_actions import _load_reviewer
+    from app.models.membership_invitation import MembershipInvitation
+    from app.services import membership_invitations
+
+    org_id = realdb.info("a").org_id
+    held = await _mailed(realdb, member)
+    before = datetime.now(UTC).timestamp()
+
+    async def _scim(**value):
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, org_id)
+            body = SCIMPatchRequest(Operations=[SCIMPatchOp(op="replace", value=value)])
+            try:
+                await patch_user(member.id, body, _REQUEST, org, s)
+            except HTTPException as exc:
+                return exc.status_code
+        return 200
+
+    async def _back():
+        if door == "scim":
+            return await _scim(active=True)
+        if door == "admin":
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.patch(f"/api/admin/users/{member.id}", json={"is_active": True})
+            if r.status_code == 503:
+                assert r.json()["detail"]["code"] == "member_reactivation_unavailable"
+            return r.status_code
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(MembershipInvitation).where(MembershipInvitation.email == member.email)
+            )
+            s.add(
+                MembershipInvitation(
+                    organization_id=org_id,
+                    email=member.email,
+                    invited_user_id=member.id,
+                    full_name="Rena",
+                    role_ids=[str(clerk_role)],
+                    invited_by_id=realdb.info("a").users["admin"],
+                    roles_set_by_id=realdb.info("a").users["admin"],
+                    token_hash=membership_invitations.hash_token("back"),
+                    via="admin",
+                    expires_at=datetime.now(UTC) + timedelta(days=1),
+                    # After the ending by the clock that dated it.
+                    created_at=datetime.now(UTC),
+                )
+            )
+            await s.commit()
+            user = await s.get(User, member.id)
+            try:
+                await membership_invitations.accept(s, token="back", user=user)
+            except email_change.LinksNotEnded:
+                await s.rollback()
+                return 503
+            await s.commit()
+        return 200
+
+    async with realdb.control_sessionmaker()() as s:
+        from app.models.user import Role
+
+        clerk_role = await s.scalar(
+            select(Role.id).where(Role.name == "ap_clerk", Role.organization_id.is_(None))
+        )
+
+    store.down(store.links_only)
+    assert await _scim(active=False, userName=member.new) == 503
+    assert (await _state(realdb, member))[2] is False
+    assert await _back() == 503
+    assert (await _state(realdb, member))[2] is False
+
+    store.up()
+    assert await _links_live(member, held) == [True, True]  # nobody has reached them yet
+    assert await _back() == 200
+    assert (await _state(realdb, member))[::2] == (member.email, True)
+    assert await _links_live(member, held) == [False, False]
+    assert await mfa.verify_email_otp(member.id, held.code) is False
+    # An approve / reject link mailed before the outage.
+    async with realdb.control_sessionmaker()() as s:
+        old = SimpleNamespace(actor_id=member.id, issued_at=before)
+        assert await _load_reviewer(s, old, org_id) is None
+        await s.execute(
+            delete(MembershipInvitation).where(MembershipInvitation.email == member.email)
+        )
+        await s.commit()
+
+
+async def test_reactivating_a_mailbox_nobody_disowned_ends_nothing(realdb, member, directory):
+    held = await _mailed(realdb, member)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership).where(Membership.user_id == member.id).values(is_active=False)
+        )
+        await s.commit()
+    status, detail = await directory(member, member.email, True)
+    assert status == 200, detail
+    assert await _links_live(member, held) == [True, True]

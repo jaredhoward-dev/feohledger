@@ -50,3 +50,15 @@ def set_account_email(account: User, address: str, *, at: datetime | None = None
     account.email = new
     account.email_changed_at = at or datetime.now(UTC)
     return True
+
+
+def distrust_mailbox(account: User) -> None:
+    """Stamp ``account`` as if its address had changed, leaving the address.
+
+    For one case: a directory said a member it deactivates has another address
+    and the change could not be made (decisions §1004). The mailbox is no
+    longer known to be theirs, so approve / reject links already sent there
+    stay refused if the membership comes back before the change does, and
+    ``email_change.end_links_on_reactivation`` knows to end the rest.
+    """
+    account.email_changed_at = datetime.now(UTC)

@@ -537,6 +537,20 @@ none. The member's sessions stay signed in, unlike after their own change, and
 invitations from other workspaces to the old address stay unusable while the
 account has another (§986).
 
+**A directory's write that also deactivates the member is not held back by
+that.** SCIM `PUT` / `PATCH` with a new `userName` and `active: false`, or a new
+`userName` for a member already inactive, commits everything but the address
+and still answers `503`, so the directory sends it again; the `user.updated`
+row says `address_change_held: true`. The retry changes the address and ends
+the links. Until it does, the mailbox counts as disowned:
+`users.email_changed_at` is stamped, so approve / reject links sent there stay
+refused, and password links open nothing for an account with no membership in
+force. Whatever puts the membership back (SCIM, the Users page, an accepted
+invitation) ends those links first and answers `503` when it cannot
+(`member_reactivation_unavailable` on the Users page). The account still has
+the old address then: a new reset link would go there until the directory
+sends the change again or an administrator makes it.
+
 **An administrator's own address is changed here, not on the Users page.**
 `PATCH /api/admin/users/{id}` naming the caller's own account with a different
 address answers `409 own_email_change_elsewhere`, the workspace owner included,
