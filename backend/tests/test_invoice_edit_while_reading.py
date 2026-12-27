@@ -45,18 +45,18 @@ async def _pending(realdb, *, queue: bool = True, **fields) -> uuid.UUID:
     invoice_id = uuid.uuid4()
     async with realdb.sessionmaker("a")() as s:
         invoice = Invoice(
+            currency=fields.pop("currency", "USD"),
             **{
                 "id": invoice_id,
                 "invoice_number": "",
                 "vendor_name": "",
                 "description": "",
                 "amount": Decimal("0"),
-                "currency": "USD",
                 "status": InvoiceStatus.pending,
                 "organization_id": realdb.info("a").org_id,
                 "file_key": f"invoices/{invoice_id}.pdf",
                 **fields,
-            }
+            },
         )
         s.add(invoice)
         if queue:

@@ -68,6 +68,7 @@ async def _bill(realdb, number: str, *, learned: str | None = None, **fields) ->
             )
         s.add(
             Invoice(
+                currency=fields.pop("currency", "USD"),
                 **{
                     "id": invoice_id,
                     "organization_id": org_id,
@@ -75,12 +76,11 @@ async def _bill(realdb, number: str, *, learned: str | None = None, **fields) ->
                     "vendor_id": vendor_id,
                     "vendor_name": f"Vendor {number}",
                     "amount": Decimal("100.00"),
-                    "currency": "USD",
                     "status": InvoiceStatus.ready_for_review,
                     "gl_account": "6100",
                     "file_key": f"{org_id}/invoices/{invoice_id}/doc.pdf",
                     **fields,
-                }
+                },
             )
         )
         await s.commit()
