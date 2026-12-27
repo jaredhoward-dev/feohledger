@@ -514,3 +514,18 @@ async def test_a_hit_on_the_old_name_is_not_judged_for_a_vendor_the_sync_left_du
     refused = await _adjudicate(realdb, vendor_id, hit)
     assert (refused.status_code, NO_SCREEN in refused.text) == (409, True), refused.text
     assert await _hold(realdb, vendor_id) == "sanctions_review"
+
+
+async def test_a_hit_on_the_old_name_is_not_judged_after_an_edit_nobody_screened(realdb):
+    """The same rename made by hand while the provider was down."""
+    vendor_id = await _vendor(realdb, "Typed")
+    hit = await _screen(realdb, vendor_id, REVIEW)
+    with _ByName({"Typed Renamed": ConnectionError("down")}).installed():
+        async with realdb.client(key=TENANT, role="admin") as c:
+            r = await c.patch(f"/api/vendors/{vendor_id}", json={"name": "Typed Renamed"})
+    assert r.status_code == 200, r.text
+    async with realdb.sessionmaker(TENANT)() as s:
+        assert _due(await s.get(Vendor, vendor_id))
+    refused = await _adjudicate(realdb, vendor_id, hit)
+    assert (refused.status_code, NO_SCREEN in refused.text) == (409, True), refused.text
+    assert await _hold(realdb, vendor_id) == "sanctions_review"

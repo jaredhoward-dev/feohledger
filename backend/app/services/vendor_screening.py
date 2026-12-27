@@ -625,7 +625,10 @@ async def screen_best_effort(
             check_type,
             exc.__class__.__name__,
         )
-        if uncovered:
-            # The savepoint's rollback expires what the screen had written.
-            await db.refresh(vendor)
+        # The savepoint's rollback expires what the screen had written.
+        await db.refresh(vendor)
+        # Nobody has screened the new inputs, so the vendor is due: the sweep
+        # takes it, and the old name's hit cannot be marked a false positive
+        # until it has been (decisions §1012).
+        vendor.last_screened_at = None
         await _hold_uncovered()
