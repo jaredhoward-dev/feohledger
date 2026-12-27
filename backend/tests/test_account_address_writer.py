@@ -114,8 +114,8 @@ _SITES = {
 # writer; a new one joins this list.
 _ADDRESS_MOVERS: dict[tuple[str, str], str] = {
     ("app/api/admin.py", "update_user"): "an administrator renames a member",
-    ("app/api/scim.py", "replace_user"): "a directory's SCIM PUT",
-    ("app/api/scim.py", "patch_user"): "a directory's SCIM PATCH",
+    ("app/api/scim.py", "_replace_user"): "a directory's SCIM PUT",
+    ("app/api/scim.py", "_patch_user"): "a directory's SCIM PATCH",
     ("app/services/email_change.py", "confirm"): "the person's own confirmed change (§952)",
 }
 
@@ -251,12 +251,20 @@ def test_only_the_writer_stamps_the_change():
     elsewhere = sorted(
         f"{rel}:{line} in {fn}()"
         for rel, fn, _obj, line in sites
-        if (rel, fn) != (WRITER_MODULE, WRITER)
+        if (rel, fn) not in {(WRITER_MODULE, WRITER), (WRITER_MODULE, "distrust_mailbox")}
     )
     assert not elsewhere, (
         "`email_changed_at` is stamped outside the writer, so the address and "
         f"its stamp can part: {elsewhere}"
     )
+    # The one stamp without a change (decisions §1004) has one caller.
+    callers = {
+        (rel, fn)
+        for rel, tree, _source in _modules()
+        for node, fn in _with_function(tree)
+        if isinstance(node, ast.Call) and _called_name(node) == "distrust_mailbox"
+    }
+    assert callers == {("app/services/email_change.py", "distrust_old_address")}
     seen = {(rel, line) for rel, _fn, _obj, line in sites}
     assert not (_token_level_assignments("email_changed_at") - seen)
 

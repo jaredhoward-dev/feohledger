@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -453,6 +454,53 @@ async def _refuse_if_last_admin(
         raise _scim_http_error(400, LAST_ADMIN_SCIM_DETAIL, "mutability") from None
 
 
+class _AddressHeld(Exception):
+    """The store the old address's links live in could not be reached, so this
+    write's change of address cannot be made now (decisions §1004)."""
+
+    def __init__(self, *, ends_inactive: bool) -> None:
+        self.ends_inactive = ends_inactive
+        super().__init__()
+
+
+async def _without_the_rename_if_held(db: AsyncSession, org: Organization, write):
+    """Run ``write(keep_address=False)``; when its change of address is held,
+    answer the 503 an IdP retries.
+
+    A write that leaves the member inactive is never held with it: it is run
+    again without the change of address and committed, so a leaver is shut out
+    at once and only the address waits for the retry. The retry finds the
+    member inactive already, changes the address and audits only that.
+    """
+    try:
+        return await write(keep_address=False)
+    except _AddressHeld as held:
+        await db.rollback()
+        if not held.ends_inactive:
+            raise _scim_http_error(
+                503, "The user could not be updated just now. Nothing was changed; try again."
+            ) from None
+    # The rollback expired it, and released the locks: read and judged afresh.
+    await db.refresh(org)
+    await write(keep_address=True)
+    raise _scim_http_error(
+        503,
+        "The user is inactive, but the userName could not be changed just now. Send it again.",
+    )
+
+
+async def _refuse_taken_or_hold(
+    db: AsyncSession, org: Organization, email: str, user_id: uuid.UUID, *, ends_inactive: bool
+) -> None:
+    """:func:`_refuse_taken_username` for a rename. Its budget is in the same
+    store as the links, so an outage shows here first."""
+    try:
+        await _refuse_taken_username(db, org, email, exclude_user_id=user_id)
+    except (RedisError, OSError) as exc:
+        logger.error("SCIM rename held (user=%s): %s", user_id, type(exc).__name__)
+        raise _AddressHeld(ends_inactive=ends_inactive) from exc
+
+
 async def _commit_user_change(
     db: AsyncSession,
     org: Organization,
@@ -461,6 +509,7 @@ async def _commit_user_change(
     *,
     operation: str,
     address_moved: bool = False,
+    address_held: bool = False,
 ) -> None:
     """Commit a SCIM user write, then end its sessions and audit it.
 
@@ -484,8 +533,10 @@ async def _commit_user_change(
 
     ``address_moved`` is `set_account_email`'s answer. The password links,
     sign-in code and waiting address change of the old mailbox then end before
-    the commit; when they cannot be, nothing is written and the IdP is told to
-    retry with a 503 (decisions §1004).
+    the commit; when they cannot be, `_AddressHeld` leaves the write uncommitted
+    (decisions §1004). ``address_held`` is the second run after that: the member
+    ends inactive, the address stays, and the mailbox is marked as no longer
+    theirs. A reactivation ends the links of a mailbox so marked.
     """
     user_id, org_id = user.id, org.id
     after = _snapshot(user)
@@ -502,16 +553,20 @@ async def _commit_user_change(
         ended_elsewhere = await partner_staff.offboard_partner_staff(
             db, partner_id=org_id, user_ids=[user_id], actor_id=None
         )
-    if address_moved:
-        try:
+    try:
+        if address_moved:
             await email_change.end_old_address(db, user)
-        except email_change.LinksNotEnded:
-            await db.rollback()
-            raise _scim_http_error(
-                503, "The userName could not be changed just now. Nothing was changed; try again."
-            ) from None
+        elif address_held:
+            await email_change.distrust_old_address(db, user)
+        elif after["is_active"] and not before["is_active"]:
+            await email_change.end_links_on_reactivation(db, user_id)
+    except email_change.LinksNotEnded as exc:
+        raise _AddressHeld(ends_inactive=not after["is_active"]) from exc
     await db.commit()
     links_ended = not address_moved or await email_change.end_links_minted_meanwhile(user_id)
+    if address_held:
+        # The store may be back already.
+        await email_change.end_links_minted_meanwhile(user_id)
     if ended_elsewhere:
         await partner_staff.revoke_ended_sessions(ended_elsewhere)
     # `updated_at` is a server-side onupdate the flush expired; reload it here,
@@ -523,6 +578,8 @@ async def _commit_user_change(
     extra: dict = {"operation": operation}
     if not links_ended:
         extra["late_links_ended"] = False
+    if address_held:
+        extra["address_change_held"] = True
     if "external_id" in changed:
         extra["previous_external_id"] = before["external_id"]
         extra["external_id"] = after["external_id"]
@@ -751,7 +808,7 @@ async def create_user(
             400: "A value is not valid, or the change would leave no admin.",
             404: "No such user.",
             409: "The userName is taken.",
-            503: "The userName could not be changed just now; nothing was changed.",
+            503: "The userName could not be changed just now; a deactivation still was. Retry.",
         }
     ),
 )
@@ -766,6 +823,22 @@ async def replace_user(
     but Authentik (and RFC 7644 §3.5.1) PUT the whole updated resource on every
     change. Without this, those IdPs get a 405 on every user update. We map the
     mutable fields of the SCIM resource onto the existing row."""
+
+    async def _write(*, keep_address: bool) -> SCIMUser:
+        return await _replace_user(user_id, body, request, org, db, keep_address=keep_address)
+
+    return await _without_the_rename_if_held(db, org, _write)
+
+
+async def _replace_user(
+    user_id: uuid.UUID,
+    body: SCIMUserCreate,
+    request: Request,
+    org: Organization,
+    db: AsyncSession,
+    *,
+    keep_address: bool,
+) -> SCIMUser:
     user = await _load_scim_member(db, org, user_id)
 
     before = _snapshot(user)
@@ -796,8 +869,11 @@ async def replace_user(
         # Nor the owner's address: only the owner changes it (§703), and an
         # IdP rename of it is the start of an account takeover.
         email = user.email
-    else:
-        await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
+    elif keep_address:
+        pass
+    elif email != user.email:
+        await _refuse_taken_or_hold(db, org, email, user.id, ends_inactive=not body.active)
+    address_held = keep_address and email != user.email
 
     if not body.active:
         await _refuse_if_last_admin(db, org, user, operation="put")
@@ -820,16 +896,24 @@ async def replace_user(
         async with db.begin_nested():
             # Stamped when it is a change, which ends the approve / reject
             # links mailed to the old address (decisions §973).
-            address_moved = set_account_email(user, email)
+            address_moved = not address_held and set_account_email(user, email)
             await db.flush()
     except IntegrityError:
         # `user_id`, not `user.id`: the savepoint's rollback expired `user`,
         # and reading it would lazy-load outside the async context.
-        await _refuse_taken_username(db, org, email, exclude_user_id=user_id)
+        await _refuse_taken_or_hold(db, org, email, user_id, ends_inactive=not body.active)
         raise
     # `_commit_user_change` reloads the row before we serialize — the same
     # `updated_at` onupdate-expiry guard as patch_user.
-    await _commit_user_change(db, org, user, before, operation="put", address_moved=address_moved)
+    await _commit_user_change(
+        db,
+        org,
+        user,
+        before,
+        operation="put",
+        address_moved=address_moved,
+        address_held=address_held,
+    )
     return _user_to_scim(user, request)
 
 
@@ -841,7 +925,7 @@ async def replace_user(
             400: "A value is not valid, or the change would leave no admin.",
             404: "No such user.",
             409: "The userName is taken.",
-            503: "The userName could not be changed just now; nothing was changed.",
+            503: "The userName could not be changed just now; a deactivation still was. Retry.",
         }
     ),
 )
@@ -863,6 +947,22 @@ async def patch_user(
     and only applied once it is known to be free, so a rejected PATCH cannot
     leave a half-applied op on the session.
     """
+
+    async def _write(*, keep_address: bool) -> SCIMUser:
+        return await _patch_user(user_id, body, request, org, db, keep_address=keep_address)
+
+    return await _without_the_rename_if_held(db, org, _write)
+
+
+async def _patch_user(
+    user_id: uuid.UUID,
+    body: SCIMPatchRequest,
+    request: Request,
+    org: Organization,
+    db: AsyncSession,
+    *,
+    keep_address: bool,
+) -> SCIMUser:
     user = await _load_scim_member(db, org, user_id)
 
     # Deprovisioning stays open on any plan; everything else needs SCIM.
@@ -918,8 +1018,12 @@ async def patch_user(
     elif await workspace_owner.is_owner(db, org.id, user.id):
         # Only the owner changes the owner's address (§703; see `replace_user`).
         new_email = None
+    ends_inactive = not (_member_active(user) if new_active is None else new_active)
+    address_held = keep_address and new_email is not None and new_email != user.email
+    if address_held:
+        new_email = None
     if new_email is not None and new_email != user.email:
-        await _refuse_taken_username(db, org, new_email, exclude_user_id=user.id)
+        await _refuse_taken_or_hold(db, org, new_email, user.id, ends_inactive=ends_inactive)
     if new_active is False:
         await _refuse_if_last_admin(db, org, user, operation="patch")
 
@@ -946,14 +1050,22 @@ async def patch_user(
             await db.flush()
     except IntegrityError:
         if new_email is not None:
-            await _refuse_taken_username(db, org, new_email, exclude_user_id=user_id)
+            await _refuse_taken_or_hold(db, org, new_email, user_id, ends_inactive=ends_inactive)
         raise
     # The UPDATE fires `updated_at`'s server-side `onupdate=func.now()`, which
     # SQLAlchemy then marks expired. `_commit_user_change` reloads it inside the
     # async context, so building the SCIM response (which reads `updated_at` for
     # meta.lastModified) doesn't trip a sync lazy-load → MissingGreenlet → 500
     # on the deprovision path.
-    await _commit_user_change(db, org, user, before, operation="patch", address_moved=address_moved)
+    await _commit_user_change(
+        db,
+        org,
+        user,
+        before,
+        operation="patch",
+        address_moved=address_moved,
+        address_held=address_held,
+    )
     return _user_to_scim(user, request)
 
 

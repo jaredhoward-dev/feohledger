@@ -216,7 +216,7 @@ All `/api/scim/v2/*` endpoints authenticate via the **per-tenant SCIM bearer** (
 | `GET`    | `/api/scim/v2/Users`                | List + paginate. Filters: `userName eq`, `emails eq`, `externalId eq`, `active eq`. |
 | `GET`    | `/api/scim/v2/Users/{id}`           | Fetch one user. |
 | `POST`   | `/api/scim/v2/Users`                | Create. 409 `uniqueness` on duplicate userName. |
-| `PATCH`  | `/api/scim/v2/Users/{id}`           | Partial update — supports the ops Okta + Entra send. A new `userName`, here or by `PUT`, ends the password links and sign-in code mailed to the old address, or answers 503 with nothing changed (decisions §1004). |
+| `PATCH`  | `/api/scim/v2/Users/{id}`           | Partial update — supports the ops Okta + Entra send. A new `userName`, here or by `PUT`, ends the password links and sign-in code mailed to the old address, or answers 503 with nothing changed, except that a deactivation in the same write is always applied (decisions §1004). |
 | `DELETE` | `/api/scim/v2/Users/{id}`           | **Soft delete** — sets `is_active=false`. Preserves audit trail. |
 | `GET`    | `/api/scim/v2/Groups`               | List + paginate. Filter: `displayName eq`. |
 | `GET`    | `/api/scim/v2/Groups/{id}`          | Fetch one group. |

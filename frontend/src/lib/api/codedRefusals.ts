@@ -1554,6 +1554,7 @@ const BUILDERS: Record<string, Builder> = {
 	own_email_change_elsewhere: fixed('refusal.ownEmailChangeElsewhere'),
 	// Another member's, when the links in the old mailbox could not be ended (decisions §1004).
 	member_email_change_unavailable: fixed('refusal.memberEmailChangeUnavailable'),
+	member_reactivation_unavailable: fixed('refusal.memberReactivationUnavailable'),
 	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
 	email_change_invalid: fixed('refusal.emailChangeInvalid'),
 	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),

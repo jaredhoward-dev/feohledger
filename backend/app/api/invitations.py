@@ -34,7 +34,7 @@ from app.database import get_control_db
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import config_suspension, membership_invitations, workspace_owner
+from app.services import config_suspension, email_change, membership_invitations, workspace_owner
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant
@@ -68,6 +68,7 @@ class InvitationAcceptResponse(BaseModel):
     sign_in_url: str | None
 
 
+_LINKS_NOT_ENDED = "The invitation could not be accepted just now. Try again in a moment."
 _AUDIT_UNAVAILABLE = (
     "The invitation could not be recorded in the workspace's audit trail, so nothing "
     "changed. Try again."
@@ -169,6 +170,10 @@ async def accept_invitation(
                 await db.flush()
     except membership_invitations.InvitationInvalid:
         raise _invalid() from None
+    except email_change.LinksNotEnded:
+        # They come back to a workspace that ended them, and links in a mailbox
+        # they were moved away from could not be ended (decisions §1004).
+        raise HTTPException(status_code=503, detail=_LINKS_NOT_ENDED) from None
     except IntegrityError:
         # A concurrent acceptance of another invitation to the same workspace
         # wrote the membership first (`uq_memberships_user_org`): the person is

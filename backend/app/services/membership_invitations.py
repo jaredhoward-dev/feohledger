@@ -49,7 +49,7 @@ from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
-from app.services import admin_independence, password_reset
+from app.services import admin_independence, email_change, password_reset
 from app.services.email_adapters import EmailMessage
 from app.services.memberships import active_memberships, add_membership, membership_in
 from app.services.role_grants import grant_refusal
@@ -578,6 +578,9 @@ async def accept(
     if existing is not None:
         # Brought back by an invitation sent after the ending: the invited
         # roles replace whatever the ended membership held.
+        if not existing.is_active:
+            # Links in a mailbox they were moved away from (decisions §1004).
+            await email_change.end_links_on_reactivation(db, user.id)
         existing.is_active = True
         await db.execute(delete(UserRole).where(UserRole.membership_id == existing.id))
         membership = existing

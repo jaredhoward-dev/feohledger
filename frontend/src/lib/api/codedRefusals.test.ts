@@ -2601,9 +2601,13 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		expect(backendSource('api/admin.py')).toContain(
 			'MEMBER_EMAIL_CHANGE_UNAVAILABLE = "member_email_change_unavailable"'
 		);
+		expect(backendSource('api/admin.py')).toContain(
+			'MEMBER_REACTIVATION_UNAVAILABLE = "member_reactivation_unavailable"'
+		);
 		for (const code of [
 			...emailChange,
 			'member_email_change_unavailable',
+			'member_reactivation_unavailable',
 			'membership_ended',
 			'account_proof_required',
 			'mfa_enroll_sign_in_again',
