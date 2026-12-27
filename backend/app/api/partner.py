@@ -474,7 +474,11 @@ async def get_partner_overview(
     )
 
 
-@router.get("/children/{child_id}/branding", response_model=BrandConfig)
+@router.get(
+    "/children/{child_id}/branding",
+    response_model=BrandConfig,
+    responses=refusal_responses({404: "No such child workspace."}),
+)
 async def get_child_branding(
     child_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -491,7 +495,11 @@ async def get_child_branding(
     return _resolve_brand(child)
 
 
-@router.put("/children/{child_id}/branding", response_model=BrandConfig)
+@router.put(
+    "/children/{child_id}/branding",
+    response_model=BrandConfig,
+    responses=refusal_responses({404: "No such child workspace."}),
+)
 async def update_child_branding(
     child_id: uuid.UUID,
     body: BrandConfig,
@@ -721,6 +729,13 @@ async def _provision_step_up(
     "/children/provision",
     response_model=ProvisionChildResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            409: "The slug is taken, the partner has reached its workspace limit, or the "
+            "owner's address changed meanwhile.",
+        }
+    ),
 )
 async def provision_child(
     body: ProvisionChildRequest,
@@ -1504,7 +1519,17 @@ class ChildOwnerNamed(BaseModel):
     expires_at: datetime
 
 
-@router.post("/children/{child_id}/owner", response_model=ChildOwnerNamed)
+@router.post(
+    "/children/{child_id}/owner",
+    response_model=ChildOwnerNamed,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such child workspace.",
+            409: "The partner cannot name an owner here, or the address changed meanwhile.",
+        }
+    ),
+)
 async def name_child_owner(
     child_id: uuid.UUID,
     body: NameChildOwnerRequest,
@@ -1720,7 +1745,17 @@ def _owner_not_nameable() -> HTTPException:
     )
 
 
-@router.post("/children", response_model=ChildTenantSummary, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/children",
+    response_model=ChildTenantSummary,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The link code is not valid or has expired, or is this workspace's own.",
+            409: "The link code has been used, or the workspace cannot be linked as a client.",
+        }
+    ),
+)
 async def attach_child(
     body: AttachChildRequest,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -1874,7 +1909,11 @@ class DetachResult(BaseModel):
     invitations_withdrawn: int
 
 
-@router.delete("/children/{child_id}", response_model=DetachResult)
+@router.delete(
+    "/children/{child_id}",
+    response_model=DetachResult,
+    responses=refusal_responses({404: "No such child workspace."}),
+)
 async def detach_child(
     child_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -2054,6 +2093,13 @@ async def _member_to_invite(
     "/children/{child_id}/members",
     response_model=InviteChildMemberResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such child workspace, or no such member of the partner.",
+            409: "The person is already a member there, or that workspace removed them.",
+        }
+    ),
 )
 async def invite_child_member(
     child_id: uuid.UUID,
@@ -2371,7 +2417,16 @@ async def resend_partner_invitation(
     return out
 
 
-@router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/invitations/{invitation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such pending invitation of this partner.",
+            409: "The invitation is the workspace owner's and cannot be withdrawn here.",
+        }
+    ),
+)
 async def withdraw_partner_invitation(
     invitation_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -2449,7 +2504,11 @@ class DetachPreview(BaseModel):
     owner_pending: bool = False
 
 
-@router.get("/children/{child_id}/detach-preview", response_model=DetachPreview)
+@router.get(
+    "/children/{child_id}/detach-preview",
+    response_model=DetachPreview,
+    responses=refusal_responses({404: "No such child workspace."}),
+)
 async def detach_preview(
     child_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),

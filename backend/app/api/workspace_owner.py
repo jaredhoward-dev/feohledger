@@ -156,6 +156,7 @@ class OwnerTransferResponse(BaseModel):
     response_model=OwnerTransferResponse,
     responses=refusal_responses(
         {
+            400: "The password or second factor did not verify.",
             404: "No such member.",
             409: "A handover or an ownership claim is open, or the member cannot take ownership.",
         }
@@ -259,7 +260,10 @@ class OwnerConfirmResponse(BaseModel):
     "/confirm",
     response_model=OwnerConfirmResponse,
     responses=refusal_responses(
-        {409: "Ownership is already confirmed, or the caller came through the partner."}
+        {
+            400: "The password or second factor did not verify.",
+            409: "Ownership is already confirmed, or the caller came through the partner.",
+        }
     ),
 )
 async def confirm_ownership(
@@ -346,7 +350,10 @@ class OwnerRecoverResponse(BaseModel):
     response_model=OwnerRecoverResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses=refusal_responses(
-        {409: "The workspace has an admin, or a claim holds the owner's roles."}
+        {
+            400: "The password or second factor did not verify.",
+            409: "The workspace has an admin, or a claim holds the owner's roles.",
+        }
     ),
 )
 async def request_admin_recovery(
@@ -625,7 +632,12 @@ async def get_owner_claim(
     "/claim",
     response_model=OwnerClaimState,
     status_code=status.HTTP_201_CREATED,
-    responses=refusal_responses({409: "The claim cannot be started now; the code says why."}),
+    responses=refusal_responses(
+        {
+            400: "The password or second factor did not verify.",
+            409: "The claim cannot be started now; the code says why.",
+        }
+    ),
 )
 async def start_owner_claim(
     body: OwnerClaimRequest,
@@ -685,7 +697,11 @@ async def start_owner_claim(
     "/claim/cancel",
     status_code=status.HTTP_204_NO_CONTENT,
     responses=refusal_responses(
-        {404: "No claim is open.", 409: "The claim is backed, or the owner has left."}
+        {
+            400: "The password or second factor did not verify.",
+            404: "No claim is open.",
+            409: "The claim is backed, or the owner has left.",
+        }
     ),
 )
 async def cancel_owner_claim(
@@ -769,6 +785,7 @@ async def withdraw_owner_claim(
     response_model=OwnerClaimState,
     responses=refusal_responses(
         {
+            400: "The password or second factor did not verify.",
             404: "No claim is open.",
             409: "The claim is already backed, or the domain does not prove it.",
         }
@@ -827,7 +844,11 @@ async def back_owner_claim_with_domain(
     "/claim/cosign",
     response_model=OwnerClaimState,
     responses=refusal_responses(
-        {404: "No claim is open.", 409: "The caller has already signed the claim."}
+        {
+            400: "The password or second factor did not verify.",
+            404: "No claim is open.",
+            409: "The caller has already signed the claim.",
+        }
     ),
 )
 async def cosign_owner_claim(
@@ -988,7 +1009,10 @@ async def get_ownership_dispute(
     response_model=DisputeState,
     status_code=status.HTTP_201_CREATED,
     responses=refusal_responses(
-        {409: "Disputes are not available, one is already open, or the claim is backed."}
+        {
+            400: "The password or second factor did not verify.",
+            409: "Disputes are not available, one is already open, or the claim is backed.",
+        }
     ),
 )
 async def file_ownership_dispute(

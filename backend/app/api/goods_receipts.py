@@ -196,7 +196,17 @@ async def _detail(db: AsyncSession, gr: GoodsReceipt) -> dict:
     }
 
 
-@router.post("", status_code=201)
+@router.post(
+    "",
+    status_code=201,
+    responses=refusal_responses(
+        {
+            404: "No such purchase order.",
+            409: "The purchase order is cancelled, the receipt number is taken, or the request"
+            " key was used for a different receipt.",
+        }
+    ),
+)
 async def record_goods_receipt(
     body: GoodsReceiptCreate,
     response: Response,
@@ -243,7 +253,15 @@ async def record_goods_receipt(
     return await _detail(db, receipt)
 
 
-@router.post("/{gr_id}/cancel")
+@router.post(
+    "/{gr_id}/cancel",
+    responses=refusal_responses(
+        {
+            404: "No such goods receipt.",
+            409: "The receipt is already cancelled, or came from another system.",
+        }
+    ),
+)
 async def cancel_receipt(
     gr_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

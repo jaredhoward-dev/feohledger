@@ -382,7 +382,12 @@ async def list_catalogs(
     )
 
 
-@router.post("", response_model=CatalogResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=CatalogResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({400: "`vendor_id` is not a valid id.", 404: "No such vendor."}),
+)
 async def create_catalog(
     body: CatalogCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -732,7 +737,11 @@ def _punchout_session_summary(s: PunchoutSession) -> PunchoutSessionSummary:
     )
 
 
-@router.get("/{catalog_id}/punchout/sessions", response_model=list[PunchoutSessionSummary])
+@router.get(
+    "/{catalog_id}/punchout/sessions",
+    response_model=list[PunchoutSessionSummary],
+    responses=refusal_responses({404: "No such catalog."}),
+)
 async def list_open_punchout_sessions(
     catalog_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -764,7 +773,11 @@ async def list_open_punchout_sessions(
     return [_punchout_session_summary(s) for s in sessions]
 
 
-@router.get("/punchout/sessions/{session_id}", response_model=PunchoutSessionResponse)
+@router.get(
+    "/punchout/sessions/{session_id}",
+    response_model=PunchoutSessionResponse,
+    responses=refusal_responses({404: "No such punch-out session."}),
+)
 async def get_punchout_session(
     session_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -837,7 +850,11 @@ async def discard_punchout_session(
     return _punchout_session_summary(session)
 
 
-@router.post("/punchout/sessions/{session_id}/convert", response_model=PunchoutConvertResponse)
+@router.post(
+    "/punchout/sessions/{session_id}/convert",
+    response_model=PunchoutConvertResponse,
+    responses=refusal_responses({404: "No such punch-out session."}),
+)
 async def convert_punchout_session(
     session_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -947,7 +964,16 @@ async def convert_punchout_session(
 # ---------------------------------------------------------------------------
 
 
-@router.patch("/items/{item_id}", response_model=CatalogItemResponse)
+@router.patch(
+    "/items/{item_id}",
+    response_model=CatalogItemResponse,
+    responses=refusal_responses(
+        {
+            400: "`vendor_id` or `gl_account_id` is not a valid id.",
+            404: "No such catalog item, vendor or GL account.",
+        }
+    ),
+)
 async def update_item(
     item_id: uuid.UUID,
     body: CatalogItemUpdate,
@@ -1042,7 +1068,11 @@ async def delete_item(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{catalog_id}", response_model=CatalogResponse)
+@router.get(
+    "/{catalog_id}",
+    response_model=CatalogResponse,
+    responses=refusal_responses({404: "No such catalog."}),
+)
 async def get_catalog(
     catalog_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1055,7 +1085,13 @@ async def get_catalog(
     )
 
 
-@router.patch("/{catalog_id}", response_model=CatalogResponse)
+@router.patch(
+    "/{catalog_id}",
+    response_model=CatalogResponse,
+    responses=refusal_responses(
+        {400: "`vendor_id` is not a valid id.", 404: "No such catalog or vendor."}
+    ),
+)
 async def update_catalog(
     catalog_id: uuid.UUID,
     body: CatalogUpdate,
@@ -1163,7 +1199,11 @@ async def delete_catalog(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{catalog_id}/items", response_model=list[CatalogItemResponse])
+@router.get(
+    "/{catalog_id}/items",
+    response_model=list[CatalogItemResponse],
+    responses=refusal_responses({404: "No such catalog."}),
+)
 async def list_items(
     catalog_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1184,6 +1224,12 @@ async def list_items(
     "/{catalog_id}/items",
     response_model=CatalogItemResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "`vendor_id` or `gl_account_id` is not a valid id.",
+            404: "No such catalog, vendor or GL account.",
+        }
+    ),
 )
 async def create_item(
     catalog_id: uuid.UUID,

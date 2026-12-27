@@ -331,7 +331,12 @@ async def _record_controls(
     "",
     response_model=ExperimentResponse,
     status_code=201,
-    responses=refusal_responses({404: "No such workflow definition."}),
+    responses=refusal_responses(
+        {
+            404: "No such workflow definition.",
+            409: "An arm names an approver who is not an active member.",
+        }
+    ),
 )
 async def create_experiment(
     body: ExperimentCreate,

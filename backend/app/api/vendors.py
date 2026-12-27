@@ -2761,7 +2761,12 @@ async def unlink_vendor_erp(
 
 @router.post(
     "/sync-erp",
-    responses=refusal_responses({400: "No ERP is configured, or its type is not supported."}),
+    responses=refusal_responses(
+        {
+            400: "No ERP is configured, or its type is not supported.",
+            409: "The ERP has lost its connection.",
+        }
+    ),
 )
 async def sync_vendors_from_erp_endpoint(
     db: AsyncSession = Depends(get_tenant_db),
@@ -3517,7 +3522,11 @@ async def reset_vendor_portal_user_password(
 # so it writes an append-only audit row (invariant #3).
 
 
-@router.get("/{vendor_id}/change-requests", response_model=list[VendorChangeRequestResponse])
+@router.get(
+    "/{vendor_id}/change-requests",
+    response_model=list[VendorChangeRequestResponse],
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_change_requests(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

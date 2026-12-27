@@ -53,15 +53,18 @@ downgraded plan, is `backend/docs/billing.md` § Entitlement gating
   `tests/test_refusal_declarations.py` (no database) fails when one is missing.
   It reads the handler, the helpers and dependencies defined in the same
   module, transitively, with the arguments each call passes, and whatever
-  function built the exception (`raise refusal.http()`), and it resolves a
-  status held in a constant, a variable or a table (`tests/refusal_scanner.py`,
-  decisions §960, §993). A status it cannot resolve (`exc.status_code` of a
-  service's error) is `?` and fails too: read the code and record the answer
-  for that route in `READ_BY_HAND`. It does not see a refusal raised inside
-  another module (`get_tenant`, `ensure_in_entity_scope`, a `services/`
-  function), so declare those by reading the code. `BASELINE` holds the routes
-  that still owe a declaration and only shrinks. `/api/v1` has no entry: every
-  refusal it raises is declared (`app/api/v1/responses.py`).
+  function built the exception (`raise refusal.http()`). It follows one call
+  out of that module, into any other `app` module (a `services/` function,
+  `ensure_in_entity_scope`), and resolves a status held in a constant, a
+  variable or a table (`tests/refusal_scanner.py`, decisions §960, §993,
+  §1007). A status it cannot resolve (`exc.status_code` of a service's error)
+  is `?` and fails too: read the code and record the answer for that route in
+  `READ_BY_HAND`. A status the code can raise but the route never sends goes in
+  `NEVER_SENT` with the reason. It does not see a refusal two modules away, or
+  one raised in a shared dependency (`get_tenant`, `get_entity_id`), so declare
+  the first by reading the code. `BASELINE`, the routes that still owe a
+  declaration, is empty and stays so. `/api/v1` declares its
+  own through `app/api/v1/responses.py`.
 - **Response headers.** `main.SecurityHeadersMiddleware` sets
   `Content-Security-Policy` (`main.API_CSP`), `Permissions-Policy`,
   `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options`,

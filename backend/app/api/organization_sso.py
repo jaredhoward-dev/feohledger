@@ -35,6 +35,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, ensure_entitlement, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -267,6 +268,7 @@ async def _validated_save(db: AsyncSession, org_id, settings: dict | None, body)
             },
         }
     },
+    responses=refusal_responses({400: "The second factor did not verify."}),
 )
 async def update_sso_settings(
     body: UpdateSSOSettingsRequest = Depends(_sso_settings_body),

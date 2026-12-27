@@ -157,7 +157,9 @@ async def _require_own_proof(db: AsyncSession, user: User, sentence: str) -> Non
         )
 
 
-@router.post("/export")
+@router.post(
+    "/export", responses=refusal_responses({400: "The password or second factor did not verify."})
+)
 async def export_my_account(
     body: AccountExportRequest | None = None,
     user: User = Depends(get_current_user),
@@ -456,7 +458,12 @@ def _blocked(blockers: list[dict], deferrals: list[dict] | None = None) -> HTTPE
 @router.post(
     "/erasure",
     response_model=AccountErasureResponse,
-    responses=refusal_responses({409: "Open records or a report being sent hold the erasure."}),
+    responses=refusal_responses(
+        {
+            400: "The password or second factor did not verify.",
+            409: "Open records or a report being sent hold the erasure.",
+        }
+    ),
 )
 async def erase_my_account(
     body: AccountErasureRequest,

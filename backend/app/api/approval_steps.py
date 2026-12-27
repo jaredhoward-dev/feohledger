@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.user import User
@@ -17,7 +18,16 @@ from app.tenant import ensure_in_entity_scope, get_entity_id, get_tenant, get_te
 router = APIRouter(prefix="/invoices", tags=["workflow"])
 
 
-@router.post("/{invoice_id}/replace-approval-steps", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/replace-approval-steps",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's approval steps cannot be replaced as it stands.",
+        }
+    ),
+)
 async def replace_approval_steps(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

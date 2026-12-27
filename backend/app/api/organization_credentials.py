@@ -190,7 +190,9 @@ async def get_provider_credentials(
             },
         }
     },
-    responses=refusal_responses({404: "Unknown credential block."}),
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "Unknown credential block."}
+    ),
 )
 async def update_provider_credentials(
     block: str,

@@ -311,7 +311,12 @@ async def list_workflows(
     )
 
 
-@router.post("", response_model=WorkflowDefinitionResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=WorkflowDefinitionResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({409: "The steps name an approver who is not an active member."}),
+)
 async def create_workflow(
     body: WorkflowDefinitionCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -578,7 +583,17 @@ async def get_workflow(
     return await _shown(defn)
 
 
-@router.patch("/{workflow_id}", response_model=WorkflowDefinitionResponse)
+@router.patch(
+    "/{workflow_id}",
+    response_model=WorkflowDefinitionResponse,
+    responses=refusal_responses(
+        {
+            404: "No such workflow.",
+            409: "The steps name an approver who is not an active member, the stored steps "
+            "cannot be put in force, or this is the last active workflow.",
+        }
+    ),
+)
 async def update_workflow(
     workflow_id: uuid.UUID,
     body: WorkflowDefinitionUpdate,
@@ -759,7 +774,11 @@ async def _apply_update(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{workflow_id}/versions", response_model=WorkflowVersionListResponse)
+@router.get(
+    "/{workflow_id}/versions",
+    response_model=WorkflowVersionListResponse,
+    responses=refusal_responses({404: "No such workflow."}),
+)
 async def list_versions(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -789,6 +808,7 @@ async def list_versions(
     "/{workflow_id}/versions",
     response_model=WorkflowVersionSchema,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such workflow."}),
 )
 async def create_version(
     workflow_id: uuid.UUID,
@@ -827,7 +847,13 @@ async def create_version(
 @router.post(
     "/{workflow_id}/restore/{version_id}",
     response_model=WorkflowDefinitionResponse,
-    responses=refusal_responses({404: "No such workflow or version."}),
+    responses=refusal_responses(
+        {
+            404: "No such workflow or version.",
+            409: "The version's steps cannot be put back: a step is not valid, or names an "
+            "approver who is not an active member.",
+        }
+    ),
 )
 async def restore_version(
     workflow_id: uuid.UUID,
@@ -1019,7 +1045,11 @@ async def simulate_workflow(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{workflow_id}/export", response_model=WorkflowExport)
+@router.get(
+    "/{workflow_id}/export",
+    response_model=WorkflowExport,
+    responses=refusal_responses({404: "No such workflow."}),
+)
 async def export_workflow(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

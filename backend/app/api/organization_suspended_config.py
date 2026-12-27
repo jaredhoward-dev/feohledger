@@ -237,7 +237,9 @@ def _requires_independent() -> HTTPException:
 @router.post(
     "/{item_id}/confirm",
     response_model=SuspendedConfigList,
-    responses=refusal_responses({404: "No such suspended setting."}),
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "No such suspended setting."}
+    ),
 )
 async def reconfirm_suspended_config(
     item_id: uuid.UUID,
@@ -297,7 +299,9 @@ async def reconfirm_suspended_config(
 @router.post(
     "/{item_id}/discard",
     response_model=SuspendedConfigList,
-    responses=refusal_responses({404: "No such suspended setting."}),
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "No such suspended setting."}
+    ),
 )
 async def discard_suspended_config(
     item_id: uuid.UUID,

@@ -185,6 +185,7 @@ class DecideRequest(BaseModel):
     response_model=SupportDispute,
     responses=refusal_responses(
         {
+            400: "The password or second factor did not verify.",
             404: "No such dispute.",
             409: "The dispute is already decided, or the workspace changed since it was filed.",
         }
