@@ -89,6 +89,8 @@ test.describe('/organization data residency', () => {
 
 			await expect(card.locator('.residency-alignment.warn')).toBeVisible();
 			await expect(card.getByText(/but this stack runs in/)).toBeVisible();
+			// Claude can be limited to the US only, and the panel says so.
+			await expect(card.getByTestId('residency-ai')).toContainText(/Claude cannot be limited to/);
 			await expect(saveBtn).toBeDisabled();
 
 			const after = await getResidency(page);
@@ -126,6 +128,11 @@ test.describe('/organization data residency', () => {
 
 			await expect(card.locator('.residency-alignment.ok')).toBeVisible();
 			await expect(card.getByText('The commitment is honoured today.')).toBeVisible();
+			if (deployed === 'us') {
+				await expect(card.getByTestId('residency-ai')).toContainText(
+					'Every request to Claude is limited to the United States.'
+				);
+			}
 
 			const after = await getResidency(page);
 			expect(after.region).toBe(deployed);

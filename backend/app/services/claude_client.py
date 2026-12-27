@@ -22,6 +22,9 @@ Two kinds of caller:
 Model IDs are the bare first-party strings from one config value
 (``FEOH_EXTRACTION_MODEL`` and the per-feature overrides that fall back to it).
 
+Where a tenant's request may run is the caller's to send, through
+`services/inference_geo.inference_geo_param` (decisions §1011).
+
 A client is opened per call (``async with open_claude_client(...)``) and
 closed after it: the SDK's HTTP pool is bound to the event loop that first used
 it, and the API workers, the Lambda batch runner and the test suite run

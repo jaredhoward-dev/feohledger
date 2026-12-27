@@ -57,10 +57,12 @@ from app.services.data_residency import (
     DEFAULT_REGION,
     SUPPORTED_REGIONS,
     check_residency_alignment,
+    chosen_region,
     get_region_placement,
     resolve_region,
 )
 from app.services.erp_adapters import catalog as erp_catalog
+from app.services.inference_geo import inference_status
 from app.services.mfa import org_requires_mfa
 from app.services.org_settings_view import settings_for_response
 from app.services.provider_credentials import (
@@ -109,14 +111,28 @@ class ResidencyAlignmentResponse(BaseModel):
     reason: str | None  # why it's unknown: deployed_region_unset|_unrecognised
 
 
+class AiProcessingResponse(BaseModel):
+    """Whether this tenant's requests to Claude are limited to its region.
+
+    About Claude only (`services/inference_geo`, decisions §1011). Claude can
+    be limited to the US and nowhere else, so any other region is `not_pinned`.
+    """
+
+    status: str  # "pinned" | "not_pinned"
+    inference_geo: str | None  # the value sent with every request, or null
+    reason: str | None  # no_region_chosen | region_not_offered | model_unsupported
+
+
 class DataResidencyResponse(BaseModel):
     """Where this tenant's data is pinned to live (GDPR/CCPA residency)."""
 
     region: str  # the tenant's effective residency region (override → default)
+    chosen: bool  # False: `region` is only the platform default, chosen by nobody
     default_region: str  # platform default, so the UI can show "(default)"
     supported_regions: list[str]
     placement: dict[str, str]  # documented DB/object-storage target for `region`
     alignment: ResidencyAlignmentResponse  # advisory configured-vs-deployed check
+    ai_processing: AiProcessingResponse  # where Claude runs this tenant's requests
 
 
 class UpdateDataResidencyRequest(BaseModel):
@@ -1142,8 +1158,10 @@ def _residency_response(org: Organization, region: str) -> DataResidencyResponse
     moment the signal is worth the most.
     """
     alignment = check_residency_alignment(org, settings.deployed_region)
+    ai = inference_status(org.settings)
     return DataResidencyResponse(
         region=region,
+        chosen=chosen_region(org.settings) is not None,
         default_region=DEFAULT_REGION,
         supported_regions=list(SUPPORTED_REGIONS),
         placement=get_region_placement(region),
@@ -1152,6 +1170,9 @@ def _residency_response(org: Organization, region: str) -> DataResidencyResponse
             aligned=alignment.aligned,
             deployed_region=alignment.deployed_region,
             reason=alignment.reason,
+        ),
+        ai_processing=AiProcessingResponse(
+            status=ai.status, inference_geo=ai.inference_geo, reason=ai.reason
         ),
     )
 
@@ -1187,7 +1208,8 @@ async def update_data_residency(
     JSONB mutation otherwise isn't marked dirty) and audits the change into the
     tenant trail. Changing the region is a *configuration* change — it does not
     itself migrate data; multi-region data movement is an infra operation tracked
-    separately (see `docs/data-residency.md`).
+    separately (see `docs/data-residency.md`). Choosing `us` does take effect on
+    the next request to Claude, which is then limited to the US.
     """
     if body.region not in SUPPORTED_REGIONS:
         raise HTTPException(
@@ -1938,6 +1960,7 @@ async def test_extraction_connection(
     if not config:
         raise HTTPException(status_code=400, detail="No extraction configuration provided")
 
+    from app.services.extraction import with_inference_geo
     from app.services.extraction_adapters import (
         UnknownExtractionProviderError,
         get_extraction_adapter,
@@ -1945,7 +1968,8 @@ async def test_extraction_connection(
     )
 
     try:
-        adapter = get_extraction_adapter(config)
+        # Tested as a read would be sent, the tenant's processing location included.
+        adapter = get_extraction_adapter(with_inference_geo(config, org.settings))
     except UnknownExtractionProviderError as exc:
         # This endpoint exists to catch exactly this misconfiguration. It used
         # to CONFIRM it instead: an unknown provider fell back to `mock`, whose

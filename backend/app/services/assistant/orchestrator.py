@@ -36,6 +36,7 @@ from app.services.assistant.sse import (
 )
 from app.services.assistant.tools import TOOL_SPECS, TOOLS
 from app.services.audit_dispatch import dispatch_audit
+from app.services.inference_geo import inference_geo_for
 from app.services.memberships import hold_member
 
 # Cap how much prior context we replay to the adapter.
@@ -125,6 +126,8 @@ def _assistant_config(org: Organization) -> dict:
     return {
         "provider": settings.assistant_provider,
         "model": settings.assistant_model or settings.extraction_model,
+        # Where Claude may run this tenant's turns (decisions §1011).
+        "inference_geo": inference_geo_for(org.settings),
         # Ollama adapter knobs — a dedicated tool-capable local text model and
         # base URL, kept separate from the claude-flavoured `model` above.
         "ollama_model": settings.assistant_ollama_model,

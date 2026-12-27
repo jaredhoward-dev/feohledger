@@ -915,6 +915,7 @@ API's prose (`error.message`) can echo request content and is dropped:
 | `APIConnectionError` | `API call failed: connection error` |
 | `BadRequestError` whose text says the compiled grammar is too large | `SCHEMA_TOO_LARGE_ERROR`, `, request_id=<id>` |
 | `BadRequestError` whose text names the response format | `STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR` |
+| `BadRequestError` whose text names `inference_geo` | `INFERENCE_GEO_REFUSED_ERROR` |
 | `APIStatusError` and its subclasses (`RateLimitError`, `AuthenticationError`, `OverloadedError`, …) | `Claude API error <status>: <error.type>, request_id=<id>` |
 | anything else | `API call failed: <class name>` |
 
@@ -1069,6 +1070,7 @@ Claude model accepts it — a BYOK org can name any of them:
 | `tool_choice` any/tool, assistant prefill | **never** | 400 on current models; the JSON comes back as the text block and is read by block `type` (a response may lead with a `thinking` block) |
 | `output_config.format` | **always** | A JSON Schema (structured outputs): `INVOICE_OUTPUT_SCHEMA`, or `STATEMENT_OUTPUT_SCHEMA` for a statement. See § Schema-constrained answers |
 | `output_config.effort` | only when configured | Older models (Haiku 4.5, Sonnet 4.5) reject it |
+| `inference_geo` | `"us"`, only for a tenant that chose the US region | Limits where the model runs ([`docs/data-residency.md`](../../docs/data-residency.md#where-claude-processes-requests)); a 400 on models before Claude 4.6, so it is left out there |
 | `max_tokens` | 16000 | Thinking counts toward it; the old 4096 left little room. A cap, not a charge |
 | timeout | 300 s, the whole read | A thinking-on read of a multi-page PDF outlasts the old 60 s; retries share it (§ Retries) |
 
@@ -1235,6 +1237,13 @@ WHERE program_type = 'platform'
 GROUP BY period, model
 ORDER BY period DESC;
 ```
+
+**A tenant that chose the US region costs 1.1 times this.** `inference_geo: "us"`
+multiplies every token price
+([pricing](https://platform.claude.com/docs/en/about-claude/pricing#data-residency-pricing),
+checked 2026-12-26). The row does not record the location, so multiply that
+tenant's `est_usd` by 1.1 for reads made after its choice (the
+`organization.residency_updated` audit row has the date).
 
 The prices in it are for one model; filter `model` to that model (rows from a
 different model need that model's prices). To run it across every tenant, loop

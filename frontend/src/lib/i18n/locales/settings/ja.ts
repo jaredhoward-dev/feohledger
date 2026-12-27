@@ -251,6 +251,18 @@ export const messages = {
 	'org.residency.alignment.unknownUnrecognised':
 		'このスタックが宣言しているリージョンはサポート対象の値ではないため、指定が満たされているかを確認できません。',
 	'org.residency.alignment.advisory': '参考情報です — このチェックが何かを妨げることはありません。',
+	'org.residency.ai.title':
+		'AIの処理場所',
+	'org.residency.ai.pinned':
+		'Claudeへのリクエストはすべて米国内に限定されます。自社のAnthropicキーを使用している場合、この限定によりAnthropicから高い料金が請求されます。',
+	'org.residency.ai.noRegionChosen':
+		'地域が保存されていないため、Claudeは米国外でリクエストを処理することがあります。米国内に限定するには、「アメリカ合衆国」を保存してください。',
+	'org.residency.ai.regionNotOffered':
+		'Claudeの処理を次の地域に限定することはできません：{region}。リクエストは他の場所で処理されることがあります。',
+	'org.residency.ai.modelUnsupported':
+		'「アメリカ合衆国」が保存されていますが、ここで使用中のAIモデルに地域を限定できないものがあります。リクエストは他の場所で処理されることがあります。',
+	'org.residency.ai.scope':
+		'これはClaudeのみが対象です。接続した他のAIプロバイダーには適用されません。',
 	'org.residency.save': 'リージョンを保存',
 	'org.residency.toast.saved': 'データ所在地のリージョンを更新しました',
 	'org.residency.toast.loadFailed': 'データ所在地を読み込めませんでした',

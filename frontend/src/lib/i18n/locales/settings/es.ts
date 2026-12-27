@@ -252,6 +252,18 @@ export const messages = {
 	'org.residency.alignment.unknownUnrecognised':
 		'Esta instancia declara una región que no es uno de los valores admitidos, así que no se puede confirmar si se cumple lo fijado.',
 	'org.residency.alignment.advisory': 'Solo informativo — esta comprobación no bloquea nada.',
+	'org.residency.ai.title':
+		'Lugar de procesamiento de la IA',
+	'org.residency.ai.pinned':
+		'Todas las solicitudes a Claude se limitan a Estados Unidos. Si usa su propia clave de Anthropic, Anthropic le cobra una tarifa más alta por ello.',
+	'org.residency.ai.noRegionChosen':
+		'No se ha guardado ninguna región, por lo que Claude puede procesar solicitudes fuera de Estados Unidos. Guarde Estados Unidos para limitarlas a ese país.',
+	'org.residency.ai.regionNotOffered':
+		'Claude no se puede limitar a esta región: {region}. Las solicitudes pueden procesarse en otro lugar.',
+	'org.residency.ai.modelUnsupported':
+		'Estados Unidos está guardado, pero un modelo de IA en uso aquí no se puede limitar a una región. Las solicitudes pueden procesarse en otro lugar.',
+	'org.residency.ai.scope':
+		'Esto se aplica solo a Claude, no a otro proveedor de IA que conecte.',
 	'org.residency.save': 'Guardar región',
 	'org.residency.toast.saved': 'Región de residencia de datos actualizada',
 	'org.residency.toast.loadFailed': 'No se pudo cargar la residencia de datos',

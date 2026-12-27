@@ -184,6 +184,10 @@ async def _resolve_extraction_config(
     :func:`provider_credentials.byok_extraction_config` — the only way an
     adapter gets a tenant's own key. A platform-mode org reads nothing sealed.
 
+    The tenant's `inference_geo` (`services/inference_geo`) rides the config for
+    `claude_vision`, the only adapter that reads it. It is always derived here:
+    one stored in the org's own extraction block is dropped.
+
     ``announce=False`` resolves silently. The failure path re-resolves purely to
     read `provider` / `program_type` for the `ExtractionUsage` row, and a second
     identical warning per failed extraction turns the fallback signal into noise
@@ -200,8 +204,20 @@ async def _resolve_extraction_config(
         # sent the previous invoice's chart (another entity's, possibly) and
         # neighbours as this one's hints whenever this one had none of its own
         # to overwrite them.
-        return dict(byok)
-    return platform_extraction_config(announce=announce)
+        config = dict(byok)
+    else:
+        config = platform_extraction_config(announce=announce)
+    return with_inference_geo(config, org_settings)
+
+
+def with_inference_geo(config: dict, org_settings: dict | None) -> dict:
+    """``config`` carrying the tenant's own `inference_geo`, and no other."""
+    from app.services.inference_geo import inference_geo_for
+
+    out = {key: value for key, value in config.items() if key != "inference_geo"}
+    if geo := inference_geo_for(org_settings):
+        out["inference_geo"] = geo
+    return out
 
 
 def platform_extraction_config(*, announce: bool = True) -> dict:
@@ -211,6 +227,7 @@ def platform_extraction_config(*, announce: bool = True) -> dict:
     Split out of :func:`_resolve_extraction_config` so a caller that wants only
     the platform path — the post-deploy smoke (``scripts/smoke_extraction.py``)
     — never handles the BYOK branch's dict, which carries a tenant's opened key.
+    There is no tenant here, so no `inference_geo` either.
     """
     from app.services.claude_client import platform_claude_configured
 

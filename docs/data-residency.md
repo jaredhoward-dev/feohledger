@@ -38,6 +38,7 @@ as the platform default region.
 |--------|---------|
 | `SUPPORTED_REGIONS` | `("us", "eu", "uk", "ca", "au")` — the region tokens the API accepts. |
 | `DEFAULT_REGION` | `"us"` — fallback when a tenant sets no region. A **module constant**, not an env var: the single-region reality is codified in code until multi-region infra ships. |
+| `chosen_region(org_settings)` | The region the tenant explicitly chose, or `None`. Never the platform default: a default is not an instruction. |
 | `resolve_region(org)` | Reads `org.settings["residency"]["region"]`, falls back to `DEFAULT_REGION`. Never raises — a missing/malformed/unknown value all degrade to the default (a placement read must never break a request). |
 | `REGION_PLACEMENT` | Per-region documented target: intended DB cluster + object-storage bucket/endpoint. The "model" the future provisioning + connection layer resolves against. |
 | `get_region_placement(region)` | The placement for a region; falls back to the default region's placement for an unknown key. |
@@ -84,6 +85,49 @@ legitimate answer; a fabricated `true` is not.** And an unrecognised token
 reports `unknown` rather than comparing literally, because a single typo would
 otherwise mark *every* tenant misaligned and bury the ones that genuinely are.
 
+## Where Claude processes requests
+
+The one part of the choice that takes effect today. `services/inference_geo.py`
+turns `settings.residency.region` into the Messages API's per-request
+`inference_geo`, and every Claude call sends it (decisions §1011).
+
+What Anthropic offers, from its
+[data residency page](https://platform.claude.com/docs/en/manage-claude/data-residency)
+(checked 2026-12-26): `us` (US infrastructure only) and `global` (the default).
+Claude 4.6 and later take the field. An earlier model, or a value outside the
+Anthropic workspace's `allowed_inference_geos`, gets a 400. `us` costs 1.1 times
+the standard price on every kind of token.
+
+| The tenant | Sent | Why |
+|---|---|---|
+| chose `us` | `inference_geo: "us"` | on FeohLedger's key and on the tenant's own Anthropic key: the choice is about its data, not about who pays |
+| chose `eu`, `uk`, `ca` or `au` | nothing | Claude cannot be limited to these. The nearest value is never sent instead |
+| chose nothing | nothing | the Anthropic workspace's `default_inference_geo` applies, as before. The platform default region (`us`) pins nothing |
+| chose `us`, on a model before Claude 4.6 | nothing, and a warning is logged | the field would fail every read |
+| no tenant (the post-deploy smoke) | nothing | its document is synthetic |
+
+A 400 that refuses the location is never retried without it. Extraction names it
+(`INFERENCE_GEO_REFUSED_ERROR`); the assistant, audit summary, anomaly check and
+rationale fall back as they do on any failed call.
+
+**What it does not cover.** Only Claude: a provider an organization brings
+itself (OpenAI, Azure, Textract, Ollama), and embeddings, take no location from
+here. It limits where the model runs, not where anything is stored.
+
+The `ai_processing` block on `GET`/`PUT /api/organization/data-residency` reports
+it, and the panel shows it:
+
+| `status` | `reason` | Meaning |
+|---|---|---|
+| `pinned` | none | every Claude request carries `inference_geo` |
+| `not_pinned` | `no_region_chosen` | nothing was chosen |
+| `not_pinned` | `region_not_offered` | Claude has no such location |
+| `not_pinned` | `model_unsupported` | at least one model in use predates the field |
+
+`chosen: false` beside `region` says the region is only the platform default. The
+panel then lets an admin save `us`, which it otherwise would not (nothing would
+have changed).
+
 ## Supported regions
 
 | Token | Region | Why it's distinct |
@@ -123,6 +167,12 @@ Both responses carry:
     "aligned": false,
     "deployed_region": "us",
     "reason": null
+  },
+  "chosen": true,
+  "ai_processing": {
+    "status": "not_pinned",
+    "inference_geo": null,
+    "reason": "region_not_offered"
   }
 }
 ```
@@ -158,8 +208,9 @@ is where that region lives. So:
 the region picker (the platform default is marked as such), the documented
 placement target for the selected region, and the alignment verdict as a tinted
 box — green for `aligned`, amber for `misaligned`, muted for `unknown` — each
-carrying the standing "advisory only, nothing is blocked" line. Save is enabled
-only when the selection differs from what is persisted, and a refused save
+carrying the standing "advisory only, nothing is blocked" line. A second box says
+[where Claude processes requests](#where-claude-processes-requests). Save is enabled
+only when the selection differs from what is persisted or nothing has been chosen yet, and a refused save
 (non-admins get a 403 from the backend) snaps the control back to the persisted
 region rather than leaving a pin on screen that was never made.
 
