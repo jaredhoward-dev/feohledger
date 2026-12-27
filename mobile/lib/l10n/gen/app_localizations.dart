@@ -4996,12 +4996,6 @@ abstract class AppLocalizations {
   /// **'{count, plural, one {{count} invoice in review scanned.} other {{count} invoices in review scanned.}}'**
   String adaptiveAnomaliesScanned(int count);
 
-  /// No description provided for @adaptiveAnomaliesAmount.
-  ///
-  /// In en, this message translates to:
-  /// **'{amount} {currency}'**
-  String adaptiveAnomaliesAmount(String amount, String currency);
-
   /// No description provided for @adaptiveAnomaliesInsufficient.
   ///
   /// In en, this message translates to:

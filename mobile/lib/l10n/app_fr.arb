@@ -808,7 +808,6 @@
   "adaptiveAnomaliesEmpty": "Rien en revue ne sort du schéma habituel de son fournisseur.",
   "adaptiveAnomaliesError": "Impossible de charger l’analyse d’anomalies.",
   "adaptiveAnomaliesScanned": "{count, plural, one {{count} facture en revue analysée.} other {{count} factures en revue analysées.}}",
-  "adaptiveAnomaliesAmount": "{amount} {currency}",
   "adaptiveAnomaliesInsufficient": "Historique encore insuffisant pour ce fournisseur.",
   "invoiceWarningMissingVendorName": "Nom du fournisseur manquant",
   "invoiceWarningMissingInvoiceNumber": "Numéro de facture manquant",

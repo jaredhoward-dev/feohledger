@@ -72,6 +72,7 @@ mobile/
 │   ├── utils/
 │   │   ├── money.dart           # THE money formatter — formatMoney (num) / formatMoneyString (exact decimal) / formatMoneyCompact + normalizeCurrencyCode; a figure is formatted with the currency its own payload names, and renders BARE when none can be proven (never a substituted `$`)
 │   │   ├── usd_figure_input.dart # the US-dollar figure form's request body from its three fields (`usdFigureBody`: amount as the exact text typed, dollars and cents, never a double; source ≤ 200; rate date today or earlier) and the body that confirms a figure the server asked about (`usdFigureConfirmBody`, only while the form still states it); mirrors the web's `paymentUsdFigure.ts` (decisions §942)
+│   │   ├── currency_symbols.dart # currencySymbolFor(code, locale) — the symbol the web's `Intl` writes in each shipped language (`CA$`, `$CA`), a code with none written as itself; read only by money.dart (decisions §989)
 │   │   ├── money_input.dart     # what an amount ENTRY field may carry — moneyInputPlaces(currency) (3 for the dinar-family currencies, 2 otherwise; mirrors the backend's input_places, pinned by a test that reads its table), isMoneyInputText, MoneyInputFormatter; no screen writes its own decimal regex for an amount (decisions §838)
 │   │   ├── a11y.dart            # A11y.announce — screen-reader live-region announcements (SemanticsService, Directionality-aware)
 │   │   ├── debouncer.dart       # Trailing-edge debounce for search-as-you-type

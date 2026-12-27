@@ -1002,7 +1002,6 @@
   "adaptiveAnomaliesEmpty": "Nada em revisão foge ao padrão normal do seu fornecedor.",
   "adaptiveAnomaliesError": "Não foi possível carregar a varredura de anomalias.",
   "adaptiveAnomaliesScanned": "{count, plural, one {{count} fatura em revisão analisada.} other {{count} faturas em revisão analisadas.}}",
-  "adaptiveAnomaliesAmount": "{amount} {currency}",
   "adaptiveAnomaliesInsufficient": "Ainda não há histórico suficiente para este fornecedor.",
   "invoiceWarningMissingVendorName": "Nome do fornecedor ausente",
   "invoiceWarningMissingInvoiceNumber": "Número da nota ausente",

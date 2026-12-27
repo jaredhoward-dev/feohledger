@@ -487,9 +487,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     // `amount_currency` labels the figure — the reporting currency normally, the
     // invoice's own when the backend had no usable rate lock and fell back to
     // the billed amount.
-    final amount = a.amountCurrency.isEmpty
-        ? a.amount
-        : l.adaptiveAnomaliesAmount(a.amount, a.amountCurrency);
+    final amount = formatMoneyString(a.amount, currency: a.amountCurrency);
     final announce = [
       a.vendorName,
       amount,
