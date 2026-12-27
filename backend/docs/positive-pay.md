@@ -80,6 +80,10 @@ A file generated against a draft run **before** this guard existed is unusable
 for the same reason (empty `issued_map`, permanently-claimed slot): delete it
 with `DELETE /api/positive-pay/{id}` and regenerate once the run has executed.
 
+**A cheque held at compliance is not on the file.** If it is released after the
+file was generated, the file does not gain it: delete the file and generate it
+again before sending it, so the bank and the `issued_map` both know the number.
+
 ### Idempotency
 
 The partial unique index
@@ -303,7 +307,9 @@ number.
 
 - **`build_check_issue_items(db, *, run, entity_id, account_number="")`** —
   selects the run's cheque payments (`method == "check"`, excluding `failed` /
-  `cancelled` / `voided` **at the time it's called**), joins `Invoice` for the
+  `cancelled` / `voided`, and `pending` / `pending_compliance`, which an executed
+  run can still hold and which were never sent, decisions §1018; all **at the
+  time it's called**), joins `Invoice` for the
   payee name, and projects each into a `CheckIssueItem`. `check_number` is the
   Payment's `reference`; `issue_date` is the run's `executed_at` date, or —
   when the run hasn't executed — **today in UTC** (`app.utils.dates.utc_today`,

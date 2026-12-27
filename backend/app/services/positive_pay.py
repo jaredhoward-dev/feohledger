@@ -33,7 +33,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.invoice import Invoice
 from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment, PaymentRun
 from app.models.vendor import Vendor
-from app.services.payment_runs import PAYABLE_VENDOR_STATUS, one_currency
+from app.services.payment_runs import (
+    PAYABLE_VENDOR_STATUS,
+    RUN_PAYMENT_HELD_STATUSES,
+    RUN_PAYMENT_PENDING_STATUSES,
+    one_currency,
+)
 from app.services.positive_pay_adapters import AchAuthorizationItem, CheckIssueItem
 from app.tenant import apply_entity_scope
 from app.utils.dates import utc_today
@@ -45,11 +50,20 @@ from app.utils.minor_units import input_step
 # decisions §826): a cheque altered by ten fils is altered.
 DEFAULT_AMOUNT_TOLERANCE = Decimal("0.01")
 
-# Payment statuses that DON'T represent a cheque actually issued to the bank —
-# excluded from a check-issue file (we never handed these to anyone). Exactly
-# the not-live statuses, so the one definition is read
-# (`models/payment.LIVE_PAYMENT_TERMINAL_STATUSES`, issue #575).
-_EXCLUDED_PAYMENT_STATUSES = frozenset(LIVE_PAYMENT_TERMINAL_STATUSES)
+# Payment statuses that DON'T represent a cheque actually issued to the bank,
+# excluded from a check-issue file (we never handed these to anyone). The
+# not-live statuses (`models/payment.LIVE_PAYMENT_TERMINAL_STATUSES`, issue
+# #575), and the two that were never sent to a processor: an executed run can
+# still hold a payment at compliance (`pending_compliance`) or not have reached
+# it (`pending`). Neither has a cheque number, and listing a held one told the
+# bank to expect a cheque the compliance gate had stopped (decisions §1018).
+_EXCLUDED_PAYMENT_STATUSES = frozenset(
+    (
+        *LIVE_PAYMENT_TERMINAL_STATUSES,
+        *RUN_PAYMENT_HELD_STATUSES,
+        *RUN_PAYMENT_PENDING_STATUSES,
+    )
+)
 
 # Return classifications.
 CLASS_MATCHED_OK = "matched_ok"
@@ -216,7 +230,8 @@ async def build_check_issue_items(
     """Build the check-issue items for a payment run.
 
     Selects the run's cheque payments (``method == "check"``, excluding
-    ``failed`` / ``cancelled`` / ``voided`` AT THE TIME THIS RUNS), joins
+    ``failed`` / ``cancelled`` / ``voided`` and the never-sent ``pending`` /
+    ``pending_compliance`` AT THE TIME THIS RUNS), joins
     ``Invoice`` for the payee name, and projects each into a
     :class:`CheckIssueItem`. ``check_number`` is the Payment's ``reference``;
     ``issue_date`` is the run's ``executed_at`` date (or today if it hasn't

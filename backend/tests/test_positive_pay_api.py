@@ -406,6 +406,56 @@ async def test_generate_check_issue_refuses_an_unexecuted_run(realdb):
         await _clear_settings(realdb, org_id)
 
 
+@pytest.mark.parametrize("unsent_status", ["pending_compliance", "pending"])
+async def test_check_issue_leaves_out_a_cheque_the_run_never_sent(realdb, unsent_status):
+    """An executed run can still hold a payment at compliance. No cheque was
+    written for it, so telling the bank to expect one (with no number, and its
+    amount in the total) is wrong."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    await _set_check_account(realdb, org_id)
+    try:
+        vendor_id = await _add_vendor(mk, org_id)
+        tag = uuid.uuid4().hex[:6]
+        sent = await _add_invoice(
+            mk, org_id, vendor_id=vendor_id, invoice_number=f"SENT-{tag}", amount="100.00"
+        )
+        held = await _add_invoice(
+            mk, org_id, vendor_id=vendor_id, invoice_number=f"HELD-{tag}", amount="9000.00"
+        )
+        run_id = await _add_check_run(
+            mk, org_id, invoice_id=sent, check_number=f"C{tag}", amount="100.00"
+        )
+        async with mk() as s:
+            s.add(
+                Payment(
+                    entity_id=await _default_entity_id(s),
+                    invoice_id=uuid.UUID(held),
+                    payment_run_id=uuid.UUID(run_id),
+                    amount=Decimal("9000.00"),
+                    method="check",
+                    status=unsent_status,
+                    reference=None,
+                )
+            )
+            await s.commit()
+
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await c.post(
+                f"/api/positive-pay/payment-runs/{run_id}/check-issue", json={"bank_format": "csv"}
+            )
+            assert resp.status_code == 201, resp.text
+            body = resp.json()
+            dl = await c.get(f"/api/positive-pay/{body['id']}/download")
+        assert body["item_count"] == 1
+        assert body["total_amount"] == 100.0
+        rows = dl.text.strip().splitlines()[1:]
+        assert len(rows) == 1
+        assert rows[0].startswith(f"C{tag},")
+    finally:
+        await _clear_settings(realdb, org_id)
+
+
 # ---------------------------------------------------------------------------
 # list / detail / download + cross-tenant gate
 # ---------------------------------------------------------------------------
