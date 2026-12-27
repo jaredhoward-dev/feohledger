@@ -71,6 +71,7 @@ def test_excess_places_ignores_trailing_zeros():
 #: money column is named here with its migration.
 MONEY_COLUMNS_SINCE_0183: dict[str, set[str]] = {
     "payments": {"usd_reported_amount"},  # 0192 (decisions §901)
+    "tax_1099_filed_forms": {"amount"},  # 0210 (decisions §984)
 }
 
 

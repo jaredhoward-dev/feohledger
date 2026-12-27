@@ -17,6 +17,8 @@ export const enTax = {
 	'tax.filings.counts': "{accepted} of {submitted} forms accepted, {rejected} rejected",
 	'tax.filings.formsSent': "{n, plural, one {# form} other {# forms}} sent",
 	'tax.filings.replaces': "Replaces the batch sent {date}, which the filing partner rejected",
+	'tax.filings.totalsOnly': "Sent before box amounts were kept: later changes are checked against each form’s total only.",
+	'tax.filings.amountsMissing': "Sent before every form’s amount was kept: some later changes to its vendors can’t be shown.",
 	'tax.filings.resultPending': "The filing partner has the batch and has not given a final answer. Check its status under Filed batches.",
 	'tax.filings.resultRejected': "The filing partner rejected the whole batch, so nothing was filed. You can file it again.",
 	'tax.filings.sent': "Sent {date}",

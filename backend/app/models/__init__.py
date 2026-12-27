@@ -81,7 +81,7 @@ from app.models.supplier_chat import (
     SupplierChatMessage,
     SupplierChatThread,
 )
-from app.models.tax_filing import Tax1099Filing
+from app.models.tax_filing import Tax1099FiledForm, Tax1099Filing
 from app.models.user import Role, User, UserRole
 from app.models.vendor import Vendor, VendorErpLink
 from app.models.vendor_change_request import VendorChangeRequest
@@ -212,6 +212,7 @@ __all__ = [
     "ScheduledReport",
     "SupplierChatMessage",
     "SupplierChatThread",
+    "Tax1099FiledForm",
     "Tax1099Filing",
     "Vendor",
     "VendorChangeRequest",

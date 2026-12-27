@@ -898,6 +898,9 @@ _VENDOR_FK_NOT_PLAIN_REASSIGNED = {
     "sanctions_adjudications": (
         "judges one vendor record's screen — stays with the duplicate, never transferred"
     ),
+    # The vendor a 1099 was sent for. No FK: a merge does not change what was
+    # filed (decisions §984).
+    "tax_1099_filed_forms": "what was filed with the IRS — a merge never rewrites it",
 }
 
 

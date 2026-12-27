@@ -8,36 +8,44 @@ for the new state. This module reads the stored filings and marks the report's
 rows; it writes nothing, so the mark is true however the state arose
 (decisions §905).
 
-What a ``Tax1099Filing`` row keeps, and so what can be proven from it:
+What was sent is read from the filing's own ``Tax1099FiledForm`` rows
+(decisions §984): one per form, with its type, total and box amounts, written
+from the payload. The partner's answer for each form is
+``result["forms"]``, and only decides whether the form stands: one the partner
+turned away was not filed, any other may have been.
 
-- ``result["forms"]``: one entry per form sent, ``vendor_id`` + ``form_type``
-  + the partner's per-form ``accepted``. This is the vendor set, and the only
-  record of which form a batch was for (the row has no form-type column).
-- ``result["box_breakdown"]``: per vendor, ``form_total`` as a decimal string,
-  on filings made since the per-box split shipped. This is the filed amount.
+A filing made before those rows (migration 0210) has none and is read from
+``result`` alone, as it always was:
 
-A filing with no forms names no form, so it proves nothing about either form
-and marks nothing. A filed form with no stored amount is known to be filed but
-is never reported as differing. Corrected returns do not exist; the marks say
-what is owed, not how to file it.
+- ``result["forms"]``: the vendor set, and the only record of which form the
+  batch was for. With no entry there it names no form and marks nothing.
+- ``result["box_breakdown"]``: per vendor, ``form_total`` as a decimal string.
+  A filed form with none is known to be filed and is never reported as
+  differing. Its boxes are not compared.
+
+``amounts_kept`` says which of these a filing is, so the page can say what it
+cannot compare. Corrected returns do not exist; the marks say what is owed, not
+how to file it.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.models.tax_filing import Tax1099Filing
+from app.models.tax_filing import Tax1099FiledForm, Tax1099Filing
 from app.services.tax_1099 import (
     FORM_MISC,
     FORM_NEC,
     FiledAmountDifference,
+    FiledBoxDifference,
     Report1099,
     VendorReportRow,
     box_total_for_form,
@@ -47,10 +55,26 @@ from app.services.tax_filing_adapters.base import BATCH_REJECTED, SentForm
 
 _FORMS = (FORM_NEC, FORM_MISC)
 
+#: ``amounts_kept``: what a filing in force recorded of what it sent.
+KEPT_BOXES = "boxes"  # every form with its box amounts (decisions §984)
+KEPT_FORM_TOTALS = "form_totals"  # older: every form's total, no box compared
+KEPT_INCOMPLETE = "incomplete"  # older: a form with no amount, or no form named
+
 
 class _StoredFiling(Protocol):
     status: str
     result: dict | None
+    sent_forms: Sequence[Tax1099FiledForm]
+
+
+@dataclass(frozen=True)
+class FiledForm:
+    """What is on record of one filed form."""
+
+    # None when the filing kept no amount.
+    amount: Decimal | None
+    # Box code -> amount as sent; None when the boxes are not on record.
+    boxes: Mapping[str, Decimal] | None = None
 
 
 @dataclass(frozen=True)
@@ -62,9 +86,9 @@ class FiledState:
     filing_in_force: bool = False
     # Form types some filing in force demonstrably sent a batch for.
     forms_filed: frozenset[str] = frozenset()
-    # (vendor id, form type) -> the amount on the latest form the partner
-    # accepted for that vendor, or None when that filing kept no amount.
-    filed: Mapping[tuple[str, str], Decimal | None] = field(default_factory=dict)
+    # (vendor id, form type) -> the latest form sent for that vendor that the
+    # partner did not turn away.
+    filed: Mapping[tuple[str, str], FiledForm] = field(default_factory=dict)
 
 
 def _vendor_key(value: object) -> str:
@@ -83,40 +107,108 @@ def _stored_amount(value: object) -> Decimal | None:
     return amount if amount.is_finite() else None
 
 
+def _sent_boxes(form: Tax1099FiledForm) -> dict[str, Decimal] | None:
+    """A stored form's box amounts, or None when it was sent with no split."""
+    boxes: dict[str, Decimal] = {}
+    for box, value in (form.box_amounts or {}).items():
+        amount = _stored_amount(value)
+        if amount is None:
+            return None
+        boxes[box] = amount
+    return boxes or None
+
+
+def _answers(filing: _StoredFiling) -> list[dict]:
+    """The partner's per-form answers that name a vendor."""
+    result = filing.result if isinstance(filing.result, dict) else {}
+    return [
+        form
+        for form in result.get("forms") or []
+        if isinstance(form, dict) and form.get("vendor_id") is not None
+    ]
+
+
+def _stands(answer: dict) -> bool:
+    """Accepted, or still held by the partner (``pending``): it may yet be
+    filed, so it is not owed a second time (decisions §911)."""
+    return answer.get("accepted") is True or answer.get("pending") is True
+
+
+def _filed_as_sent(filing: _StoredFiling) -> dict[tuple[str, str], FiledForm]:
+    """The forms of a filing that recorded what it sent, less those the partner
+    turned away. A form with no answer of its own stands: the partner has it."""
+    answered: dict[str, bool] = {}
+    for answer in _answers(filing):
+        vendor = _vendor_key(answer["vendor_id"])
+        answered[vendor] = answered.get(vendor, False) or _stands(answer)
+    return {
+        (_vendor_key(form.vendor_id), form.form_type): FiledForm(form.amount, _sent_boxes(form))
+        for form in filing.sent_forms
+        if answered.get(_vendor_key(form.vendor_id), True)
+    }
+
+
+def _filed_from_result(filing: _StoredFiling) -> dict[tuple[str, str], FiledForm]:
+    """The same for a filing made before the forms were recorded: only what the
+    partner's answers name, with the breakdown's total where there is one."""
+    result = filing.result if isinstance(filing.result, dict) else {}
+    amounts: dict[str, Decimal | None] = {}
+    for entry in result.get("box_breakdown") or []:
+        if isinstance(entry, dict) and entry.get("vendor_id") is not None:
+            amounts[_vendor_key(entry["vendor_id"])] = _stored_amount(entry.get("form_total"))
+    return {
+        (_vendor_key(a["vendor_id"]), a["form_type"]): FiledForm(
+            amounts.get(_vendor_key(a["vendor_id"]))
+        )
+        for a in _answers(filing)
+        if a.get("form_type") in _FORMS and _stands(a)
+    }
+
+
+def _filed(filing: _StoredFiling) -> dict[tuple[str, str], FiledForm]:
+    return _filed_as_sent(filing) if filing.sent_forms else _filed_from_result(filing)
+
+
+def _forms_named(filing: _StoredFiling) -> set[str]:
+    """The form types the filing demonstrably sent a batch for."""
+    if filing.sent_forms:
+        return {form.form_type for form in filing.sent_forms}
+    return {a["form_type"] for a in _answers(filing) if a.get("form_type") in _FORMS}
+
+
 def filed_state_from_filings(filings: Iterable[_StoredFiling]) -> FiledState:
     """Reduce a year's filings, oldest first, to ``FiledState``.
 
     A batch the partner rejected whole filed nothing and is skipped. Within a
-    batch a form counts as filed when its own ``accepted`` is true, or when
-    the partner still holds it (``pending``), so a vendor the partner turned
-    away in a ``partial`` batch is still owed a form and one whose form is
-    not yet answered is not. A later accepted form for the same vendor and form replaces the
+    batch a form the partner turned away was not filed, so its vendor is still
+    owed one. A later form for the same vendor and form type replaces the
     earlier one: it is the last thing the partner was told."""
     in_force = False
     forms_filed: set[str] = set()
-    filed: dict[tuple[str, str], Decimal | None] = {}
+    filed: dict[tuple[str, str], FiledForm] = {}
     for filing in filings:
         if filing.status == BATCH_REJECTED:
             continue
         in_force = True
-        result = filing.result if isinstance(filing.result, dict) else {}
-        amounts: dict[str, Decimal | None] = {}
-        for entry in result.get("box_breakdown") or []:
-            if isinstance(entry, dict) and entry.get("vendor_id") is not None:
-                amounts[_vendor_key(entry["vendor_id"])] = _stored_amount(entry.get("form_total"))
-        for form in result.get("forms") or []:
-            if not isinstance(form, dict):
-                continue
-            form_type = form.get("form_type")
-            if form_type not in _FORMS or form.get("vendor_id") is None:
-                continue
-            forms_filed.add(form_type)
-            # A form the partner still holds (``pending``) may yet be filed:
-            # it is not owed a second one (decisions §911).
-            if form.get("accepted") is True or form.get("pending") is True:
-                vendor = _vendor_key(form["vendor_id"])
-                filed[(vendor, form_type)] = amounts.get(vendor)
+        forms_filed |= _forms_named(filing)
+        filed.update(_filed(filing))
     return FiledState(filing_in_force=in_force, forms_filed=frozenset(forms_filed), filed=filed)
+
+
+def amounts_kept(filing: _StoredFiling) -> str | None:
+    """What a later change to this filing's vendors can be compared with: one
+    of the ``KEPT_*`` words, or None for a rejected batch, which filed nothing.
+
+    A filing made before its forms were recorded is not filled in, so the page
+    says what it cannot show (decisions §984)."""
+    if filing.status == BATCH_REJECTED:
+        return None
+    if filing.sent_forms:
+        return KEPT_BOXES
+    filed = _filed_from_result(filing)
+    if filed and all(form.amount is not None for form in filed.values()):
+        return KEPT_FORM_TOTALS
+    return KEPT_INCOMPLETE
 
 
 def partner_submission_key(idempotency_key: str, attempt: int) -> str:
@@ -144,6 +236,27 @@ def filable_amount(row: VendorReportRow, form_type: str) -> Decimal | None:
     return amount if amount > 0 else None
 
 
+def sent_box_amounts(row: VendorReportRow, form_type: str) -> dict[str, Decimal]:
+    """The boxes a form for ``row`` carries: the filing door's payload, and the
+    "now" a filed form is compared with."""
+    return {
+        a.box: a.amount for a in row.box_allocations if a.form_type == form_type and a.amount > 0
+    }
+
+
+def _box_differences(
+    form: FiledForm, current: Mapping[str, Decimal]
+) -> tuple[FiledBoxDifference, ...]:
+    if form.boxes is None:
+        return ()
+    zero = Decimal("0")
+    return tuple(
+        FiledBoxDifference(box, form.boxes.get(box, zero), current.get(box, zero))
+        for box in sorted(form.boxes.keys() | current.keys())
+        if form.boxes.get(box, zero) != current.get(box, zero)
+    )
+
+
 def changes_since_filing(
     row: VendorReportRow, state: FiledState
 ) -> tuple[tuple[str, ...], tuple[FiledAmountDifference, ...]]:
@@ -151,9 +264,9 @@ def changes_since_filing(
 
     A form is owed when the vendor would be filed on it today, a batch for
     that form is in force for the year, and no form the partner accepted
-    names the vendor. A filed amount differs when the stored amount is not
-    exactly what would be filed today; a filed vendor who would no longer be
-    filed compares against zero. Decimal equality, no tolerance."""
+    names the vendor. A filed form differs when its total, or any box on
+    record, is not exactly what would be filed today; a filed vendor who would
+    no longer be filed compares against zero. Decimal equality, no tolerance."""
     owed: list[str] = []
     differences: list[FiledAmountDifference] = []
     vendor = _vendor_key(row.vendor_id)
@@ -161,12 +274,13 @@ def changes_since_filing(
         current = filable_amount(row, form_type)
         key = (vendor, form_type)
         if key in state.filed:
-            filed_amount = state.filed[key]
-            if filed_amount is None:
+            form = state.filed[key]
+            if form.amount is None:
                 continue
             now = current if current is not None else Decimal("0")
-            if now != filed_amount:
-                differences.append(FiledAmountDifference(form_type, filed_amount, now))
+            boxes = _box_differences(form, sent_box_amounts(row, form_type) if current else {})
+            if now != form.amount or boxes:
+                differences.append(FiledAmountDifference(form_type, form.amount, now, boxes))
         elif current is not None and form_type in state.forms_filed:
             owed.append(form_type)
     return tuple(owed), tuple(differences)
@@ -181,9 +295,15 @@ def mark_report(report: Report1099, state: FiledState) -> Report1099:
 
 
 def forms_sent(filing: _StoredFiling) -> list[SentForm]:
-    """The forms a stored filing sent, from its own record: one per vendor of
+    """The forms a stored filing sent, from its own record: its
+    ``Tax1099FiledForm`` rows, else (an older filing) one per vendor of
     ``box_breakdown``, on the batch's one form type. Empty when the record
     does not name them, and then no partner answer can be matched to it."""
+    if filing.sent_forms:
+        return [
+            SentForm(vendor_id=str(form.vendor_id), form_type=form.form_type)
+            for form in filing.sent_forms
+        ]
     form_type = filing_form_type(filing)
     if form_type is None:
         return []
@@ -196,9 +316,13 @@ def forms_sent(filing: _StoredFiling) -> list[SentForm]:
 
 
 def filing_form_type(filing: _StoredFiling) -> str | None:
-    """Which form the batch was for: ``result.form_type`` (stored since
-    decisions §914), else the one form its per-form results or boxes name.
-    None when nothing on the row says, or it says two things."""
+    """Which form the batch was for: the forms it recorded sending, else
+    ``result.form_type`` (stored since decisions §914), else the one form its
+    per-form results or boxes name. None when nothing on the row says, or it
+    says two things."""
+    if filing.sent_forms:
+        sent = {form.form_type for form in filing.sent_forms}
+        return sent.pop() if len(sent) == 1 else None
     result = filing.result if isinstance(filing.result, dict) else {}
     if result.get("form_type") in _FORMS:
         return result["form_type"]
@@ -214,7 +338,7 @@ def filing_summaries(filings: Iterable[Tax1099Filing]) -> list[dict]:
     """A year's filings as ``/tax`` lists them, oldest first in and out: status,
     counts, and for a re-send after a whole-batch rejection which attempt it
     is and the rejected filing it replaces (the last one before it under the
-    same key, decisions §911). No vendor, amount or TIN."""
+    same key, decisions §911), and ``amounts_kept``. No vendor, amount or TIN."""
     rejected: dict[str, list[Tax1099Filing]] = {}
     summaries: list[dict] = []
     for filing in filings:
@@ -231,6 +355,7 @@ def filing_summaries(filings: Iterable[Tax1099Filing]) -> list[dict]:
                 "accepted_count": filing.accepted_count,
                 "rejected_count": filing.rejected_count,
                 "submitted_at": filing.submitted_at.isoformat(),
+                "amounts_kept": amounts_kept(filing),
                 "attempt": len(before) + 1,
                 "replaces_filing_id": str(before[-1].id) if before else None,
                 "replaces_submitted_at": before[-1].submitted_at.isoformat() if before else None,
@@ -244,9 +369,10 @@ def filing_summaries(filings: Iterable[Tax1099Filing]) -> list[dict]:
 async def load_year_filings(
     db: AsyncSession, organization_id: uuid.UUID, year: int
 ) -> list[Tax1099Filing]:
-    """Every filing of the year in any status, oldest first."""
+    """Every filing of the year in any status, oldest first, with what it sent."""
     rows = await db.execute(
         select(Tax1099Filing)
+        .options(selectinload(Tax1099Filing.sent_forms))
         .where(
             Tax1099Filing.organization_id == organization_id,
             Tax1099Filing.tax_year == year,

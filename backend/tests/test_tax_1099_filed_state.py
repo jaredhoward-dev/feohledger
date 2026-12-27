@@ -6,12 +6,13 @@ in ``tests/test_tax.py``.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
+from app.models.tax_filing import Tax1099FiledForm
 from app.services.tax_1099 import (
     FORM_MISC,
     FORM_NEC,
@@ -22,9 +23,12 @@ from app.services.tax_1099 import (
 )
 from app.services.tax_1099_filed_state import (
     FiledState,
+    amounts_kept,
     changes_since_filing,
     filable_amount,
     filed_state_from_filings,
+    filing_form_type,
+    forms_sent,
     mark_report,
     partner_submission_key,
 )
@@ -36,6 +40,7 @@ YEAR = 2025  # $600 on NEC-1 and MISC-1
 class _Filing:
     status: str
     result: dict | None
+    sent_forms: list = field(default_factory=list)
 
 
 def _alloc(box: str, amount: str) -> BoxAllocation:
@@ -73,7 +78,8 @@ def _filing(
     *forms: tuple[VendorReportRow, str, bool, str | None],
     status: str = "accepted",
 ) -> _Filing:
-    """``forms``: (row, form type, accepted by the partner, stored form total)."""
+    """A filing made before migration 0210: no ``sent_forms``.
+    ``forms``: (row, form type, accepted by the partner, stored form total)."""
     return _Filing(
         status=status,
         result={
@@ -160,7 +166,7 @@ def test_a_filed_amount_that_no_longer_matches_is_reported_exactly():
     owed, differences = changes_since_filing(row, state)
     assert owed == ()
     assert [d.to_dict() for d in differences] == [
-        {"form_type": FORM_NEC, "filed_amount": "900.00", "current_amount": "900.01"}
+        {"form_type": FORM_NEC, "filed_amount": "900.00", "current_amount": "900.01", "boxes": []}
     ]
 
 
@@ -252,7 +258,12 @@ def test_mark_report_stamps_rows_and_counts_each_vendor_once():
     assert by_id[filed.vendor_id]["filed_amount_differences"] == []
     assert by_id[late.vendor_id]["forms_owed_after_filing"] == [FORM_NEC]
     assert by_id[moved.vendor_id]["filed_amount_differences"] == [
-        {"form_type": FORM_NEC, "filed_amount": "800.00", "current_amount": "1000.00"}
+        {
+            "form_type": FORM_NEC,
+            "filed_amount": "800.00",
+            "current_amount": "1000.00",
+            "boxes": [],
+        }
     ]
 
 
@@ -290,11 +301,9 @@ def test_a_form_the_partner_still_holds_is_not_owed_a_second_one():
     """A `pending` filing is in force (decisions §911). A form in it with no
     answer yet may still be filed, so the vendor is not marked as owed one; a
     form the partner did turn away still is."""
-    from types import SimpleNamespace
-
     held = _row(("NEC-1", "900.00"))
     refused = _row(("NEC-1", "950.00"))
-    filing = SimpleNamespace(
+    filing = _Filing(
         status="pending",
         result={
             "forms": [
@@ -320,3 +329,147 @@ def test_a_form_the_partner_still_holds_is_not_owed_a_second_one():
     assert state.filing_in_force is True
     assert changes_since_filing(held, state) == ((), ())
     assert changes_since_filing(refused, state) == ((FORM_NEC,), ())
+
+
+# --- filings that recorded what they sent (decisions §984) -------------------
+
+
+def _sent(
+    *rows: VendorReportRow,
+    form_type: str = FORM_NEC,
+    status: str = "accepted",
+    answers: dict[uuid.UUID, dict] | None = None,
+) -> _Filing:
+    """``rows`` sent as they stood, with only the ``answers`` the partner gave."""
+    return _Filing(
+        status=status,
+        result={
+            "forms": [
+                {"vendor_id": str(vendor), "form_type": form_type, **answer}
+                for vendor, answer in (answers or {}).items()
+            ],
+            "form_type": form_type,
+        },
+        sent_forms=[
+            Tax1099FiledForm(
+                vendor_id=row.vendor_id,
+                form_type=form_type,
+                amount=sum(a.amount for a in row.box_allocations if a.form_type == form_type),
+                box_amounts={
+                    a.box: str(a.amount) for a in row.box_allocations if a.form_type == form_type
+                },
+            )
+            for row in rows
+        ],
+    )
+
+
+def _now(row: VendorReportRow, *boxes: tuple[str, str]) -> VendorReportRow:
+    """``row``'s vendor with other figures."""
+    now = _row(*boxes)
+    now.vendor_id = row.vendor_id
+    return now
+
+
+def test_a_batch_with_no_per_form_answer_is_compared_by_what_it_sent():
+    """The partner only acknowledged the batch. Before the forms were recorded
+    it named no form: nobody was owed one and no amount could differ."""
+    sent = _row(("NEC-1", "900.00"))
+    late = _row(("NEC-1", "650.00"))
+    filing = _sent(sent, status="pending")
+    state = filed_state_from_filings([filing])
+    assert state.forms_filed == {FORM_NEC}
+    assert changes_since_filing(sent, state) == ((), ())
+    assert changes_since_filing(late, state) == ((FORM_NEC,), ())
+    _owed, (difference,) = changes_since_filing(_now(sent, ("NEC-1", "950.00")), state)
+    assert (difference.filed_amount, difference.current_amount) == (
+        Decimal("900.00"),
+        Decimal("950.00"),
+    )
+
+    older = _Filing(status="pending", result={**filing.result, "box_breakdown": []})
+    assert changes_since_filing(late, filed_state_from_filings([older])) == ((), ())
+
+
+def test_what_was_sent_wins_over_what_the_partner_echoes():
+    """The reply names a vendor and a form the batch never sent. Only the
+    recorded forms are filed; an unanswered one stands."""
+    sent = _row(("NEC-1", "900.00"))
+    stranger = _row(("NEC-1", "700.00"))
+    filing = _sent(sent, answers={stranger.vendor_id: {"accepted": True, "form_type": FORM_MISC}})
+    state = filed_state_from_filings([filing])
+    assert state.forms_filed == {FORM_NEC}
+    assert changes_since_filing(stranger, state) == ((FORM_NEC,), ())
+    assert changes_since_filing(sent, state) == ((), ())
+
+
+def test_a_recorded_form_the_partner_turned_away_is_owed():
+    taken, refused = _row(("NEC-1", "900.00")), _row(("NEC-1", "700.00"))
+    state = filed_state_from_filings(
+        [
+            _sent(
+                taken,
+                refused,
+                status="partial",
+                answers={
+                    taken.vendor_id: {"accepted": True},
+                    refused.vendor_id: {"accepted": False, "reason_code": "tin_invalid"},
+                },
+            )
+        ]
+    )
+    assert changes_since_filing(taken, state) == ((), ())
+    assert changes_since_filing(refused, state) == ((FORM_NEC,), ())
+
+
+def test_money_moved_between_boxes_differs_though_the_total_does_not():
+    sent = _row(("MISC-1", "5000.00"))
+    now = _now(sent, ("MISC-1", "4000.00"), ("MISC-6", "1000.00"))
+    state = filed_state_from_filings([_sent(sent, form_type=FORM_MISC)])
+    _owed, (difference,) = changes_since_filing(now, state)
+    assert difference.to_dict() == {
+        "form_type": FORM_MISC,
+        "filed_amount": "5000.00",
+        "current_amount": "5000.00",
+        "boxes": [
+            {"box": "MISC-1", "filed_amount": "5000.00", "current_amount": "4000.00"},
+            {"box": "MISC-6", "filed_amount": "0", "current_amount": "1000.00"},
+        ],
+    }
+    # An older filing kept the total alone, so the same move is not seen; the
+    # filing says that totals are all it is compared by.
+    older = _filing((sent, FORM_MISC, True, "5000.00"))
+    assert changes_since_filing(now, filed_state_from_filings([older])) == ((), ())
+    assert amounts_kept(older) == "form_totals"
+
+
+def test_a_form_sent_with_no_split_compares_its_total_only():
+    sent = _row(("NEC-1", "900.00"))
+    filing = _sent(sent)
+    filing.sent_forms[0].box_amounts = {}
+    state = filed_state_from_filings([filing])
+    assert changes_since_filing(sent, state) == ((), ())
+
+
+def test_each_filing_says_what_it_can_be_compared_by():
+    a, b = _row(("NEC-1", "900.00")), _row(("NEC-1", "800.00"))
+    assert amounts_kept(_sent(a)) == "boxes"
+    assert amounts_kept(_filing((a, FORM_NEC, True, "900.00"))) == "form_totals"
+    some = _filing((a, FORM_NEC, True, "900.00"), (b, FORM_NEC, True, None))
+    assert amounts_kept(some) == "incomplete"
+    # The turned-away vendor is owed a form whatever was kept of theirs.
+    refused = _filing((a, FORM_NEC, True, "900.00"), (b, FORM_NEC, False, None), status="partial")
+    assert amounts_kept(refused) == "form_totals"
+    assert amounts_kept(_Filing(status="pending", result=None)) == "incomplete"
+    assert amounts_kept(_sent(a, status="rejected")) is None
+
+
+def test_the_forms_sent_are_read_from_the_record():
+    a, b = _row(("MISC-1", "900.00")), _row(("MISC-1", "800.00"))
+    filing = _sent(a, b, form_type=FORM_MISC)
+    filing.result = None
+    assert filing_form_type(filing) == FORM_MISC
+    assert {(f.vendor_id, f.form_type) for f in forms_sent(filing)} == {
+        (str(a.vendor_id), FORM_MISC),
+        (str(b.vendor_id), FORM_MISC),
+    }

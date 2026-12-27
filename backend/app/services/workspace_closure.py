@@ -298,6 +298,7 @@ def _covered_by(parent: str) -> str:
 CLOSURE_ALLOWED: dict[str, str] = {
     # Children whose parent is guarded.
     "invoice_line_items": _covered_by("invoices"),
+    "tax_1099_filed_forms": _covered_by("tax_1099_filings"),
     "invoice_extraction_results": _covered_by("invoices"),
     "invoice_embeddings": _covered_by("invoices"),
     "extraction_jobs": _covered_by("invoices"),

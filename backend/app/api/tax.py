@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import Row, extract, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
     ROLE_ADMIN,
@@ -45,7 +46,7 @@ from app.database import get_control_db
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
-from app.models.tax_filing import Tax1099Filing
+from app.models.tax_filing import Tax1099FiledForm, Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.dates import IsoDate
@@ -76,6 +77,7 @@ from app.services.tax_1099_filed_state import (
     load_year_filings,
     mark_report,
     partner_submission_key,
+    sent_box_amounts,
 )
 from app.services.tax_1099_forms import (
     FORM_MISC,
@@ -892,6 +894,19 @@ async def file_1099_batch(
     attempt = len(rejected_before) + 1
     replaces_filing_id = rejected_before[-1].id if rejected_before else None
 
+    forms = [
+        FilingFormPayload(
+            vendor_id=str(r.vendor_id),
+            form_type=body.form_type,
+            recipient_name=r.vendor_name,
+            recipient_tin=r.tax_id or "",
+            box_amount=amount,
+            box_amounts=sent_box_amounts(r, body.form_type),
+            tax_year=body.year,
+        )
+        for r, amount in filable_forms
+    ]
+
     # Claim the idempotency slot now, before any partner call. status="pending"
     # is a transient marker overwritten with the real outcome once the
     # partner responds (or the row is deleted below if the partner call
@@ -903,6 +918,17 @@ async def file_1099_batch(
         idempotency_key=idempotency_key,
         status="pending",
         submitted_by=user.id,
+        # What is sent, from the payload itself, in the claim's transaction
+        # (decisions §984). The TIN and the name stay out.
+        sent_forms=[
+            Tax1099FiledForm(
+                vendor_id=uuid.UUID(form.vendor_id),
+                form_type=form.form_type,
+                amount=form.box_amount,
+                box_amounts={box: str(amount) for box, amount in form.box_amounts.items()},
+            )
+            for form in forms
+        ],
     )
     db.add(filing)
     try:
@@ -927,22 +953,6 @@ async def file_1099_batch(
             detail="A concurrent 1099 filing submission is in progress for this key",
         ) from None
 
-    forms = [
-        FilingFormPayload(
-            vendor_id=str(r.vendor_id),
-            form_type=body.form_type,
-            recipient_name=r.vendor_name,
-            recipient_tin=r.tax_id or "",
-            box_amount=amount,
-            box_amounts={
-                a.box: a.amount
-                for a in r.box_allocations
-                if a.form_type == body.form_type and a.amount > 0
-            },
-            tax_year=body.year,
-        )
-        for r, amount in filable_forms
-    ]
     # The per-box detail the transmission itself carries only as one total.
     # Persisted + returned so a preparer can see the split behind each filed
     # figure, and so the record of what was filed is not narrower than the
@@ -1222,6 +1232,7 @@ async def _get_filing_or_404(
     query = select(Tax1099Filing).where(
         Tax1099Filing.id == filing_id, Tax1099Filing.organization_id == org_id
     )
+    query = query.options(selectinload(Tax1099Filing.sent_forms))
     if for_update:
         query = query.with_for_update().execution_options(populate_existing=True)
     filing = (await db.execute(query)).scalar_one_or_none()
