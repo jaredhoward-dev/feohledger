@@ -1231,3 +1231,102 @@ async def test_budget_delete_maps_a_residual_fk_violation_to_409(realdb, monkeyp
             .all()
         )
     assert audited == []
+
+
+# ---------------------------------------------------------------------------
+# A multi-PO split relieves its legs (decisions §1020)
+# ---------------------------------------------------------------------------
+
+
+async def _split_invoice(realdb, numbers, *, amount, cc, status="approved", po_number=None, **kw):
+    """An invoice the split agent linked to the POs numbered ``numbers``: their
+    ids in ``split_po_ids``, their numbers joined in ``po_number``."""
+    iid = await _mk_invoice(
+        realdb,
+        "a",
+        amount=amount,
+        status=status,
+        cost_center=cc,
+        po_number=po_number or ",".join(numbers),
+        **kw,
+    )
+    async with realdb.sessionmaker("a")() as s:
+        ids = (
+            await s.execute(select(PurchaseOrder.id).where(PurchaseOrder.po_number.in_(numbers)))
+        ).scalars()
+        await s.execute(
+            update(Invoice).where(Invoice.id == iid).values(split_po_ids=sorted(map(str, ids)))
+        )
+        await s.commit()
+    return iid
+
+
+async def _spend(realdb, bid) -> dict:
+    async with realdb.client(key="a", role="cfo") as c:
+        return (await c.get(f"/api/budgets/{bid}/spend")).json()
+
+
+async def _cc_budget(realdb, amount="5000.00"):
+    cc = f"CC-{_u()}"
+    return cc, await _mk_budget_row(
+        realdb, dimension="cost_center", dimension_value=cc, amount=amount
+    )
+
+
+async def test_spend_a_split_invoice_relieves_every_leg(realdb):
+    """One invoice for two POs is in `actual` whole. Its combined reference
+    ("PO-A,PO-B") names no PO, so neither was relieved and the purchase was
+    counted twice: 1,000 ordered and billed read 2,000 consumed."""
+    cc, bid = await _cc_budget(realdb)
+    legs = [await _mk_converted_po(realdb, bid, total=t) for t in ("600.00", "400.00")]
+    await _split_invoice(realdb, legs, amount="1000.00", cc=cc)
+
+    body = await _spend(realdb, bid)
+    assert body["committed"] == 0.0
+    assert body["actual"] == 1000.0
+    assert body["remaining"] == 4000.0
+
+
+async def test_spend_a_split_invoice_relieves_its_legs_in_proportion_to_their_totals(realdb):
+    """Only the leg this budget holds is its to relieve, by that leg's share.
+    Three equal legs also show the shares leave no residue."""
+    cc, bid = await _cc_budget(realdb)
+    mine = await _mk_converted_po(realdb, bid, total="750.00")
+    other = f"PO-{_u()}"
+    await _mk_po(realdb, "a", total="250.00", po_number=other)
+    await _split_invoice(realdb, [mine, other], amount="500.00", cc=cc)
+    body = await _spend(realdb, bid)
+    assert body["committed"] == 375.0  # 750 - 500 x 750/1000
+    assert body["actual"] == 500.0
+
+    cc, bid = await _cc_budget(realdb)
+    thirds = [await _mk_converted_po(realdb, bid, total="100.00") for _ in range(3)]
+    await _split_invoice(realdb, thirds, amount="300.00", cc=cc)
+    body = await _spend(realdb, bid)
+    assert body["committed"] == 0.0
+
+
+async def test_spend_split_relief_follows_the_matchers_reading_of_the_split(realdb):
+    """No relief where the matcher reads no split, or where no proportion is
+    honest: an invoice not in `actual`, a reference holding a number outside
+    the set, and legs in two currencies. A reference edited back to one PO
+    relieves that PO alone, for the whole amount."""
+    cc, bid = await _cc_budget(realdb)
+    legs = [await _mk_converted_po(realdb, bid, total="500.00") for _ in range(2)]
+    await _split_invoice(realdb, legs, amount="1000.00", cc=cc, status="ready_for_review")
+    await _split_invoice(
+        realdb, legs, amount="1000.00", cc=cc, po_number=",".join([*legs, "PO-UNKNOWN"])
+    )
+    assert (await _spend(realdb, bid))["committed"] == 1000.0
+
+    cc, bid = await _cc_budget(realdb)
+    usd = await _mk_converted_po(realdb, bid, total="500.00")
+    eur = f"PO-{_u()}"
+    await _mk_po(realdb, "a", total="500.00", po_number=eur, currency="EUR")
+    await _split_invoice(realdb, [usd, eur], amount="1000.00", cc=cc)
+    assert (await _spend(realdb, bid))["committed"] == 500.0
+
+    cc, bid = await _cc_budget(realdb)
+    legs = [await _mk_converted_po(realdb, bid, total="500.00") for _ in range(2)]
+    await _split_invoice(realdb, legs, amount="400.00", cc=cc, po_number=legs[0])
+    assert (await _spend(realdb, bid))["committed"] == 600.0
