@@ -57,6 +57,7 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.intake_service import (
     convert_intake_to_requisition,
     generate_request_number,
+    requisition_number_for,
 )
 from app.services.procurement_controls import (
     intake_convert_refusal,
@@ -792,7 +793,7 @@ async def convert_to_requisition(
     _raise_if(intake_convert_refusal(intake))
 
     # Reuse the intake's own number to seed a stable, related requisition number.
-    requisition_number = f"REQ-{intake.request_number}"
+    requisition_number = requisition_number_for(intake.request_number)
     requisition = await convert_intake_to_requisition(
         db,
         intake=intake,

@@ -589,3 +589,49 @@ async def test_reject_waits_for_a_concurrent_convert_and_rereads_the_row(realdb)
             await s.execute(select(IntakeRequest).where(IntakeRequest.id == uuid.UUID(iid)))
         ).scalar_one()
         assert row.status == IntakeStatus.converted
+
+
+# ---------------------------------------------------------------------------
+# Numbers derived from the intake's own (decisions §1020)
+# ---------------------------------------------------------------------------
+
+
+async def _approved_intake(client, **over) -> dict:
+    row = (await client.post("/api/intake", json=_payload(**over))).json()
+    await client.post(f"/api/intake/{row['id']}/submit")
+    await client.post(f"/api/intake/{row['id']}/approve")
+    return row
+
+
+async def test_convert_an_intake_whose_number_fills_its_column(realdb):
+    """`REQ-` in front of a 50-character request number is four characters more
+    than a requisition number holds. That was a 500 on every try, and nothing
+    can edit an approved intake's number, so it could never be converted."""
+    longest = _num("INTK-LONG").ljust(50, "9")
+    fits = _num("INTK-FITS").ljust(46, "9")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        got = {}
+        for number in (longest, fits):
+            row = await _approved_intake(c, request_number=number)
+            resp = await c.post(f"/api/intake/{row['id']}/convert-to-requisition")
+            assert resp.status_code == 200, resp.text
+            got[number] = resp.json()["requisition_number"]
+    assert got == {longest: longest, fits: f"REQ-{fits}"}
+
+
+async def test_a_generated_number_is_not_reused_after_a_delete(realdb):
+    """The sequence counted rows, so deleting one handed the newest request's
+    number out a second time."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        first, second, third = [
+            (await c.post("/api/intake", json=_payload(request_number=None))).json()
+            for _ in range(3)
+        ]
+        # A typed number of another shape neither counts nor breaks the read.
+        year_prefix = third["request_number"].rsplit("-", 1)[0]
+        await c.post("/api/intake", json=_payload(request_number=f"{year_prefix}-abc"))
+        await c.delete(f"/api/intake/{first['id']}")
+        await c.delete(f"/api/intake/{second['id']}")
+        after = (await c.post("/api/intake", json=_payload(request_number=None))).json()
+    seq = int(third["request_number"].rsplit("-", 1)[1])
+    assert after["request_number"] == f"{year_prefix}-{seq + 1:04d}"
