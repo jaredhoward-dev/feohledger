@@ -650,7 +650,11 @@ async def start_punchout_test(
     return await _punchout_test_response(db, session, reader_id=user.id)
 
 
-@router.get("/{catalog_id}/punchout/test", response_model=PunchoutTestResponse | None)
+@router.get(
+    "/{catalog_id}/punchout/test",
+    response_model=PunchoutTestResponse | None,
+    responses=refusal_responses({404: "No such catalog."}),
+)
 async def get_punchout_test(
     catalog_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
