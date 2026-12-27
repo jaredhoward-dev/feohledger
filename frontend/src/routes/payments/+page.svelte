@@ -1143,9 +1143,27 @@
 		}
 	}
 
+	// Each dialog closes by the id it was opened on: a late answer for one row
+	// must not close the dialog since opened on another (decisions §998).
+	function closeRecordOutside(id: string) {
+		if (recordTarget?.id === id) recordTarget = null;
+	}
+	function closeVoid(id: string) {
+		if (voidTarget?.id === id) voidTarget = null;
+	}
+	function closeCompliance(id: string) {
+		if (complianceTarget?.payment.id === id) complianceTarget = null;
+	}
+	function closeSettlement(id: string) {
+		if (settlementTarget?.id === id) settlementTarget = null;
+	}
+	function closeErpSync(id: string) {
+		if (erpSyncTarget?.id === id) erpSyncTarget = null;
+	}
+
 	/** The payment is recorded: drop its row from the selection and re-read. */
 	async function onRecordedOutside(invoiceId: string) {
-		recordTarget = null;
+		closeRecordOutside(invoiceId);
 		// The selection may hold the row that just left the queue.
 		if (selectedQueue.has(invoiceId)) {
 			const next = new Set(selectedQueue);
@@ -3324,7 +3342,7 @@
 		onclose={() => (recordTarget = null)}
 	>
 		{#snippet children(RecordOutsideModal)}
-			<RecordOutsideModal item={target} onclose={() => (recordTarget = null)} onrecorded={onRecordedOutside} />
+			<RecordOutsideModal item={target} onclose={closeRecordOutside} onrecorded={onRecordedOutside} />
 		{/snippet}
 	</LazyDialog>
 {/if}
@@ -3350,7 +3368,7 @@
 		onclose={() => (erpSyncTarget = null)}
 	>
 		{#snippet children(RunErpSyncModal)}
-			<RunErpSyncModal run={target} onclose={() => (erpSyncTarget = null)} onsynced={onRunChanged} />
+			<RunErpSyncModal run={target} onclose={closeErpSync} onsynced={onRunChanged} />
 		{/snippet}
 	</LazyDialog>
 {/if}
@@ -3365,7 +3383,7 @@
 		{#snippet children(VoidPaymentModal)}
 			<VoidPaymentModal
 				payment={target}
-				onclose={() => (voidTarget = null)}
+				onclose={closeVoid}
 				onchanged={reloadAfterVoid}
 			/>
 		{/snippet}
@@ -3383,7 +3401,7 @@
 			<ComplianceHoldModal
 				payment={target.payment}
 				mode={target.mode}
-				onclose={() => (complianceTarget = null)}
+				onclose={closeCompliance}
 				onresolved={refreshAfterCompliance}
 			/>
 		{/snippet}
@@ -3400,7 +3418,7 @@
 		{#snippet children(SettlementAcceptModal)}
 			<SettlementAcceptModal
 				payment={target}
-				onclose={() => (settlementTarget = null)}
+				onclose={closeSettlement}
 				onaccepted={refreshAfterCompliance}
 			/>
 		{/snippet}

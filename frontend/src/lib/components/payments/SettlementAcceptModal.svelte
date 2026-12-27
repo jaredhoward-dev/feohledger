@@ -16,12 +16,21 @@
 
 	type Props = {
 		payment: Payment;
-		onclose: () => void;
+		/** Asked with the id it was opened on, so a late call cannot close the
+		 *  dialog of another row. */
+		onclose: (id: string) => void;
 		/** Fired once the acceptance landed. */
 		onaccepted: () => void;
 	};
 
 	let { payment, onclose, onaccepted }: Props = $props();
+
+	// Closing mid-call would drop the answer, and the row could be sent again
+	// while the first call runs (decisions §998). Escape, the backdrop and the
+	// buttons all come through here.
+	function close() {
+		if (!settlementBusy) onclose(payment.id);
+	}
 
 	let settlementReason = $state('');
 	// The reason field's own error — set on submit, cleared as it is edited.
@@ -31,6 +40,8 @@
 	let settlementError = $state<string | null>(null);
 
 	async function commitSettlement() {
+		if (settlementBusy) return;
+		const id = payment.id;
 		const reason = settlementReason.trim();
 		if (!reason) {
 			// A field error beside the input (§ Field validation), not a toast.
@@ -41,7 +52,7 @@
 		settlementBusy = true;
 		settlementError = null;
 		try {
-			await acceptPaymentSettlement(payment.id, reason);
+			await acceptPaymentSettlement(id, reason);
 		} catch (err) {
 			// Persistent, not a toast that fades: the backend's 409 detail
 			// ("already covers", "no held invoice") is the actionable half of
@@ -54,7 +65,7 @@
 		// The acceptance landed; the page's refresh is outside the try so a list
 		// that fails to reload can never read as a failed acceptance.
 		toast(m('payments.settlement.done'), 'success');
-		onclose();
+		onclose(id);
 		onaccepted();
 	}
 </script>
@@ -62,7 +73,7 @@
 <Modal
 	ariaLabel={m('payments.settlement.title')}
 	title={m('payments.settlement.title')}
-	{onclose}
+	onclose={close}
 >
 	<p class="modal-hint">
 		<strong>{payment.invoice_number ?? payment.id.slice(0, 8)}</strong>
@@ -115,7 +126,7 @@
 		</label>
 		<p class="field-error" id="settlement-reason-error" data-testid="settlement-reason-error">{settlementReasonError}</p>
 		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={onclose}>
+			<button type="button" class="btn-cancel" disabled={settlementBusy} onclick={close}>
 				{m('common.cancel')}
 			</button>
 			<button

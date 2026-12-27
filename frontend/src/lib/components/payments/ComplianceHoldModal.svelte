@@ -18,12 +18,21 @@
 	type Props = {
 		payment: Payment;
 		mode: 'release' | 'dismiss';
-		onclose: () => void;
+		/** Asked with the id it was opened on, so a late call cannot close the
+		 *  dialog of another row. */
+		onclose: (id: string) => void;
 		/** Fired once the release or dismissal landed. */
 		onresolved: () => void;
 	};
 
 	let { payment, mode, onclose, onresolved }: Props = $props();
+
+	// Closing mid-call would drop the answer, and the row could be sent again
+	// while the first call runs (decisions §998). Escape, the backdrop and the
+	// buttons all come through here.
+	function close() {
+		if (!complianceBusy) onclose(payment.id);
+	}
 
 	let complianceReason = $state('');
 	// The dismiss reason's own error — set on submit, cleared as it is edited.
@@ -32,7 +41,7 @@
 	let complianceBusy = $state(false);
 
 	async function commitCompliance() {
-		// Read before the call: the dialog may be closed while it runs.
+		if (complianceBusy) return;
 		const id = payment.id;
 		const act = mode;
 		const reason = complianceReason.trim();
@@ -73,7 +82,7 @@
 		// The release / dismiss landed. The page's refresh is outside the try, so
 		// a list that fails to reload never reads as a failed release — which
 		// would invite a second one.
-		onclose();
+		onclose(id);
 		onresolved();
 	}
 </script>
@@ -83,7 +92,7 @@
 	title={mode === 'release'
 		? m('payments.compliance.release.title')
 		: m('payments.compliance.dismiss.title')}
-	{onclose}
+	onclose={close}
 >
 	<p class="modal-hint">
 		<strong>{payment.invoice_number ?? payment.id.slice(0, 8)}</strong>
@@ -116,7 +125,7 @@
 			<p class="field-error" id="compliance-reason-error" data-testid="compliance-reason-error">{complianceReasonError}</p>
 		{/if}
 		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={onclose}>
+			<button type="button" class="btn-cancel" disabled={complianceBusy} onclick={close}>
 				{m('common.cancel')}
 			</button>
 			{#if mode === 'release'}

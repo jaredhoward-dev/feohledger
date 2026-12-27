@@ -39,12 +39,21 @@
 			currency: string;
 			erp_reported_payment?: QueueErpReportedPayment | null;
 		};
-		onclose: () => void;
+		/** Asked with the id it was opened on, so a late call cannot close the
+		 *  dialog of another row. */
+		onclose: (id: string) => void;
 		/** Fired with the invoice's id once its payment is recorded. */
 		onrecorded: (invoiceId: string) => void;
 	};
 
 	let { item, onclose, onrecorded }: Props = $props();
+
+	// Closing mid-call would drop the answer, and the row could be sent again
+	// while the first call runs (decisions §998). Escape, the backdrop and the
+	// buttons all come through here.
+	function close() {
+		if (!recording) onclose(item.id);
+	}
 
 	// The latest paid-on date offered: the reader's own calendar day. The
 	// server allows one day past the UTC date for exactly this reader, so a
@@ -84,12 +93,12 @@
 	let recordErrorExceptionId = $state<string | null>(null);
 
 	async function commitRecordOutside() {
+		if (recording) return;
 		const reference = recordReference.trim();
 		const method = recordMethod;
 		const splitStands = recordSplitStands;
 		const reported = recordReported;
 		if (!reference || !recordPaidOn || (!method && !splitStands)) return;
-		// Read before the call: the dialog may be closed while it runs.
 		const target = item;
 		recording = true;
 		recordError = '';
@@ -137,7 +146,7 @@
 <Modal
 	ariaLabel={m('payments.recordOutside.title')}
 	title={m('payments.recordOutside.title')}
-	{onclose}
+	onclose={close}
 >
 	<p class="modal-hint">
 		<strong>{item.invoice_number}</strong>
@@ -201,7 +210,7 @@
 			</p>
 		{/if}
 		<div class="modal-footer">
-			<button type="button" class="btn-cancel" onclick={onclose}>
+			<button type="button" class="btn-cancel" disabled={recording} onclick={close}>
 				{m('common.cancel')}
 			</button>
 			<button
