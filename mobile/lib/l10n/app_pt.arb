@@ -214,6 +214,7 @@
   "invoiceDetailRecall": "Revogar aprovação",
   "invoiceDetailRecallTitle": "Revogar esta aprovação?",
   "invoiceDetailRecallBody": "A fatura volta para revisão para que os valores possam ser corrigidos e depois precisa de uma nova aprovação por toda a cadeia de aprovação. A segregação de funções passará a considerá-lo envolvido nesta fatura, tal como quem a carregou. A aprovação original mantém-se no registo de auditoria.",
+  "invoiceDetailRecallNeedsNewSteps": "Os passos de aprovação próprios desta fatura não podem ser lidos. Depois de revogada a aprovação, ninguém a poderá aprovar até que um administrador a abra no site e escolha “Substituir etapas de aprovação”.",
   "invoiceDetailRecallReason": "Porque está a revogá-la?",
   "invoiceDetailRecalled": "Aprovação revogada. A fatura voltou para revisão.",
   "invoiceDetailRecallFailed": "Não foi possível revogar a aprovação — tente novamente",

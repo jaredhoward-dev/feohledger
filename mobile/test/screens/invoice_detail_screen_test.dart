@@ -1902,6 +1902,34 @@ void main() {
     );
   });
 
+  for (final needsNewSteps in [true, false]) {
+    testWidgets('the recall prompt says when an admin must replace the steps '
+        '(recall_needs_new_steps: $needsNewSteps)', (tester) async {
+      await _arrange(
+        _detailClient(
+          _invoiceJson('1', status: 'approved', approvedBy: 'Some Approver'),
+          reviewActions: {
+            'recall_approval': null,
+            if (needsNewSteps) 'recall_needs_new_steps': true,
+          },
+          roles: ['ap_manager'],
+        ),
+      );
+
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, find.text('Recall approval'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Recall approval'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Recall this approval?'), findsOneWidget);
+      expect(
+        find.textContaining('chooses Replace Approval Steps'),
+        needsNewSteps ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
   // The edit sheet's lock notice reads the same verdict the recall bar does:
   // it names the recall only when the server offers it.
   for (final (verdict, expected) in [

@@ -902,6 +902,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'La facture repasse en examen afin que ses montants puissent être corrigés, puis doit être approuvée de nouveau par toute la chaîne d\'approbation. La séparation des tâches vous comptera parmi les personnes impliquées dans cette facture, comme celle qui l\'a déposée. L\'approbation d\'origine reste dans la piste d\'audit.';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'Les étapes d\'approbation propres à cette facture sont illisibles. Une fois l\'approbation retirée, personne ne pourra l\'approuver tant qu\'un administrateur ne l\'aura pas ouverte sur le site web et choisi « Remplacer les étapes d\'approbation ».';
+
+  @override
   String get invoiceDetailRecallReason => 'Pourquoi la retirez-vous ?';
 
   @override

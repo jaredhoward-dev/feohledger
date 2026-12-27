@@ -898,6 +898,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die Rechnung geht zurück in die Prüfung, damit ihre Beträge korrigiert werden können, und braucht danach eine neue Genehmigung über die gesamte Genehmigungskette. Die Funktionstrennung zählt Sie dann, wie den Einreicher, zu den an dieser Rechnung Beteiligten. Die ursprüngliche Genehmigung bleibt im Prüfprotokoll erhalten.';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'Die eigenen Genehmigungsschritte dieser Rechnung sind nicht lesbar. Nach der Rücknahme kann sie niemand genehmigen, bis ein Admin sie auf der Website öffnet und „Genehmigungsschritte ersetzen“ wählt.';
+
+  @override
   String get invoiceDetailRecallReason => 'Warum nehmen Sie sie zurück?';
 
   @override

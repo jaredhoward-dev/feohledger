@@ -214,6 +214,7 @@
   "invoiceDetailRecall": "承認を取り消す",
   "invoiceDetailRecallTitle": "この承認を取り消しますか？",
   "invoiceDetailRecallBody": "請求書はレビューに戻り、金額を修正できるようになった後、承認チェーン全体による新たな承認が必要になります。職務分掌上、あなたはアップロードした人と同様に、この請求書の関係者として扱われます。元の承認は監査証跡に残ります。",
+  "invoiceDetailRecallNeedsNewSteps": "この請求書自身の承認ステップは読み取れません。取り消した後は、管理者がウェブサイトでこの請求書を開いて「承認ステップを置き換える」を選択するまで、誰も承認できません。",
   "invoiceDetailRecallReason": "取り消す理由",
   "invoiceDetailRecalled": "承認を取り消しました。請求書はレビューに戻りました。",
   "invoiceDetailRecallFailed": "承認を取り消せませんでした。もう一度お試しください",
