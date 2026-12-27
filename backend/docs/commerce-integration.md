@@ -118,7 +118,10 @@ The message of an error is stored on the sync row and shown to an admin:
 | `GET /api/commerce/syncs?goods_receipt_id=` | any signed-in user who can see the receipt (entity-scoped) |
 | `POST /api/commerce/syncs/{id}/retry` | `RECEIPT_ENTRY_ROLES` |
 
-`PATCH /api/organization` refuses the `commerce` key.
+`PATCH /api/organization` refuses the `commerce` key. The two configuration
+writes (`PUT /settings`, `PUT /locations`) take the org row lock before reading
+the block they change, so two admins saving at once lose nothing, and a location
+save after a disconnect is 409 `commerce_not_configured` (decisions §1021).
 
 ## How to add a provider
 
