@@ -18,7 +18,7 @@
  * Imports nothing from the Svelte runtime (the caller passes `m`), so it
  * unit-tests under vitest's node environment.
  */
-import type { MainMessageKey, MessageKey } from '#lib/i18n/messages.ts';
+import type { MessageKey } from '#lib/i18n/messages.ts';
 import type { PolicyViolation } from '#lib/types/expense.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 
@@ -63,7 +63,7 @@ function common(params: Params) {
 	return { amount, limit, currency: unit, unresolved: comparison === 'unresolved' };
 }
 
-function pick(unresolved: boolean, resolved: MainMessageKey, fellClosed: MainMessageKey) {
+function pick(unresolved: boolean, resolved: MessageKey, fellClosed: MessageKey) {
 	return unresolved ? fellClosed : resolved;
 }
 
