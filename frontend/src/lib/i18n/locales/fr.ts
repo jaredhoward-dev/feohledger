@@ -580,6 +580,7 @@ export const messages = {
 	'invoices.action.bulkRecode': 'Recoder les comptes',
 	'invoices.bulkRecode.dialogLabel': "Recoder les comptes",
 	'invoices.bulkRecode.applied': "{n, plural, one {# facture recodée} other {# factures recodées}}",
+	'invoices.bulkRecode.appliedPartly': "{n, plural, one {# facture recodée.} other {# factures recodées.}} {left, plural, one {# est restée inchangée : elle a été modifiée entre-temps ou n’a pas pu être enregistrée.} other {# sont restées inchangées : elles ont été modifiées entre-temps ou n’ont pas pu être enregistrées.}}",
 	'invoices.bulkRecode.previewFailed': "Échec de l’aperçu",
 	'invoices.bulkRecode.applyFailed': "Échec de l’application",
 	'invoices.bulkRecode.title': 'Recoder les comptes en masse',

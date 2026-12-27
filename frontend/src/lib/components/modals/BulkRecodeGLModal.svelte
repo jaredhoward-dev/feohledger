@@ -35,6 +35,8 @@
 			no_prior_no_ai: number;
 			ai_failed: number;
 			invalid_code: number;
+			changed_during_run: number;
+			not_saved: number;
 		};
 		changes: RecodeChange[];
 		dry_run: boolean;
@@ -93,7 +95,12 @@
 			if (from_date) body.from_date = from_date;
 			if (to_date) body.to_date = to_date;
 			const report = await api.post<RecodeReport>('/api/invoices/bulk-recode-gl', body);
-			toast(m('invoices.bulkRecode.applied', { n: report.applied ?? 0 }), 'success');
+			const n = report.applied ?? 0;
+			// Each invoice is saved by itself, so some can be left out: edited, sent
+			// on or read again while the pass ran, or not saved.
+			const left = report.skipped.changed_during_run + report.skipped.not_saved;
+			if (left > 0) toast(m('invoices.bulkRecode.appliedPartly', { n, left }), 'warning');
+			else toast(m('invoices.bulkRecode.applied', { n }), 'success');
 			onapplied?.();
 			onclose();
 		} catch (err) {

@@ -651,6 +651,7 @@ export const en = {
 	'invoices.action.bulkRecode': 'Bulk Re-code GL',
 	'invoices.bulkRecode.dialogLabel': "Bulk re-code GL",
 	'invoices.bulkRecode.applied': "{n, plural, one {Re-coded # invoice} other {Re-coded # invoices}}",
+	'invoices.bulkRecode.appliedPartly': "{n, plural, one {Re-coded # invoice.} other {Re-coded # invoices.}} {left, plural, one {# was left unchanged: it changed meanwhile or could not be saved.} other {# were left unchanged: they changed meanwhile or could not be saved.}}",
 	'invoices.bulkRecode.previewFailed': "Preview failed",
 	'invoices.bulkRecode.applyFailed': "Apply failed",
 	'invoices.bulkRecode.title': 'Bulk Re-code GL Codes',

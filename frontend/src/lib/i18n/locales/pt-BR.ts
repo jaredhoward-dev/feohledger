@@ -581,6 +581,7 @@ export const messages = {
 	'invoices.action.bulkRecode': 'Recodificar contas',
 	'invoices.bulkRecode.dialogLabel': "Recodificar contas",
 	'invoices.bulkRecode.applied': "{n, plural, one {# fatura recodificada} other {# faturas recodificadas}}",
+	'invoices.bulkRecode.appliedPartly': "{n, plural, one {# fatura recodificada.} other {# faturas recodificadas.}} {left, plural, one {# ficou sem alterações: mudou nesse meio-tempo ou não pôde ser salva.} other {# ficaram sem alterações: mudaram nesse meio-tempo ou não puderam ser salvas.}}",
 	'invoices.bulkRecode.previewFailed': "Falha na pré-visualização",
 	'invoices.bulkRecode.applyFailed': "Falha ao aplicar",
 	'invoices.bulkRecode.title': 'Recodificar contas contábeis em lote',

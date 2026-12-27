@@ -572,6 +572,7 @@ export const messages = {
 	'invoices.action.bulkRecode': '勘定科目を一括再コード',
 	'invoices.bulkRecode.dialogLabel': "勘定科目の一括再コード",
 	'invoices.bulkRecode.applied': "{n, plural, other {# 件の請求書を再コードしました}}",
+	'invoices.bulkRecode.appliedPartly': "{n, plural, other {# 件の請求書を再コードしました。}}{left, plural, other {# 件は、処理中に変更されたか保存できなかったため、そのままです。}}",
 	'invoices.bulkRecode.previewFailed': "プレビューに失敗しました",
 	'invoices.bulkRecode.applyFailed': "適用に失敗しました",
 	'invoices.bulkRecode.title': '勘定科目コードの一括再設定',
