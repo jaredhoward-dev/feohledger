@@ -112,6 +112,8 @@ export const en = {
 
 	// Common buttons / states (reused across surfaces)
 	'common.dueDate.rescheduledFrom': 'rescheduled from {date}',
+	'common.fxRates.asOf': 'Rates as of {time}',
+	'common.fxRates.stale': 'Warning: exchange rates may be out of date. Rates as of {time}',
 	'common.save': 'Save',
 	'common.saving': 'Saving…',
 	'common.cancel': 'Cancel',

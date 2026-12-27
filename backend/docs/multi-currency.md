@@ -339,7 +339,8 @@ Surfaced on `GET /api/analytics/cfo` → `unrealized_fx`:
 `fx_rates[]` (each rate the exposure was marked at: `source_currency`,
 `target_currency`, `rate`, `as_of`, and `stale` when the provider is
 unreachable and this is its last good rate), and `available` (false when the FX lookup failed — the CFO dashboard degrades rather
-than 500-ing).
+than 500-ing). `/cfo` shows the oldest rate's time under the table, as a
+warning when any rate is `stale` (`ui/FxRatesAsOf.svelte`, decisions §985).
 
 ## FX provider
 

@@ -531,8 +531,9 @@ resolve reuses the rate for five minutes, and a provider outage serves the last
 good one for up to an hour after it was fetched, then blocks as "no rate" does.
 `fx_rates[]` on the response lists each rate used (`source_currency`,
 `target_currency`, `rate`, `as_of`, `stale`), whether or not the vendor it
-judged is still blocking. The web card does not show it yet
-(`../../docs/followups.md`).
+judged is still blocking. The web card shows the oldest rate's time under the
+threshold ("Rates as of …"), as a warning when any rate is `stale`
+(`ui/FxRatesAsOf.svelte`, decisions §985).
 
 ## Intake paths
 

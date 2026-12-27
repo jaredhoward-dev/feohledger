@@ -98,6 +98,8 @@ export const messages = {
 
 	// Common buttons / states
 	'common.dueDate.rescheduledFrom': 'reportée du {date}',
+	'common.fxRates.asOf': 'Taux de change au {time}',
+	'common.fxRates.stale': 'Attention : les taux de change sont peut-être périmés. Taux au {time}',
 	'common.save': 'Enregistrer',
 	'common.saving': 'Enregistrement…',
 	'common.cancel': 'Annuler',
