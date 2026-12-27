@@ -2,11 +2,13 @@
 
 `screen_vendor_record` is the single choke point that screens one vendor
 against the configured sanctions / PEP provider and records the result. It
-is called from three places:
+is called from four places:
 
   * vendor create / update (`api/vendors.py`) — `check_type="initial"`,
   * the periodic re-screen sweep (`services/vendor_rescreen.py`) —
     `check_type="periodic"`,
+  * an ERP vendor sync, after its commit (the sweep's per-vendor function,
+    `vendor_rescreen.screen_one_due_vendor`) — `check_type="initial"`,
   * a manual re-screen (`POST /api/vendors/{id}/screen`) —
     `check_type="manual"`.
 
@@ -45,6 +47,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import HTTPException, status
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sanctions_check import SanctionsCheck
@@ -86,12 +89,12 @@ class ScreenNotRecordedError(HTTPException):
     like a provider that is down: the answer may be a hit, so the request fails
     and nothing it wrote is kept (decisions §988)."""
 
-    def __init__(self) -> None:
-        super().__init__(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The sanctions screening result could not be saved, so this was not "
-            "completed. Try again.",
-        )
+    def __init__(
+        self,
+        detail: str = "The sanctions screening result could not be saved, so this was not "
+        "completed. Try again.",
+    ) -> None:
+        super().__init__(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
 @dataclass
@@ -116,6 +119,10 @@ class ScreenOutcome:
     # The active false-positive adjudication covering this exact result
     # (decisions §477), or None. A covered result holds nothing.
     adjudication_id: uuid.UUID | None = None
+    # The vendor's name, tax id, bank country or owners changed while the
+    # provider was called: the result is on the trail, but only a hit was
+    # applied, and the vendor is as due as it was (decisions §1012).
+    inputs_changed: bool = False
 
     @property
     def adverse_media(self) -> bool:
@@ -193,7 +200,7 @@ class ScreenRequest:
     beneficial_owners: list[dict] | None
 
 
-def screen_request(vendor: Vendor) -> ScreenRequest:
+def screen_request(vendor: Vendor | Row) -> ScreenRequest:
     country = (vendor.bank_details or {}).get("country") if vendor.bank_details else None
     return ScreenRequest(
         vendor_name=vendor.name,
@@ -201,6 +208,20 @@ def screen_request(vendor: Vendor) -> ScreenRequest:
         vendor_tax_id=vendor.tax_id,
         beneficial_owners=_beneficial_owners(vendor),
     )
+
+
+async def _screened_inputs_changed(db: AsyncSession, vendor: Vendor) -> bool:
+    """Whether the committed vendor (or this transaction's own edit of it) no
+    longer has what ``vendor``, as loaded before the provider was called, sent.
+    Columns, not the instance, so the session's stale copy is not read back."""
+    current = (
+        await db.execute(
+            select(
+                Vendor.name, Vendor.tax_id, Vendor.bank_details, Vendor.beneficial_owner_data
+            ).where(Vendor.id == vendor.id)
+        )
+    ).one()
+    return screen_request(current) != screen_request(vendor)
 
 
 async def call_sanctions_provider(
@@ -295,9 +316,12 @@ async def record_screen(
     correlation_id: uuid.UUID | None = None,
 ) -> ScreenOutcome:
     """Record a provider result for `vendor` (steps 2-6 of the module
-    docstring). The caller must hold the vendor as it was when `screening`
-    was requested — same screened inputs. Raises :class:`ScreenNotRecordedError`
-    when it cannot, and the caller must not commit."""
+    docstring). `vendor` must be the instance as it was when `screening` was
+    requested. If its screened inputs were changed since by someone else, the
+    trail row is written but the vendor keeps its status and stays as due as it
+    was; only an uncovered hit is still applied (decisions §1012). Raises
+    :class:`ScreenNotRecordedError` when it cannot, and the caller must not
+    commit."""
     try:
         return await _record_screen(
             db,
@@ -351,6 +375,11 @@ async def _record_screen(
         ],
     )
 
+    # An edit or an ERP sync may have committed another name meanwhile. The
+    # result is about the old one, so a clear must not stand for the new one,
+    # nor end the screen it is due (decisions §1012).
+    inputs_changed = await _screened_inputs_changed(db, vendor)
+
     row = SanctionsCheck(
         # On the vendor a merge would have moved it to; it screened this one.
         vendor_id=chain.canonical_id or vendor.id,
@@ -380,8 +409,6 @@ async def _record_screen(
     await db.flush()
 
     now = datetime.now(UTC)
-    vendor.screening_status = _STATUS_MAP.get(screening.result, "review")
-    vendor.last_screened_at = now
 
     # An adjudicated false positive (decisions §477) covers this screen only
     # when it is the SAME result: same provider, verdict, list and entry. A new
@@ -393,8 +420,14 @@ async def _record_screen(
         result=row.result,
         fingerprint=check_fingerprint(row),
     )
-    vendor.screening_adjudication_id = covering.id if covering is not None else None
     adjudicated = covering is not None
+    # An uncovered hit holds the vendor whichever inputs it was for.
+    applied = not inputs_changed or (screening.result != "clear" and not adjudicated)
+    if applied:
+        vendor.screening_status = _STATUS_MAP.get(screening.result, "review")
+        vendor.screening_adjudication_id = covering.id if covering is not None else None
+    if not inputs_changed:
+        vendor.last_screened_at = now
 
     newly_blocked = False
     if screening.result == "match" and not adjudicated:
@@ -423,6 +456,7 @@ async def _record_screen(
             "check_type": check_type,
             "newly_blocked": newly_blocked,
             "adjudication_id": str(covering.id) if covering is not None else None,
+            **({"inputs_changed": True} if inputs_changed else {}),
         },
     )
 
@@ -443,7 +477,7 @@ async def _record_screen(
 
     # The vendor's invoices and cards went with the merge, and the hold is read
     # from the invoice's vendor: an undecided hit holds that one.
-    if chain.merged and vendor.screening_status != "clear" and not adjudicated:
+    if chain.merged and applied and vendor.screening_status != "clear" and not adjudicated:
         card_revocation = await hold_canonical(
             db,
             vendor=vendor,
@@ -476,6 +510,7 @@ async def _record_screen(
         categories=screening.categories,
         card_revocation=card_revocation,
         adjudication_id=covering.id if covering is not None else None,
+        inputs_changed=inputs_changed,
     )
 
 
@@ -503,9 +538,9 @@ async def screen_best_effort(
     false-positive adjudication pointer
     (``sanctions_adjudication.uncover_for_material_edit``), so every caller
     must be a write that changed a screened input. One that edits an existing
-    vendor locks it first with ``merged_vendor_screen.lock_vendor_for_edit``
-    (or, the ERP sync, in its own up-front lock), so the locks taken here are
-    already held.
+    vendor locks it first with ``merged_vendor_screen.lock_vendor_for_edit``,
+    so the locks taken here are already held. The ERP sync does not come here:
+    it commits first and screens after (``vendor_rescreen.ChangedVendorScreens``).
 
     Lives here rather than in ``api/vendors.py`` because it has two callers:
     the vendor router's create/update/bank-change paths, and the enrichment

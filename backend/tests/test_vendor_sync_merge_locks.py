@@ -26,6 +26,7 @@ from app.services.vendor_merge import (
     VendorMergeError,
     merge_vendors,
 )
+from app.services.vendor_rescreen import ChangedVendorScreens
 from app.services.vendor_sync import sync_vendors_from_erp
 
 TENANT = "a"
@@ -106,6 +107,13 @@ async def _merge(session, canonical, duplicate):
         duplicate_vendor_ids=[duplicate],
         merged_by_user_id=uuid.uuid4(),
     )
+
+
+async def _screen_changed(session, org_id, due) -> None:
+    """What the endpoint does once the sync has committed (§1012)."""
+    await ChangedVendorScreens(
+        session, organization_id=org_id, org_settings=None, actor_id=None
+    ).run(due)
 
 
 async def _sync_rows(mk, vendor_id) -> list[str]:
@@ -344,9 +352,13 @@ async def test_an_invoice_being_added_for_a_vendor_does_not_hold_the_sync_up(mk,
             )
         )
         await adding.flush()
-        await syncing.execute(text("SET LOCAL lock_timeout = '5s'"))
-        result = await sync_vendors_from_erp(syncing, org_id, pull, realm=realm)
-        await syncing.commit()
+        due: set[uuid.UUID] = set()
+        async with asyncio.timeout(30):
+            result = await sync_vendors_from_erp(
+                syncing, org_id, pull, realm=realm, rescreen_due=due
+            )
+            await syncing.commit()
+            await _screen_changed(syncing, org_id, due)
         await adding.rollback()
     assert (result["updated"], result["email_changes_staged"]) == (1, 1)
     assert await _screens(mk, vendor_id) == ["clear"]
@@ -410,9 +422,9 @@ async def test_a_sync_holds_the_survivors_of_a_retired_vendor_it_updates(
     mk, org_id, realm, monkeypatch, page_only, recorded
 ):
     """A retired duplicate is still matched, by name or by a link it kept. Its
-    new tax id brings a re-screen, which locks the vendors it was merged into,
-    so the sync holds them from the start: taken last, they would be out of
-    order with a merge of the survivor."""
+    new tax id can take the adjudication off a hit, which then holds the vendor
+    it was merged into, so the sync holds them all from the start: taken last,
+    they would be out of order with a merge of the survivor."""
     tag = uuid.uuid4().hex[:6]
     name = f"Retired {tag}"
     link = {"erp_vendor_id": f"R-{tag}", "erp_link_realm": realm} if page_only else {}
@@ -426,9 +438,12 @@ async def test_a_sync_holds_the_survivors_of_a_retired_vendor_it_updates(
         }
     ]
     reached, go_on = _pause_after_first_vendor(monkeypatch)
+    due: set[uuid.UUID] = set()
     async with mk() as syncing:
         sync = asyncio.create_task(
-            sync_vendors_from_erp(syncing, org_id, pull, realm=realm, page_only=page_only)
+            sync_vendors_from_erp(
+                syncing, org_id, pull, realm=realm, page_only=page_only, rescreen_due=due
+            )
         )
         try:
             async with asyncio.timeout(15):
@@ -445,75 +460,10 @@ async def test_a_sync_holds_the_survivors_of_a_retired_vendor_it_updates(
             go_on.set()
             result = await asyncio.wait_for(sync, timeout=30)
             await syncing.commit()
+            await _screen_changed(syncing, org_id, due)
         finally:
             if not sync.done():
                 sync.cancel()
     assert result["updated"] == 1
     async with mk() as s:
         assert (await s.get(Vendor, retired)).screening_status == "clear"
-
-
-async def _renamed(mk, org_id, realm, vendor_id, erp_id: str) -> None:
-    async with mk() as s:
-        await sync_vendors_from_erp(
-            s, org_id, [{"erp_vendor_id": erp_id, "name": "Renamed Co"}], realm=realm
-        )
-        await s.commit()
-
-
-async def test_a_screen_result_that_cannot_be_stored_fails_the_sync(mk, org_id, realm, monkeypatch):
-    """The provider answered, maybe with a hit. Losing the answer and keeping the
-    rename would leave a vendor that reads as screened under its old name."""
-    tag = uuid.uuid4().hex[:6]
-    vendor_id, _ = await _pair(
-        mk,
-        org_id,
-        {"name": f"Stored {tag}", "erp_vendor_id": f"S-{tag}", "erp_link_realm": realm},
-        {"name": f"Other {tag}"},
-    )
-
-    async def cannot_store(*args, **kwargs):
-        raise RuntimeError("cannot store the screen")
-
-    monkeypatch.setattr(vendor_sync, "record_screen", cannot_store)
-    with pytest.raises(RuntimeError, match="cannot store the screen"):
-        await _renamed(mk, org_id, realm, vendor_id, f"S-{tag}")
-    async with mk() as s:
-        assert (await s.get(Vendor, vendor_id)).name == f"Stored {tag}"
-    assert await _sync_rows(mk, vendor_id) == []
-
-
-@pytest.mark.parametrize("merged", [False, True])
-async def test_a_provider_that_is_down_fails_the_sync_only_where_a_hit_would_hold_nothing(
-    mk, org_id, realm, monkeypatch, merged
-):
-    """The rename clears the hit's adjudication. On an ordinary vendor the hit
-    then holds it, and the sync stands. On a retired one the invoices are
-    elsewhere and nothing would hold them, so the run is refused."""
-    tag = uuid.uuid4().hex[:6]
-    columns = {
-        "name": f"Hit {tag}",
-        "erp_vendor_id": f"P-{tag}",
-        "erp_link_realm": realm,
-        "screening_status": "match",
-        "screening_adjudication_id": uuid.uuid4(),
-    }
-    if merged:
-        *_, vendor_id = await _retired(mk, org_id, **columns)
-    else:
-        vendor_id, _ = await _pair(mk, org_id, columns, {"name": f"Other {tag}"})
-
-    async def down(*args, **kwargs):
-        raise ConnectionError("provider down")
-
-    monkeypatch.setattr(vendor_sync, "call_sanctions_provider", down)
-    if merged:
-        with pytest.raises(ConnectionError):
-            await _renamed(mk, org_id, realm, vendor_id, f"P-{tag}")
-    else:
-        await _renamed(mk, org_id, realm, vendor_id, f"P-{tag}")
-    async with mk() as s:
-        vendor = await s.get(Vendor, vendor_id)
-        assert (vendor.name == "Renamed Co") is not merged
-        assert (vendor.screening_adjudication_id is None) is not merged
-        assert vendor.screening_status == "match"

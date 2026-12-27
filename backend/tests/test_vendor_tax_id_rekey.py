@@ -182,19 +182,23 @@ async def test_erp_sync_that_changes_the_tax_id_voids_the_tin_verification(reald
 
     vendor_id = await _seed_verified_vendor(realdb)
     org_id = realdb.info(TENANT).org_id
+    due: set[uuid.UUID] = set()
     async with realdb.sessionmaker(TENANT)() as s:
         await sync_vendors_from_erp(
             s,
             org_id,
             [{"erp_vendor_id": f"erp-{vendor_id}", "name": "Rekey Co", "tax_id": "98-7654321"}],
+            rescreen_due=due,
         )
         await s.commit()
 
     v = await _vendor(realdb, vendor_id)
     assert v.tax_id == "98-7654321"
     assert v.tin_verified_at is None
-    # And, being an identity change, it re-screened like the other writers.
-    assert len(await _screen_rows(realdb, vendor_id)) == 1
+    # And, being an identity change, it is due a screen, which the endpoint runs
+    # after the commit (tests/test_vendor_sync_screens.py).
+    assert due == {vendor_id}
+    assert v.last_screened_at is None
 
 
 @pytest.mark.asyncio
@@ -203,6 +207,7 @@ async def test_erp_sync_that_leaves_the_identity_alone_does_not_rescreen(realdb)
 
     vendor_id = await _seed_verified_vendor(realdb)
     org_id = realdb.info(TENANT).org_id
+    due: set[uuid.UUID] = set()
     async with realdb.sessionmaker(TENANT)() as s:
         await sync_vendors_from_erp(
             s,
@@ -215,13 +220,14 @@ async def test_erp_sync_that_leaves_the_identity_alone_does_not_rescreen(realdb)
                     "phone": "555-0199",
                 }
             ],
+            rescreen_due=due,
         )
         await s.commit()
 
     v = await _vendor(realdb, vendor_id)
     assert v.phone == "555-0199"
     assert v.tin_verified_at is not None
-    assert await _screen_rows(realdb, vendor_id) == []
+    assert due == set()
 
 
 @pytest.mark.asyncio
