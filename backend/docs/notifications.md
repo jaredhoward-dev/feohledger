@@ -909,10 +909,16 @@ third per-event switch: a push is the bell's notice shown on the lock screen.
 
 - **What a push carries:** the in-app title (localized to the recipient's
   `locale`, as their email is), no body, and a `data` map of opaque ids:
-  `event_type`, `entity_type`, `entity_id`, and `invoice_id` for an invoice
-  event. The app's tap handler (`PushService.openFromNotification`) opens what
+  `event_type`, `entity_type`, `workspace_id` (the organization's id, never its
+  name or slug), `entity_id`, and `invoice_id` for an invoice event. The app's tap handler (`PushService.openFromNotification`) opens what
   the in-app row for the same notice would (decisions §1001); app builds before
   that read `invoice_id` only. No amount, bank, tax or contact data.
+- **A tap opens a record only in the workspace the push was sent for**
+  (decisions §1029). A push stays in the phone's tray after its session ends,
+  so the app compares `workspace_id` with `/api/auth/me`'s `organization_id`.
+  In another workspace, or with no `workspace_id`, the tap opens the
+  notification center of the one signed in. A tap made at the sign-in screen
+  opens after a sign-in to its own workspace and is dropped after any other.
 - **Adapters** (`FEOH_PUSH_PROVIDER`, platform-wide):
 
   | Provider | What it does |

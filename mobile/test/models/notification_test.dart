@@ -78,6 +78,22 @@ void main() {
       expect(link.entityId, 'i1');
     });
 
+    test('belongs only to the workspace it names', () {
+      final link = NotificationLink.fromPushData({
+        'entity_type': 'cash_position',
+        'workspace_id': 'org1',
+      })!;
+      expect(link.isForWorkspace('org1'), isTrue);
+      expect(link.isForWorkspace('org2'), isFalse);
+      expect(link.isForWorkspace(null), isFalse);
+    });
+
+    test('naming no workspace belongs to none', () {
+      final link = NotificationLink.fromPushData({'invoice_id': 'i1'})!;
+      expect(link.isForWorkspace('org1'), isFalse);
+      expect(link.isForWorkspace(null), isFalse);
+    });
+
     test('naming nothing carries no link', () {
       expect(NotificationLink.fromPushData({'type': 'digest'}), isNull);
       expect(NotificationLink.fromPushData({'invoice_id': ''}), isNull);

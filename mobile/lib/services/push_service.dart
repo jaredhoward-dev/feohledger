@@ -63,7 +63,9 @@ class PushService {
   /// here put an approvable invoice on top of that step, and the server does
   /// not gate on the flag. The gate is the one place that knows whether the
   /// app shell is reachable, so it opens the link then, and only then, by the
-  /// notification center's own route map and role gates.
+  /// notification center's own route map and role gates. It is also what
+  /// compares the workspace the push was sent for with the one signed in
+  /// (decisions §1029).
   final ValueNotifier<NotificationLink?> pendingLink =
       ValueNotifier<NotificationLink?>(null);
 
