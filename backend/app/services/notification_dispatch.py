@@ -663,8 +663,10 @@ async def _send_email_best_effort(
 def push_data(entity_type: str, entity_id: uuid.UUID | None, event_type: str) -> dict[str, str]:
     """The ``data`` map a push carries: opaque ids only, never content.
 
-    ``invoice_id`` is the key the mobile app's tap handler opens
-    (``PushService.openFromNotification``).
+    The mobile app's tap handler (``PushService.openFromNotification``) opens
+    the screen ``entity_type`` / ``event_type`` / ``entity_id`` name, as the
+    in-app row does (decisions §1001). ``invoice_id`` repeats the id for app
+    builds that read only that key.
     """
     data = {"event_type": event_type, "entity_type": entity_type}
     if entity_id is not None:

@@ -6519,4 +6519,24 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return 'Too many attempts. Wait $_temp0 and try again.';
   }
+
+  @override
+  String get notificationOnWeb => 'Open this in the web app';
+
+  @override
+  String get notificationNoAccess => 'Your role can’t open this';
+
+  @override
+  String get notificationMarkRead => 'Mark read';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return 'Mark read: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => 'Could not mark as read';
+
+  @override
+  String get notificationMarkedRead => 'Marked as read';
 }

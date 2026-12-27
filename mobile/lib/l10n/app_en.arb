@@ -6238,5 +6238,34 @@
         "type": "int"
       }
     }
+  },
+  "notificationOnWeb": "Open this in the web app",
+  "@notificationOnWeb": {
+    "description": "Line on a notification row whose page exists only in the web app; the row is not a button."
+  },
+  "notificationNoAccess": "Your role can’t open this",
+  "@notificationNoAccess": {
+    "description": "Line on a notification row whose screen the reader's role cannot open; the row is not a button."
+  },
+  "notificationMarkRead": "Mark read",
+  "@notificationMarkRead": {
+    "description": "Tooltip of the button that marks one notification read, on a row that opens nothing."
+  },
+  "notificationMarkReadNamed": "Mark read: {title}",
+  "@notificationMarkReadNamed": {
+    "description": "The same button as a screen reader hears it, naming the notification.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "notificationMarkReadFailed": "Could not mark as read",
+  "@notificationMarkReadFailed": {
+    "description": "Snackbar: marking one notification read failed."
+  },
+  "notificationMarkedRead": "Marked as read",
+  "@notificationMarkedRead": {
+    "description": "Announced when one notification was marked read by its button."
   }
 }

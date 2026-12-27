@@ -6571,4 +6571,25 @@ class AppLocalizationsDe extends AppLocalizations {
     );
     return 'Zu viele Versuche. Warten Sie $_temp0 und versuchen Sie es dann erneut.';
   }
+
+  @override
+  String get notificationOnWeb => 'In der Web-App öffnen';
+
+  @override
+  String get notificationNoAccess => 'Ihre Rolle kann dies nicht öffnen';
+
+  @override
+  String get notificationMarkRead => 'Als gelesen markieren';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return 'Als gelesen markieren: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed =>
+      'Markieren als gelesen fehlgeschlagen';
+
+  @override
+  String get notificationMarkedRead => 'Als gelesen markiert';
 }

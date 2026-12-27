@@ -1,53 +1,87 @@
-// Tap-navigation of an in-app notification row (`AppNotification`): which
-// rows open a detail screen. The `erp_bill_flagged` notice is an `exception`
-// row (decisions §539) and opens the flag, as the web does.
+// What an in-app notification row, or a push naming the same notice, opens
+// (`NotificationLink`, decisions §1001). That these match the web's map is
+// notification_routes_parity_test.dart's.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:feohledger_mobile/models/notification.dart';
 
-AppNotification _row(String entityType, String? entityId) =>
+NotificationDestination _row(
+  String entityType,
+  String? entityId, {
+  String eventType = 'some_event',
+}) =>
     AppNotification.fromJson({
       'id': 'n1',
-      'event_type': 'erp_bill_flagged',
+      'event_type': eventType,
       'entity_type': entityType,
       'entity_id': entityId,
       'title': 't',
       'created_at': '2026-11-25T00:00:00Z',
-    });
+    }).link.destination;
 
 void main() {
-  test('an exception row with an id links to the exception, not an invoice',
-      () {
-    final n = _row('exception', 'e1');
-    expect(n.linksToException, isTrue);
-    expect(n.linksToInvoice, isFalse);
+  test('a row about one record opens that record', () {
+    expect(_row('invoice', 'i1'), NotificationDestination.invoice);
+    expect(_row('exception', 'e1'), NotificationDestination.exception);
+    expect(_row('contract', 'c1'), NotificationDestination.contract);
   });
 
-  test('an exception row without an id links nowhere', () {
-    final n = _row('exception', null);
-    expect(n.linksToException, isFalse);
-    expect(n.linksToInvoice, isFalse);
-  });
-
-  test('an invoice row still links to the invoice only', () {
-    final n = _row('invoice', 'i1');
-    expect(n.linksToInvoice, isTrue);
-    expect(n.linksToException, isFalse);
-  });
-
-  test('a contract row has no mobile detail', () {
-    final n = _row('contract', 'c1');
-    expect(n.linksToInvoice, isFalse);
-    expect(n.linksToException, isFalse);
+  test('a row about one record opens nothing without its id', () {
+    for (final type in ['invoice', 'exception', 'contract']) {
+      expect(_row(type, null), NotificationDestination.nowhere, reason: type);
+    }
   });
 
   test('a CFO run notice opens the Runs tab, with or without a run id', () {
-    // Backend decisions §674: `entity_type: payment_run`, the run's id.
-    final n = _row('payment_run', 'r1');
-    expect(n.linksToPaymentRuns, isTrue);
-    expect(n.linksToInvoice, isFalse);
-    expect(n.linksToException, isFalse);
-    expect(_row('payment_run', null).linksToPaymentRuns, isTrue);
-    expect(_row('invoice', 'i1').linksToPaymentRuns, isFalse);
+    expect(_row('payment_run', 'r1'), NotificationDestination.paymentRuns);
+    expect(_row('payment_run', null), NotificationDestination.paymentRuns);
+  });
+
+  test('workspace-wide notices open their screen without an id', () {
+    expect(_row('workflow_definition', null), NotificationDestination.workflows);
+    expect(_row('cash_position', null), NotificationDestination.cashFlow);
+  });
+
+  test('a notice whose page the phone does not have is web-only', () {
+    expect(_row('billing', null), NotificationDestination.webOnly);
+    expect(_row('privacy_request', 'p1'), NotificationDestination.webOnly);
+    for (final event in NotificationLink.organizationEvents) {
+      expect(
+        _row('organization', null, eventType: event),
+        NotificationDestination.webOnly,
+        reason: event,
+      );
+    }
+  });
+
+  test('a type or organization event this build does not know opens nothing',
+      () {
+    expect(_row('something_new', 'x1'), NotificationDestination.nowhere);
+    expect(_row('organization', null), NotificationDestination.nowhere);
+  });
+
+  group('a push', () {
+    test('carries the same link as the row', () {
+      final link = NotificationLink.fromPushData({
+        'event_type': 'erp_bill_flagged',
+        'entity_type': 'exception',
+        'entity_id': 'e1',
+      })!;
+      expect(link.destination, NotificationDestination.exception);
+      expect(link.eventType, 'erp_bill_flagged');
+      expect(link.entityId, 'e1');
+    });
+
+    test('with only an invoice_id names the invoice', () {
+      final link = NotificationLink.fromPushData({'invoice_id': 'i1'})!;
+      expect(link.destination, NotificationDestination.invoice);
+      expect(link.entityId, 'i1');
+    });
+
+    test('naming nothing carries no link', () {
+      expect(NotificationLink.fromPushData({'type': 'digest'}), isNull);
+      expect(NotificationLink.fromPushData({'invoice_id': ''}), isNull);
+      expect(NotificationLink.fromPushData({'entity_type': 7}), isNull);
+    });
   });
 }

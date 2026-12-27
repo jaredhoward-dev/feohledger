@@ -910,8 +910,9 @@ third per-event switch: a push is the bell's notice shown on the lock screen.
 - **What a push carries:** the in-app title (localized to the recipient's
   `locale`, as their email is), no body, and a `data` map of opaque ids:
   `event_type`, `entity_type`, `entity_id`, and `invoice_id` for an invoice
-  event — the key the app's tap handler opens
-  (`PushService.openFromNotification`). No amount, bank, tax or contact data.
+  event. The app's tap handler (`PushService.openFromNotification`) opens what
+  the in-app row for the same notice would (decisions §1001); app builds before
+  that read `invoice_id` only. No amount, bank, tax or contact data.
 - **Adapters** (`FEOH_PUSH_PROVIDER`, platform-wide):
 
   | Provider | What it does |

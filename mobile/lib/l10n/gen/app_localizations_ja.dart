@@ -6217,4 +6217,24 @@ class AppLocalizationsJa extends AppLocalizations {
     );
     return '試行回数が多すぎます。$_temp0待ってから、もう一度お試しください。';
   }
+
+  @override
+  String get notificationOnWeb => 'ウェブアプリで開いてください';
+
+  @override
+  String get notificationNoAccess => 'あなたのロールでは開けません';
+
+  @override
+  String get notificationMarkRead => '既読にする';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return '既読にする: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => '既読にできませんでした';
+
+  @override
+  String get notificationMarkedRead => '既読にしました';
 }

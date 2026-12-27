@@ -6558,4 +6558,24 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return 'Demasiados intentos. Espere $_temp0 e inténtelo de nuevo.';
   }
+
+  @override
+  String get notificationOnWeb => 'Ábralo en la aplicación web';
+
+  @override
+  String get notificationNoAccess => 'Su rol no puede abrir esto';
+
+  @override
+  String get notificationMarkRead => 'Marcar como leída';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return 'Marcar como leída: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => 'No se pudo marcar como leída';
+
+  @override
+  String get notificationMarkedRead => 'Marcada como leída';
 }
