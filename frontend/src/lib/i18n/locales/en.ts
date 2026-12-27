@@ -4488,6 +4488,7 @@ export const en = {
 	'invoices.modal.recall.open': "Recall Approval",
 	'invoices.modal.recall.title': "Recall this approval?",
 	'invoices.modal.recall.body': "The invoice goes back to review so its figures can be corrected, then needs a fresh approval through the full approval chain. Segregation of duties will count you as involved in this invoice, as it does its uploader. The original approval stays in the audit trail.",
+	'invoices.modal.recall.needsNewSteps': "This invoice's own approval steps can't be read. After the recall, nobody can approve it until an admin opens it and chooses {action}.",
 	'invoices.modal.recall.reasonLabel': "Why are you recalling it?",
 	'invoices.modal.recall.reasonPlaceholder': "For example: the amount was keyed wrong",
 	'invoices.modal.recall.confirm': "Recall Approval",

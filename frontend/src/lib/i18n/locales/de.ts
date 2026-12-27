@@ -4317,6 +4317,7 @@ export const messages = {
 	'invoices.modal.recall.open': "Genehmigung zurücknehmen",
 	'invoices.modal.recall.title': "Diese Genehmigung zurücknehmen?",
 	'invoices.modal.recall.body': "Die Rechnung geht zurück in die Prüfung, damit ihre Beträge korrigiert werden können, und braucht danach eine neue Genehmigung über die gesamte Genehmigungskette. Die Funktionstrennung zählt Sie dann, wie den Einreicher, zu den an dieser Rechnung Beteiligten. Die ursprüngliche Genehmigung bleibt im Prüfprotokoll erhalten.",
+	'invoices.modal.recall.needsNewSteps': "Die eigenen Genehmigungsschritte dieser Rechnung sind nicht lesbar. Nach der Rücknahme kann sie niemand genehmigen, bis ein Admin sie öffnet und „{action}“ wählt.",
 	'invoices.modal.recall.reasonLabel': "Warum nehmen Sie sie zurück?",
 	'invoices.modal.recall.reasonPlaceholder': "Zum Beispiel: Der Betrag wurde falsch erfasst",
 	'invoices.modal.recall.confirm': "Genehmigung zurücknehmen",

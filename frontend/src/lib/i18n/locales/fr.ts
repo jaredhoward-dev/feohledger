@@ -4319,6 +4319,7 @@ export const messages = {
 	'invoices.modal.recall.open': "Retirer l'approbation",
 	'invoices.modal.recall.title': "Retirer cette approbation ?",
 	'invoices.modal.recall.body': "La facture repasse en examen afin que ses montants puissent être corrigés, puis doit être approuvée de nouveau par toute la chaîne d'approbation. La séparation des tâches vous comptera parmi les personnes impliquées dans cette facture, comme celle qui l'a déposée. L'approbation d'origine reste dans la piste d'audit.",
+	'invoices.modal.recall.needsNewSteps': "Les étapes d'approbation propres à cette facture sont illisibles. Une fois l'approbation retirée, personne ne pourra l'approuver tant qu'un administrateur ne l'aura pas ouverte et choisi « {action} ».",
 	'invoices.modal.recall.reasonLabel': "Pourquoi la retirez-vous ?",
 	'invoices.modal.recall.reasonPlaceholder': "Par exemple : le montant a été mal saisi",
 	'invoices.modal.recall.confirm': "Retirer l'approbation",

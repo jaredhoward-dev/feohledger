@@ -4242,6 +4242,7 @@ export const messages = {
 	'invoices.modal.recall.open': "承認を取り消す",
 	'invoices.modal.recall.title': "この承認を取り消しますか？",
 	'invoices.modal.recall.body': "請求書はレビューに戻り、金額を修正できるようになった後、承認チェーン全体による新たな承認が必要になります。職務分掌上、あなたはアップロードした人と同様に、この請求書の関係者として扱われます。元の承認は監査証跡に残ります。",
+	'invoices.modal.recall.needsNewSteps': "この請求書自身の承認ステップは読み取れません。取り消した後は、管理者がこの請求書を開いて「{action}」を選択するまで、誰も承認できません。",
 	'invoices.modal.recall.reasonLabel': "取り消す理由",
 	'invoices.modal.recall.reasonPlaceholder': "例：金額の入力ミス",
 	'invoices.modal.recall.confirm': "承認を取り消す",
