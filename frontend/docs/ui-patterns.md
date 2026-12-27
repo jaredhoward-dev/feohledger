@@ -338,13 +338,25 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
   A label may take two lines and never a third: check the longest labels at
   the width you choose (`layout-stability.spec.ts`'s `badgeLines` caps it on
   every locale-sized table, in all six locales, at a 1280px window — decisions
-  §774). The other status columns stay sized to their longest whole label, so
-  no badge outside /invoices wraps today; the cap is what catches the first
-  one that does.
+  §774). The other status columns stay sized to their longest whole label where
+  that fits; one that wraps outside /invoices ("Requiere director financiero"
+  on a payment run) is held to the same cap.
   Outside a fixed table a `<Badge>` is still `nowrap` — a KPI card, a modal
   header or an inline badge is never width-constrained this way, and the
   primitive's own metrics do not change.
-  **Action columns wrap too:** in a `fixed` table `td.actions` is
+- **Two pills in one fixed-table cell go in a `<BadgeRow>`**
+  (`ui/BadgeRow.svelte`; decisions §1028), with any link that belongs to them:
+  the pills take lines of their own instead of running past the column. A
+  page's own pill that is `nowrap` (a role name, a permission tag) goes in one
+  even when alone, because the row is what lets its text wrap; a lone
+  `<Badge>` needs none. Never give a pill `text-overflow: ellipsis`: the full
+  text must be readable without a pointer. In a `fixed` table a word wider than
+  the column breaks inside its pill, which happens at a 200% text size (widths
+  are px, text is rem) and must not happen at the default size, so still size
+  the column to the longest word. Guards: `src/lib/a11y/badgeRow.test.ts` (the
+  markup, no browser) and `layout-stability.spec.ts` (the widths, with the word
+  break switched off while it measures).
+- **Action columns wrap too:** in a `fixed` table `td.actions` is
   `white-space: normal`, so when a row's buttons don't fit — another locale, or
   the widest status's button set — they flow onto a second line rather than
   out of the table. Size the actions column for the common case in English
@@ -423,8 +435,8 @@ It renders nothing when the server reports `payments_recorded: null` — the
 tenant's adapter does not write payments back, so no claim is made — when
 nothing is recordable, or when no payment's outcome is known. The retry row
 action keeps following the server's `actions.sync_erp` verdict, never this line
-(decisions §909). The badges above it sit in a wrapping flex row
-(`.run-badges`): two of them are wider than the fixed column in Spanish.
+(decisions §909). The badges above it sit in a `BadgeRow`: a draft that needs
+a CFO has two, wider together than the fixed column in Spanish and French.
 
 The History tab has ONE date column, "Date": a `completed` payment's paid day
 (`completed_at`), otherwise its created day with a qualifier on a second line
