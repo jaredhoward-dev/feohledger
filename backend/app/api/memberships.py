@@ -212,7 +212,10 @@ async def _refuse_while_open_records_hold(
     "/leave",
     status_code=204,
     responses=refusal_responses(
-        {409: "The caller owns it, is its last admin, has open records, or has no other."}
+        {
+            400: "The password or second factor did not verify.",
+            409: "The caller owns it, is its last admin, has open records, or has no other.",
+        }
     ),
 )
 async def leave_workspace(

@@ -53,6 +53,7 @@ async def _check(db: AsyncSession, org: Organization, caller_mid, user_id: uuid.
     response_model=RehomeResponse,
     responses=refusal_responses(
         {
+            400: "The password or second factor did not verify.",
             404: "No such member.",
             409: "A claim is backed, or the member is not the partner's to re-home.",
         }

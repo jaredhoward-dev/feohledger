@@ -251,7 +251,10 @@ class PartnerAccessResponse(BaseModel):
     "/partner-access",
     response_model=PartnerAccessResponse,
     responses=refusal_responses(
-        {409: "The workspace is managed by a partner, or was set up by one."}
+        {
+            400: "The second factor did not verify.",
+            409: "The workspace is managed by a partner, or was set up by one.",
+        }
     ),
 )
 async def grant_partner_access(

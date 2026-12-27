@@ -1699,7 +1699,11 @@ async def test_erp_connection(
     }
 
 
-@router.post("/sso/scim-token", response_model=SCIMTokenResponse)
+@router.post(
+    "/sso/scim-token",
+    response_model=SCIMTokenResponse,
+    responses=refusal_responses({400: "The second factor did not verify."}),
+)
 async def mint_scim_token(
     response: Response,
     body: SCIMTokenMintRequest | None = None,

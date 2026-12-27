@@ -248,7 +248,9 @@ async def _audit_refused_unmasked_export(
 @router.post(
     "/dsar",
     response_model=DSARResponse,
-    responses=refusal_responses({404: "No such person in this workspace."}),
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "No such person in this workspace."}
+    ),
 )
 async def dsar_export(
     body: DSARRequest,
@@ -990,6 +992,7 @@ async def extend_deferred_erasure(
     response_model=ErasureResponse,
     responses=refusal_responses(
         {
+            400: "The second factor did not verify.",
             404: "No such request, or the person is gone.",
             409: "The request is not deferred, or something still holds the erasure.",
         }

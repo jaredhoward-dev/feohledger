@@ -319,7 +319,11 @@ async def workflow_action_refusals(
 # ---------- Stage 1: Upload ----------
 
 
-@router.post("/upload", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/upload",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses({400: "The file was refused (type, size or content)."}),
+)
 async def upload_invoice(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -438,7 +442,16 @@ async def upload_invoice(
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
 
-@router.post("/{invoice_id}/extract")
+@router.post(
+    "/{invoice_id}/extract",
+    responses=refusal_responses(
+        {
+            400: "The invoice has no file to read.",
+            404: "No such invoice.",
+            409: "The invoice's status does not allow a read, or it has already been approved.",
+        }
+    ),
+)
 async def trigger_extraction(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -512,7 +525,12 @@ async def trigger_extraction(
     }
 
 
-@router.post("/{invoice_id}/reset-extraction")
+@router.post(
+    "/{invoice_id}/reset-extraction",
+    responses=refusal_responses(
+        {404: "No such invoice.", 409: "The invoice is not waiting for a read."}
+    ),
+)
 async def reset_extraction(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -552,7 +570,16 @@ async def reset_extraction(
 # ---------- Stage 2: Review ----------
 
 
-@router.post("/{invoice_id}/assign", response_model=AssignReviewerResponse)
+@router.post(
+    "/{invoice_id}/assign",
+    response_model=AssignReviewerResponse,
+    responses=refusal_responses(
+        {
+            404: "No such invoice or reviewer.",
+            409: "The invoice is not in review, or this person cannot approve it.",
+        }
+    ),
+)
 async def assign_reviewer(
     invoice_id: uuid.UUID,
     body: AssignReviewerRequest,
@@ -619,7 +646,7 @@ async def assign_reviewer(
     return AssignReviewerResponse.from_assignment(invoice, notified=notified)
 
 
-@router.get("/{invoice_id}/review-actions")
+@router.get("/{invoice_id}/review-actions", responses=refusal_responses({404: "No such invoice."}))
 async def review_actions(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -716,8 +743,9 @@ async def review_actions(
     response_model=InvoiceResponse,
     responses=refusal_responses(
         {
+            404: "No such invoice.",
             409: "Not in review, changed since the approver loaded it, or held by a control "
-            "the approval cannot pass."
+            "the approval cannot pass.",
         }
     ),
 )
@@ -808,7 +836,11 @@ async def _approve_invoice_locked(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/reject", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/reject",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice.", 409: "The invoice is not in review."}),
+)
 async def reject_invoice(
     invoice_id: uuid.UUID,
     body: RejectRequest,
@@ -830,7 +862,17 @@ async def reject_invoice(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/recall-approval", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/recall-approval",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "There is no approval to recall, or a payment, a card or a bill in the ERP "
+            "holds it.",
+        }
+    ),
+)
 async def recall_approval(
     invoice_id: uuid.UUID,
     body: RecallApprovalRequest,
@@ -931,7 +973,13 @@ async def _recall_approval_locked(
     return response
 
 
-@router.post("/{invoice_id}/resubmit", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/resubmit",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {404: "No such invoice.", 409: "The invoice cannot be submitted for review as it stands."}
+    ),
+)
 async def resubmit_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -999,7 +1047,17 @@ async def _resubmit_invoice_locked(
 # ---------- Stage 3: ERP ----------
 
 
-@router.post("/{invoice_id}/send-to-erp", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{invoice_id}/send-to-erp",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's status does not allow sending it, or a flag, a payment, a card"
+            " or a void in progress holds it.",
+        }
+    ),
+)
 async def send_to_erp(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1031,7 +1089,17 @@ async def send_to_erp(
     }
 
 
-@router.post("/{invoice_id}/retry-erp", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{invoice_id}/retry-erp",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's status does not allow sending it, or a flag, a payment, a card"
+            " or a void in progress holds it.",
+        }
+    ),
+)
 async def retry_erp(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1082,7 +1150,15 @@ async def _workflow_instance_locked(db: AsyncSession, invoice_id: uuid.UUID, *, 
     return (await db.execute(q)).scalar_one_or_none()
 
 
-@router.get("/{invoice_id}/erp-orphan-bill")
+@router.get(
+    "/{invoice_id}/erp-orphan-bill",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "No failed push to look up, or the ERP cannot be searched for its bill.",
+        }
+    ),
+)
 async def lookup_erp_orphan_bill(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1139,7 +1215,16 @@ class VoidErpOrphanBillRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{invoice_id}/void-erp-orphan-bill")
+@router.post(
+    "/{invoice_id}/void-erp-orphan-bill",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The bill cannot be voided: it is not the one the ERP names, is already paid,"
+            " or a payment, a card or another void holds it, or the ERP cannot void it.",
+        }
+    ),
+)
 async def void_erp_orphan_bill(
     invoice_id: uuid.UUID,
     body: VoidErpOrphanBillRequest,
@@ -1254,7 +1339,17 @@ class VoidErpRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{invoice_id}/void-erp")
+@router.post(
+    "/{invoice_id}/void-erp",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The bill cannot be voided: the invoice holds none or a different one, it is "
+            "already paid, or a payment, a card or another void holds it, or the ERP "
+            "cannot void it.",
+        }
+    ),
+)
 async def void_erp(
     invoice_id: uuid.UUID,
     body: VoidErpRequest,
@@ -1377,7 +1472,15 @@ def _raise_confirm_verdict(refused: dict | None) -> None:
         raise HTTPException(status_code=code, detail=refused)
 
 
-@router.get("/{invoice_id}/erp-bill-confirmation")
+@router.get(
+    "/{invoice_id}/erp-bill-confirmation",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice has no shared bill to confirm, or the ERP cannot be searched for it.",
+        }
+    ),
+)
 async def lookup_erp_bill_to_confirm(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1418,7 +1521,17 @@ class ConfirmErpBillRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{invoice_id}/confirm-erp-bill", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{invoice_id}/confirm-erp-bill",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The bill cannot be confirmed: it is not the one the ERP names, another "
+            "invoice holds it, or a void is in progress; or the retried push was refused.",
+        }
+    ),
+)
 async def confirm_erp_bill(
     invoice_id: uuid.UUID,
     body: ConfirmErpBillRequest,
@@ -1515,8 +1628,9 @@ async def confirm_erp_bill(
     status_code=status.HTTP_200_OK,
     responses=refusal_responses(
         {
+            404: "No such invoice.",
             409: "Not at a status this can complete, held by a payment or card, or not sendable "
-            "to the ERP yet."
+            "to the ERP yet.",
         }
     ),
 )
@@ -1880,7 +1994,7 @@ async def _complete_invoice_locked(
     }
 
 
-@router.get("/{invoice_id}/export")
+@router.get("/{invoice_id}/export", responses=refusal_responses({404: "No such invoice."}))
 async def export_invoice(
     invoice_id: uuid.UUID,
     format: str = "json",
@@ -1988,7 +2102,10 @@ async def get_invoice_file(
 # ---------- Read endpoints ----------
 
 
-@router.get("/{invoice_id}/workflow")
+@router.get(
+    "/{invoice_id}/workflow",
+    responses=refusal_responses({404: "No such invoice, or it has no workflow."}),
+)
 async def get_workflow(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2015,7 +2132,7 @@ async def get_workflow(
     return WorkflowInstanceResponse.from_db(instance, steps)
 
 
-@router.get("/{invoice_id}/audit-log")
+@router.get("/{invoice_id}/audit-log", responses=refusal_responses({404: "No such invoice."}))
 async def get_audit_log(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2064,7 +2181,7 @@ async def get_audit_log(
     return [AuditLogEntryResponse.from_db(e, actor_names) for e in entries]
 
 
-@router.get("/{invoice_id}/extraction")
+@router.get("/{invoice_id}/extraction", responses=refusal_responses({404: "No such invoice."}))
 async def get_extraction_results(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

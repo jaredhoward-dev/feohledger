@@ -540,7 +540,17 @@ async def list_permission_catalog(
     ]
 
 
-@router.post("/roles", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/roles",
+    response_model=RoleResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The role name is empty or reserved, or the second factor did not verify.",
+            409: "The workspace already has a role with this name.",
+        }
+    ),
+)
 async def create_role(
     body: CreateRoleRequest,
     db: AsyncSession = Depends(get_control_db),
@@ -608,7 +618,13 @@ async def create_role(
     return _role_to_response(role)
 
 
-@router.patch("/roles/{role_id}", response_model=RoleResponse)
+@router.patch(
+    "/roles/{role_id}",
+    response_model=RoleResponse,
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "No such custom role in this workspace."}
+    ),
+)
 async def update_role(
     role_id: uuid.UUID,
     body: UpdateRoleRequest,
@@ -680,7 +696,13 @@ async def update_role(
     return _role_to_response(role)
 
 
-@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/roles/{role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such custom role in this workspace.", 409: "Members still hold the role."}
+    ),
+)
 async def delete_role(
     role_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -1188,7 +1210,19 @@ class _AddressTakenMeanwhile(Exception):
     """A new-account insert lost the race to an account created elsewhere."""
 
 
-@router.post("/users", response_model=CreateUserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/users",
+    response_model=CreateUserResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "The workspace no longer exists.",
+            409: "The address already belongs to a member or a pending invitation of this "
+            "workspace.",
+        }
+    ),
+)
 async def create_user(
     body: CreateUserRequest,
     db: AsyncSession = Depends(get_control_db),
@@ -1521,7 +1555,18 @@ async def _invite_existing_account(
     )
 
 
-@router.patch("/users/{user_id}", response_model=AdminUserResponse)
+@router.patch(
+    "/users/{user_id}",
+    response_model=AdminUserResponse,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such person or pending invitation in this workspace.",
+            409: "The change would leave no administrator, the account or invitation is "
+            "protected, or the address cannot be used.",
+        }
+    ),
+)
 async def update_user(
     user_id: uuid.UUID,
     body: UpdateUserRequest,
@@ -2438,7 +2483,17 @@ class RevokeSessionsResponse(BaseModel):
     revoked: int
 
 
-@router.post("/users/{user_id}/confirm-independent", response_model=AdminUserResponse)
+@router.post(
+    "/users/{user_id}/confirm-independent",
+    response_model=AdminUserResponse,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such person in this workspace.",
+            409: "This person cannot be confirmed as independent, or already is.",
+        }
+    ),
+)
 async def confirm_independent_admin(
     user_id: uuid.UUID,
     body: ConfirmIndependentRequest,
@@ -2545,7 +2600,16 @@ def _already_independent() -> dict:
     )
 
 
-@router.post("/users/{user_id}/revoke-sessions", response_model=RevokeSessionsResponse)
+@router.post(
+    "/users/{user_id}/revoke-sessions",
+    response_model=RevokeSessionsResponse,
+    responses=refusal_responses(
+        {
+            404: "No such person in this workspace.",
+            409: "Only the workspace's owner can end the owner's sessions.",
+        }
+    ),
+)
 async def revoke_user_sessions_endpoint(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -2598,7 +2662,18 @@ async def revoke_user_sessions_endpoint(
     return RevokeSessionsResponse(revoked=len(revoked))
 
 
-@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such person or pending invitation in this workspace.",
+            409: "The caller's own account, a protected account or invitation, the last "
+            "administrator, or a person whose open records or a report being sent hold "
+            "the removal.",
+        }
+    ),
+)
 async def delete_user(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -2608,7 +2683,18 @@ async def delete_user(
     await _delete_one_user(db, user_id, current_user=current_user, org_id=org_id)
 
 
-@router.post("/users/{user_id}/delete-override", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/users/{user_id}/delete-override",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such person or pending invitation in this workspace.",
+            409: "The caller's own account, a protected account or invitation, the last "
+            "administrator, or a record the override may not pass.",
+        }
+    ),
+)
 async def override_user_delete(
     user_id: uuid.UUID,
     body: UserDeleteOverrideRequest,
@@ -2886,7 +2972,17 @@ class BulkDeleteResponse(BaseModel):
     failed: list[BulkDeleteFailure]
 
 
-@router.post("/users/bulk-delete", response_model=BulkDeleteResponse)
+@router.post(
+    "/users/bulk-delete",
+    response_model=BulkDeleteResponse,
+    responses=refusal_responses(
+        {
+            404: "The workspace no longer exists.",
+            409: "The batch names the workspace's owner or a protected invitation, so nobody "
+            "was removed.",
+        }
+    ),
+)
 async def bulk_delete_users(
     body: BulkDeleteRequest,
     db: AsyncSession = Depends(get_control_db),

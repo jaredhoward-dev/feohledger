@@ -470,7 +470,12 @@ async def update_gl_account(
 
 @router.post(
     "/sync-erp",
-    responses=refusal_responses({400: "No ERP is configured, or its adapter is not supported."}),
+    responses=refusal_responses(
+        {
+            400: "No ERP is configured, or its adapter is not supported.",
+            409: "The ERP has lost its connection.",
+        }
+    ),
 )
 async def sync_gl_accounts_from_erp(
     db: AsyncSession = Depends(get_tenant_db),

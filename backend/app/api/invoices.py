@@ -824,7 +824,11 @@ VENDOR_SUGGESTION_LIMIT = 8
 
 
 # Literal path, so registered before `/{invoice_id}` (see below).
-@router.get("/vendor-suggestions", response_model=list[VendorSuggestionResponse])
+@router.get(
+    "/vendor-suggestions",
+    response_model=list[VendorSuggestionResponse],
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def list_vendor_suggestions(
     search: str = Query("", max_length=255),
     invoice_id: uuid.UUID | None = None,
@@ -883,7 +887,11 @@ async def list_vendor_suggestions(
 # Registered BEFORE the parametric `/{invoice_id}` route — FastAPI matches in
 # declaration order and the literal segment would otherwise be parsed as a UUID
 # and 422. Same reason `/counts` sits above it.
-@router.get("/assignable-reviewers", response_model=list[AssignableReviewerResponse])
+@router.get(
+    "/assignable-reviewers",
+    response_model=list[AssignableReviewerResponse],
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def list_assignable_reviewers(
     invoice_id: uuid.UUID | None = None,
     control_db: AsyncSession = Depends(get_control_db),
@@ -947,7 +955,11 @@ async def list_assignable_reviewers(
     ]
 
 
-@router.get("/{invoice_id}", response_model=InvoiceResponse)
+@router.get(
+    "/{invoice_id}",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -973,7 +985,7 @@ async def get_invoice(
     return response
 
 
-@router.get("/{invoice_id}/priors")
+@router.get("/{invoice_id}/priors", responses=refusal_responses({404: "No such invoice."}))
 async def get_invoice_priors(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1025,7 +1037,11 @@ async def _load_invoice_for_summary(db: AsyncSession, invoice_id: uuid.UUID) -> 
     return invoice
 
 
-@router.get("/{invoice_id}/summary", response_model=AuditSummaryResponse)
+@router.get(
+    "/{invoice_id}/summary",
+    response_model=AuditSummaryResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_invoice_summary(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1049,7 +1065,11 @@ async def get_invoice_summary(
     )
 
 
-@router.post("/{invoice_id}/summary/regenerate", response_model=AuditSummaryResponse)
+@router.post(
+    "/{invoice_id}/summary/regenerate",
+    response_model=AuditSummaryResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def regenerate_invoice_summary(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1077,7 +1097,12 @@ def _buyer_identity_from_org(org: Organization, entity_name: str | None = None):
     return buyer_identity_from_company(entity_name or org.name, org.settings)
 
 
-@router.get("/{invoice_id}/einvoice")
+@router.get(
+    "/{invoice_id}/einvoice",
+    responses=refusal_responses(
+        {400: "The e-invoice format is not supported.", 404: "No such invoice."}
+    ),
+)
 async def export_einvoice(
     invoice_id: uuid.UUID,
     format: str = "ubl",
@@ -1207,7 +1232,16 @@ class PeppolSendResponse(BaseModel):
     already_sent: bool  # True when the idempotency short-circuit hit
 
 
-@router.post("/{invoice_id}/peppol-send", response_model=PeppolSendResponse)
+@router.post(
+    "/{invoice_id}/peppol-send",
+    response_model=PeppolSendResponse,
+    responses=refusal_responses(
+        {
+            400: "The invoice cannot be sent: a participant id is missing or not valid.",
+            404: "No such invoice.",
+        }
+    ),
+)
 async def peppol_send(
     invoice_id: uuid.UUID,
     body: PeppolSendRequest,
@@ -1379,7 +1413,11 @@ class PeppolTransmissionListResponse(BaseModel):
     transmissions: list[PeppolTransmissionSummary]
 
 
-@router.get("/{invoice_id}/peppol-transmissions", response_model=PeppolTransmissionListResponse)
+@router.get(
+    "/{invoice_id}/peppol-transmissions",
+    response_model=PeppolTransmissionListResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def list_peppol_transmissions(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1445,7 +1483,7 @@ async def list_peppol_transmissions(
     )
 
 
-@router.get("/{invoice_id}/line-items")
+@router.get("/{invoice_id}/line-items", responses=refusal_responses({404: "No such invoice."}))
 async def get_invoice_line_items(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1551,8 +1589,9 @@ def _canonical_lines(rows) -> list[tuple[str, ...]]:
     "/{invoice_id}/line-items",
     responses=refusal_responses(
         {
+            404: "No such invoice.",
             409: "The invoice's lines cannot be changed as it stands, or an AI read is "
-            "under way that would replace them (`invoice_still_extracting`)."
+            "under way that would replace them (`invoice_still_extracting`).",
         }
     ),
 )
@@ -1923,7 +1962,16 @@ def _refuse_locked_document(invoice: Invoice) -> None:
 
 
 @router.post(
-    "/{invoice_id}/file", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED
+    "/{invoice_id}/file",
+    response_model=InvoiceResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The file was refused (type, size or content).",
+            404: "No such invoice.",
+            409: "The invoice already has a file, or its document is locked.",
+        }
+    ),
 )
 async def attach_invoice_file(
     invoice_id: uuid.UUID,
@@ -1993,7 +2041,18 @@ async def attach_invoice_file(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.put("/{invoice_id}/file", response_model=InvoiceResponse, status_code=status.HTTP_200_OK)
+@router.put(
+    "/{invoice_id}/file",
+    response_model=InvoiceResponse,
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "The file was refused (type, size or content).",
+            404: "No such invoice, or it has no file to replace.",
+            409: "The invoice's document is locked.",
+        }
+    ),
+)
 async def replace_invoice_file(
     invoice_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -2069,7 +2128,14 @@ async def replace_invoice_file(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.delete("/{invoice_id}/file", response_model=InvoiceResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/{invoice_id}/file",
+    response_model=InvoiceResponse,
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {404: "No such invoice, or it has no file.", 409: "The invoice's document is locked."}
+    ),
+)
 async def delete_invoice_file(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2169,9 +2235,10 @@ async def refuse_places_beyond_currency(
     response_model=InvoiceResponse,
     responses=refusal_responses(
         {
+            404: "No such invoice.",
             409: "The invoice cannot be edited as it stands, it changed since it was loaded, "
             "or an AI read is under way that would replace the edit "
-            "(`invoice_still_extracting`)."
+            "(`invoice_still_extracting`).",
         }
     ),
 )
@@ -2520,7 +2587,17 @@ async def _set_contract_link_locked(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/route-intercompany", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/route-intercompany",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            400: "The counterparty is not a valid id, or is the invoice's own entity.",
+            404: "No such invoice or counterparty entity.",
+            409: "The invoice has already been routed inter-company.",
+        }
+    ),
+)
 async def route_intercompany(
     invoice_id: uuid.UUID,
     body: RouteIntercompanyRequest,
@@ -2789,7 +2866,11 @@ async def get_invoice_chat_file(
     )
 
 
-@router.get("/{invoice_id}/chat", response_model=ChatThreadResponse)
+@router.get(
+    "/{invoice_id}/chat",
+    response_model=ChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_invoice_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2906,6 +2987,12 @@ async def _post_ap_chat_message(
     "/{invoice_id}/chat",
     response_model=ChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "Unknown message template, or a mentioned id that is not valid.",
+            404: "No such invoice.",
+        }
+    ),
 )
 async def post_invoice_chat(
     invoice_id: uuid.UUID,
@@ -2937,6 +3024,12 @@ async def post_invoice_chat(
     "/{invoice_id}/chat/attachments",
     response_model=ChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The file was refused (type, size or content), or the message is not valid.",
+            404: "No such invoice.",
+        }
+    ),
 )
 async def post_invoice_chat_attachment(
     invoice_id: uuid.UUID,
@@ -2983,7 +3076,11 @@ async def post_invoice_chat_attachment(
     )
 
 
-@router.post("/{invoice_id}/chat/resolve", response_model=ChatThreadResponse)
+@router.post(
+    "/{invoice_id}/chat/resolve",
+    response_model=ChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice, or it has no chat."}),
+)
 async def resolve_invoice_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3013,7 +3110,11 @@ async def resolve_invoice_chat(
     return await _chat_thread_response(db, invoice)
 
 
-@router.post("/{invoice_id}/chat/reopen", response_model=ChatThreadResponse)
+@router.post(
+    "/{invoice_id}/chat/reopen",
+    response_model=ChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice, or it has no chat."}),
+)
 async def reopen_invoice_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3209,7 +3310,17 @@ async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dic
     return refusals
 
 
-@router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{invoice_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's status, or what is recorded against it, does not allow "
+            "deleting it.",
+        }
+    ),
+)
 async def delete_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3421,7 +3532,11 @@ def _invoice_to_export_dict(inv: Invoice) -> dict:
     }
 
 
-@router.post("/import-csv", status_code=status.HTTP_200_OK)
+@router.post(
+    "/import-csv",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({400: "The file is not UTF-8 encoded."}),
+)
 async def import_invoices_from_csv(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -4072,7 +4187,7 @@ async def _partial_approval(db: AsyncSession, inv: Invoice) -> BulkStatusPartial
     )
 
 
-@router.post("/bulk/export")
+@router.post("/bulk/export", responses=refusal_responses({404: "None of the invoices exist."}))
 async def bulk_export(
     body: BulkExportRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -4127,7 +4242,12 @@ async def bulk_export(
         return rows
 
 
-@router.post("/bulk-recode-gl")
+@router.post(
+    "/bulk-recode-gl",
+    responses=refusal_responses(
+        {400: "`vendor_id` is not a valid id, or `from_date` is after `to_date`."}
+    ),
+)
 async def bulk_recode_gl_endpoint(
     body: BulkRecodeGLRequest,
     db: AsyncSession = Depends(get_tenant_db),

@@ -872,7 +872,12 @@ async def list_syncs(
     return {"items": [sync_dict(r) for r in rows]}
 
 
-@router.post("/syncs/{sync_id}/retry")
+@router.post(
+    "/syncs/{sync_id}/retry",
+    responses=refusal_responses(
+        {404: "No such inventory sync.", 409: "The sync is not one that can be retried."}
+    ),
+)
 async def retry_sync(
     sync_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

@@ -4748,7 +4748,17 @@ async def precheck_payment_run(
     return {"items": results}
 
 
-@router.post("/runs", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/runs",
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "An invoice named does not exist.",
+            409: "An invoice is not approved, is held by an open exception, already has a live"
+            " payment, or is being changed by another request.",
+        }
+    ),
+)
 async def create_payment_run(
     body: CreatePaymentRunRequest,
     db: AsyncSession = Depends(get_tenant_db),

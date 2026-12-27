@@ -157,7 +157,12 @@ async def email_change_status(
     "",
     response_model=EmailChangePending,
     status_code=status.HTTP_202_ACCEPTED,
-    responses=refusal_responses({409: "The address cannot be changed now; the code says why."}),
+    responses=refusal_responses(
+        {
+            400: "The password or second factor did not verify.",
+            409: "The address cannot be changed now; the code says why.",
+        }
+    ),
 )
 async def request_email_change(
     body: EmailChangeRequestBody,
