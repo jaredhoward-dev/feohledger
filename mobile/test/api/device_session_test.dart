@@ -66,7 +66,7 @@ void main() {
     // The server accepts only the traded token.
     onRequest = (req) async =>
         req.headers['Authorization'] == 'Bearer ${tokenAt(t0 + day)}'
-        ? json({'ok': true})
+        ? json({'ok': true, 'items': const <Object>[]})
         : json({'detail': 'Token expired'}, 401);
     ApiClient().debugConfigure(
       client: MockClient((req) {
