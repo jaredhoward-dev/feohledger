@@ -145,6 +145,10 @@ class ResetUserPasswordResponse(AdminUserResponse):
     # committed — the user's existing sessions may still be live, and the admin
     # should run the standalone force-logout.
     sessions_revoked: bool | None = True
+    # Whether this request mailed anything. False: a client owner's invitation
+    # went within the last hour and is left to be used; the expiry above is
+    # that link's (decisions §986).
+    sent: bool = True
 
 
 class UpdateUserRequest(BaseModel):

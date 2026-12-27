@@ -57,6 +57,7 @@ from app.api.deps import (
     require_roles,
     require_still_in_force,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.organization import _resolve_brand
 from app.api.refusals import EMAIL_CHECK_THROTTLED_DETAIL, coded_refusal
 from app.api.set_password_links import (
@@ -1125,35 +1126,9 @@ PARTNER_OWNER_ALREADY_JOINED = "partner_owner_already_joined"
 PARTNER_OWNER_ALREADY_JOINED_MSG = "This workspace's owner has already joined."
 
 
-#: How long a client owner's link (a new owner's set-password link, or an
-#: existing account's owner invitation) is left alone after it is sent: a
-#: re-send inside this window mails nothing and ends nothing, so the newest
-#: link always has this long to be used (decisions §897, §918).
-OWNER_LINK_FRESH_WINDOW = timedelta(hours=1)
-
 #: Requests an hour per child the re-send route answers at all, held ones
 #: included; the 5 an hour applies to the ones that mail (decisions §897).
 OWNER_RESEND_REQUESTS_PER_HOUR = 30
-
-
-def _in_fresh_window(sent_at: datetime) -> bool:
-    now = datetime.now(UTC)
-    return now - OWNER_LINK_FRESH_WINDOW < sent_at <= now
-
-
-def _owner_invitation_still_fresh(invitation: MembershipInvitation, account: User) -> bool:
-    """Whether the mail with this pending owner invitation's current link went
-    inside the fresh window and the link still works for ``account``. No
-    recorded mail (it failed, or predates the record) holds nothing back; nor
-    does a link nobody could use now: expired, deactivated by the workspace,
-    or sent to an account that no longer has the address (decisions §918)."""
-    return (
-        invitation.mail_sent_at is not None
-        and invitation.is_active
-        and invitation.expires_at > datetime.now(UTC)
-        and invitation.invited_user_id in (None, account.id)
-        and _in_fresh_window(invitation.mail_sent_at)
-    )
 
 
 def _owner_link_still_fresh(invite_expires_at: datetime | None) -> bool:
@@ -1167,7 +1142,14 @@ def _owner_link_still_fresh(invite_expires_at: datetime | None) -> bool:
     from app.services import password_reset
 
     sent_at = invite_expires_at - timedelta(seconds=password_reset.set_password_link_ttl_seconds())
-    return _in_fresh_window(sent_at)
+    return membership_invitations.in_fresh_window(sent_at)
+
+
+def _invitation_needs_replacing() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=membership_invitations.needs_replacing_detail(),
+    )
 
 
 def _owner_already_joined() -> HTTPException:
@@ -1211,7 +1193,17 @@ class OwnerInvitationResent(BaseModel):
     sent: bool = True
 
 
-@router.post("/children/{child_id}/owner-invitation/resend", response_model=OwnerInvitationResent)
+@router.post(
+    "/children/{child_id}/owner-invitation/resend",
+    response_model=OwnerInvitationResent,
+    responses=refusal_responses(
+        {
+            404: "No such child workspace.",
+            409: "The owner has already joined, or the address named for them can no "
+            "longer accept the invitation.",
+        }
+    ),
+)
 async def resend_child_owner_invitation(
     child_id: uuid.UUID,
     request: Request,
@@ -1234,15 +1226,18 @@ async def resend_child_owner_invitation(
       in. No link is minted and none is voided, and the answer is the same.
 
     For all three, a re-send within an hour of the last mail
-    (``OWNER_LINK_FRESH_WINDOW``, read from the invitation's ``mail_sent_at``
-    or the membership's ``invite_expires_at``) sends nothing and ends nothing: it answers
+    (``membership_invitations.OWNER_LINK_FRESH_WINDOW``, read from the
+    invitation's ``mail_sent_at`` or the membership's ``invite_expires_at``)
+    sends nothing and ends nothing: it answers
     ``sent: false`` with the expiry of the link already out, so repeated
     re-sends cannot keep ending a link before its owner uses it. Both trails
     still name who asked (``*.invitation_resend_held``, decisions §897, §918).
 
     Partner admins only, for the partner's own children; budgeted per child
     (5 mails an hour; a held re-send does not spend one).
-    ``409 partner_owner_already_joined`` when there is nothing to re-send."""
+    ``409 partner_owner_already_joined`` when there is nothing to re-send;
+    ``409 invitation_needs_replacing`` when the account the handover names has
+    left that address (decisions §986)."""
     from app.models.membership import Membership
     from app.services import password_reset
 
@@ -1287,13 +1282,6 @@ async def resend_child_owner_invitation(
         if child.owner_handover_email != email:
             # Accepted, or ended by the workspace, while this waited.
             raise _owner_already_joined()
-        if account is None:
-            # No account uses the address any more (renamed or erased): an
-            # invitation could never be accepted. The workspace's own admins,
-            # or an ownership claim, are the way on.
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="No account uses that address."
-            )
         invitation = (
             await db.execute(
                 select(MembershipInvitation)
@@ -1310,9 +1298,19 @@ async def resend_child_owner_invitation(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
+        if invitation is not None:
+            account = await membership_invitations.recipient(db, invitation)
+        if account is None:
+            # Nobody could accept it: the account it was sent to has another
+            # address now, or none uses this one. An account that has taken
+            # the address since is not sent somebody else's ownership. The
+            # workspace's own admins, or an ownership claim, are the way on.
+            raise _invitation_needs_replacing()
         # Decided under the workspace's row lock, so of two re-sends at once
         # the second reads the first one's mail and is held (decisions §918).
-        held = invitation is not None and _owner_invitation_still_fresh(invitation, account)
+        held = invitation is not None and membership_invitations.owner_resend_held(
+            invitation, child
+        )
         if not held:
             await spend_mail_budget()
         if held:
@@ -2309,7 +2307,16 @@ async def list_partner_invitations(
     return [await _partner_invitation_out(db, inv, name) for inv, name in rows]
 
 
-@router.post("/invitations/{invitation_id}/resend", response_model=PartnerInvitation)
+@router.post(
+    "/invitations/{invitation_id}/resend",
+    response_model=PartnerInvitation,
+    responses=refusal_responses(
+        {
+            404: "No such pending invitation of this partner.",
+            409: "The invitation can no longer be accepted; the person needs a new one.",
+        }
+    ),
+)
 async def resend_partner_invitation(
     invitation_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -2317,11 +2324,15 @@ async def resend_partner_invitation(
     db: AsyncSession = Depends(get_control_db),
 ) -> PartnerInvitation:
     """A fresh link (and expiry) for one of the partner's pending
-    invitations; the old link stops working. Grants are unchanged."""
+    invitations; the old link stops working. Grants are unchanged.
+    ``409 invitation_needs_replacing``, with nothing sent or changed, when the
+    person no longer has the address it names (decisions §986)."""
     invitation, child_name = await _resolve_partner_invitation(db, org.id, invitation_id)
-    account = await db.get(User, invitation.invited_user_id) if invitation.invited_user_id else None
+    account = await membership_invitations.recipient(db, invitation)
+    if account is None:
+        raise _invitation_needs_replacing()
     child = await db.get(Organization, invitation.organization_id)
-    if account is None or child is None:
+    if child is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
     require_link_base(child.slug, child.settings)
     token = await membership_invitations.reissue(db, invitation)

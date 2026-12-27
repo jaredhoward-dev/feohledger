@@ -608,6 +608,7 @@ export const messages = {
 	'refusal.adminAlreadyIndependent': "Esta persona ya cuenta como administrador propio del espacio de trabajo.",
 	'refusal.configReconfirmRequiresIndependent': "Solo el propietario del espacio de trabajo o uno de sus propios administradores puede volver a confirmar este ajuste.",
 	'refusal.partnerOwnerAlreadyJoined': "El propietario de este espacio de trabajo ya se unió, así que no hay enlace que enviar.",
+	'refusal.invitationNeedsReplacing': "Esta invitación ya no se puede aceptar, así que no se envió nada. Confirma la dirección con la persona: necesita una invitación nueva.",
 	'refusal.partnerOwnerNotNameable': "Solo se puede asignar un propietario aquí a un espacio de trabajo de cliente que su firma creó, sin propietario y sin una invitación de propietario pendiente.",
 	'refusal.workspaceOwnerAccountProtected': "Solo el propietario del espacio de trabajo puede cambiar su propio correo, restablecer su contraseña o cerrar sus sesiones.",
 	'refusal.workspaceOwnerConfirmed': "Ya confirmó que este espacio de trabajo es suyo.",

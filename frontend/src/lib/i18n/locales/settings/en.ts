@@ -883,6 +883,7 @@ export const enSettings = {
 	'admin.users.modal.reset.hint':
 		'We emailed {email} a link to choose a new password. Their old password no longer works. The link works once and expires {expires}.',
 	'admin.users.toast.resetFailed': 'Failed to reset password',
+	'admin.users.toast.resendHeld': "{email} was sent a link in the last hour. It works until {date}; nothing new was sent.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Password reset, but the user’s existing sessions could not be ended. Reset the password again to retry.',
 	'admin.users.modal.edit.saving': 'Saving...',
 	'admin.users.modal.edit.save': 'Save Changes',

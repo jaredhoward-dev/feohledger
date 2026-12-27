@@ -866,6 +866,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Enviamos a {email} un enlace para elegir una nueva contraseña. Su contraseña anterior ya no funciona. El enlace funciona una sola vez y caduca el {expires}.',
 	'admin.users.toast.resetFailed': 'No se pudo restablecer la contraseña',
+	'admin.users.toast.resendHeld': "{email} recibió un enlace en la última hora. Funciona hasta el {date}; no se envió nada nuevo.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Contraseña restablecida, pero no se pudieron cerrar las sesiones existentes del usuario. Restablezca la contraseña de nuevo para reintentarlo.',
 	'admin.users.modal.edit.saving': 'Guardando...',
 	'admin.users.modal.edit.save': 'Guardar cambios',

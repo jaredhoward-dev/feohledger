@@ -1818,6 +1818,102 @@ async def test_the_workspaces_own_resend_of_the_owner_invitation_is_a_mail_too(r
         await _drop_child(realdb, slug)
 
 
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_interim_admin_cannot_keep_replacing_the_owner_invitation(realdb, monkeypatch):
+    """The partner's staffer is the client's interim admin while the handover
+    waits. Its Users page leaves the owner's link alone for the same hour the
+    partner's page does, and the client's trail names who asked (decisions
+    §986)."""
+    from datetime import UTC, datetime, timedelta
+
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"hi{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+            await _set_owner_invitation(
+                realdb, child.id, mail_sent_at=datetime.now(UTC) - timedelta(minutes=59)
+            )
+            before = await _owner_invitation(realdb, child.id)
+            sent.clear()
+            staffer = realdb.info("a").users["admin"]
+            token = create_access_token(staffer, child.id, await _mid(realdb, staffer, child.id))
+
+            async def press():
+                async with _token_client(realdb, "a", token) as c:
+                    r = await c.post(
+                        f"/api/admin/users/{before.id}/reset-password",
+                        headers={"X-Tenant-Slug": slug},
+                    )
+                assert r.status_code == 200, r.text
+                return r.json()
+
+            held = await press()
+            assert held["sent"] is False and held["sessions_revoked"] is None
+            assert datetime.fromisoformat(held["set_password_link_expires_at"]) == before.expires_at
+            assert sent == []
+            after = await _owner_invitation(realdb, child.id)
+            assert (after.id, after.token_hash, after.expires_at, after.mail_sent_at) == (
+                before.id,
+                before.token_hash,
+                before.expires_at,
+                before.mail_sent_at,
+            )
+            row = await _last_audit_in(realdb, child.db_name, "user.invitation_resend_held")
+            assert row is not None and row.actor_id == staffer and row.entity_id == before.id
+            assert row.details["delivery"] == "none"
+            assert await _last_audit_in(realdb, child.db_name, "user.invitation_resent") is None
+
+            # Past the hour it is replaced, and that mail starts a new hour.
+            await _set_owner_invitation(
+                realdb, child.id, mail_sent_at=datetime.now(UTC) - timedelta(minutes=61)
+            )
+            assert (await press())["sent"] is True
+            assert (await press())["sent"] is False
+            (newest,) = sent
+            assert (await _accept_in_b_admin(realdb, mail)).status_code == 410
+            assert (await _accept_in_b_admin(realdb, newest)).status_code == 200
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_owner_resend_is_refused_when_its_account_left_the_address(realdb, monkeypatch):
+    """The account the owner invitation was sent to is no longer the one with
+    the address: whoever has it now is not mailed somebody else's ownership,
+    and nothing is replaced (decisions §986)."""
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"hn{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            await _set_owner_invitation(
+                realdb,
+                child.id,
+                invited_user_id=realdb.info("b").users["ap_clerk"],
+                mail_sent_at=None,
+            )
+            before = await _owner_invitation(realdb, child.id)
+            sent.clear()
+            r = await _resend_owner(realdb, child.id)
+            assert (r.status_code, _code(r)) == (409, "invitation_needs_replacing"), r.text
+            assert sent == []
+            after = await _owner_invitation(realdb, child.id)
+            assert (after.token_hash, after.expires_at) == (before.token_hash, before.expires_at)
+            assert await _last_audit_in(realdb, child.db_name, "user.invitation_resent") is None
+    finally:
+        await _drop_child(realdb, slug)
+
+
 @pytest.mark.usefixtures("cleanup", "links", "session_redis", "owners")
 async def test_naming_an_owner_with_an_account_starts_the_hour(realdb, monkeypatch):
     sent = capture_outbox(monkeypatch)

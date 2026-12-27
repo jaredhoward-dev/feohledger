@@ -866,6 +866,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Enviamos para {email} um link para escolher uma nova senha. A senha anterior não funciona mais. O link funciona uma única vez e expira em {expires}.',
 	'admin.users.toast.resetFailed': 'Falha ao redefinir a senha',
+	'admin.users.toast.resendHeld': "{email} recebeu um link na última hora. Ele vale até {date}; nada novo foi enviado.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Senha redefinida, mas não foi possível encerrar as sessões existentes do usuário. Redefina a senha novamente para tentar de novo.',
 	'admin.users.modal.edit.saving': 'Salvando...',
 	'admin.users.modal.edit.save': 'Salvar alterações',

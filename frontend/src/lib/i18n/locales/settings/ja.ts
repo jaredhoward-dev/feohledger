@@ -856,6 +856,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'{email} に新しいパスワードを選ぶためのリンクを送信しました。以前のパスワードは使用できなくなりました。リンクは一度だけ使用でき、{expires} に期限切れになります。',
 	'admin.users.toast.resetFailed': 'パスワードのリセットに失敗しました',
+	'admin.users.toast.resendHeld': "{email} には 1 時間以内にリンクを送信済みです。{date} まで有効です。新しいリンクは送信していません。",
 	'admin.users.toast.resetSessionsNotRevoked': 'パスワードはリセットされましたが、ユーザーの既存のセッションを終了できませんでした。もう一度パスワードをリセットして再試行してください。',
 	'admin.users.modal.edit.saving': '保存中...',
 	'admin.users.modal.edit.save': '変更を保存',
