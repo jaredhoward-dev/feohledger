@@ -62,7 +62,7 @@ from app.models.organization import Organization
 from app.models.procurement import GoodsReceipt, PurchaseOrder
 from app.models.quality_inspection import INSPECTION_SOURCE_QMS, QualityInspection
 from app.schemas.inspection import VALID_RESULTS
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 from app.services.provider_credentials import adapter_config
 from app.services.qms_adapters import UnknownQmsProviderError, get_qms_adapter
 from app.services.qms_adapters.base import QMSInspectionRecord
@@ -341,6 +341,7 @@ async def sync_tenant_inspections(
     updated = 0
     unchanged = 0
     skipped = 0
+    events: list[AuditEvent] = []
     for rec in records:
         result = normalize_disposition(rec.result)
         if result is None:
@@ -427,28 +428,32 @@ async def sync_tenant_inspections(
             change = "updated"
             row_id = existing.id
 
-        await db.flush()  # the update path's changes, before the audit row
+        await db.flush()  # the update path's changes, before the audit rows are sent
 
         # PII-free audit details — the inspection number + resolution outcome
         # only. Inspector identity and quantities are never surfaced as audit
         # values.
-        await dispatch_audit(
-            db,
-            correlation_id=uuid.uuid4(),
-            organization_id=org_id,
-            actor_id=actor_id,
-            action="quality_inspection.synced",
-            entity_type="quality_inspection",
-            entity_id=row_id,
-            details={
-                "inspection_number": rec.inspection_number,
-                "result": result,
-                "change": change,
-                "po_resolved": po_id is not None,
-                "gr_resolved": gr_id is not None,
-                "provider": adapter.provider_name,
-            },
+        events.append(
+            AuditEvent(
+                correlation_id=uuid.uuid4(),
+                actor_id=actor_id,
+                action="quality_inspection.synced",
+                entity_type="quality_inspection",
+                entity_id=row_id,
+                details={
+                    "inspection_number": rec.inspection_number,
+                    "result": result,
+                    "change": change,
+                    "po_resolved": po_id is not None,
+                    "gr_resolved": gr_id is not None,
+                    "provider": adapter.provider_name,
+                },
+            )
         )
+
+    # One send for the pull, ahead of the rematch, whose own rows follow the
+    # inspections' (decisions §1009). A pull that raises above has sent nothing.
+    await dispatch_audit_batch(db, organization_id=org_id, events=events)
 
     # Best-effort: re-run matching for invoices touched by the synced
     # inspections so a fresh quality outcome re-gates the 4-way match. A
