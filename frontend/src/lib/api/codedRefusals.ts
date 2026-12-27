@@ -1180,6 +1180,12 @@ const BUILDERS: Record<string, Builder> = {
 	credit_memo_entity_mismatch: fixed('refusal.creditMemoEntityMismatch'),
 	credit_memo_currency_mismatch: fixed('refusal.creditMemoCurrencyMismatch'),
 	credit_memo_invoice_currency_unknown: fixed('refusal.creditMemoInvoiceCurrencyUnknown'),
+	credit_memo_payment_released: fixed('refusal.creditMemoPaymentReleased'),
+	credit_memo_live_card: fixed('refusal.creditMemoLiveCard'),
+	credit_memo_duplicate_number: (p, t) => {
+		const number = str(p, 'memo_number');
+		return number === null ? null : t('refusal.creditMemoDuplicateNumber', { number });
+	},
 	// `api/discounts.py` — an invoice-scoped offer on an invoice in no stated currency.
 	discount_offer_invoice_currency_unknown: fixed('refusal.discountOfferInvoiceCurrencyUnknown'),
 	// `api/discounts.py::create_offer` — an invoice-scoped offer in another

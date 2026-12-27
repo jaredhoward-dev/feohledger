@@ -403,7 +403,7 @@ See [`access-reviews.md`](access-reviews.md).
 | Method | Path                          | Roles | Description |
 |--------|-------------------------------|-------|-------------|
 | `GET`  | `/api/gl-accounts`            | * | List Chart of Accounts (filterable, `active_only=true` default) |
-| `POST` | `/api/gl-accounts`            | admin/manager | Create a GL account |
+| `POST` | `/api/gl-accounts`            | admin/manager | Create a GL account. `code`, `name` and `parent_code` are trimmed; a blank code or name, or a parent that is the account itself or below it, is a 422 |
 | `PATCH`| `/api/gl-accounts/{id}`       | admin/manager | Correct (`name` / `account_type` / `parent_code`) or retire (`is_active`) an account. `code` + `entity_id` are immutable; there is no DELETE — see `api-surface.md` |
 | `POST` | `/api/gl-accounts/sync-erp`   | admin/manager | Pull Chart of Accounts from ERP |
 
@@ -527,9 +527,9 @@ Every refusal is a coded `detail = {code, message, params}`. Full rules:
 | `GET`  | `/api/credit-memos/counts`        | admin, ap_manager, ap_clerk, cfo | Per-status tallies for the filter chips: `{total, by_status: {open, applied, void}}`, over the list's own population filters (entity scope + `?search=`), never `status` |
 | `GET`  | `/api/credit-memos/eligible-invoices` | admin, ap_manager | The invoices a NEW memo can be linked to at creation: `?vendor_id=` (required, entity-scoped like create — 404 otherwise), optional `?amount=` (validated like a memo amount; one with a third decimal lists only invoices in a three-decimal currency, decisions §824), `?search=`, paged — see § Eligible invoices |
 | `GET`  | `/api/credit-memos/{id}/eligible-invoices` | admin, ap_manager | The invoices `/apply` will accept for this memo — its terms read off the row; same opaque 404 as every by-id route, the apply's own 409 for a memo that is not `open` — see § Eligible invoices |
-| `POST` | `/api/credit-memos`                | admin, ap_manager | Create a credit memo. With no `invoice_id` it lands `open`; with one it is applied on the spot and runs the same guards as `/apply`. Optional `discount_offer_id` (with `invoice_id`) records the memo as that accepted early-payment discount — see § A memo that takes a discount |
+| `POST` | `/api/credit-memos`                | admin, ap_manager | Create a credit memo. With no `invoice_id` it lands `open`; with one it is applied on the spot and runs the same guards as `/apply`. 409 `credit_memo_duplicate_number` (`memo_number`) when the vendor's same credit is already recorded — see § One credit, recorded once. Optional `discount_offer_id` (with `invoice_id`) records the memo as that accepted early-payment discount — see § A memo that takes a discount |
 | `PATCH` | `/api/credit-memos/{id}`          | admin, ap_manager | Correct an `open`, never-applied memo — see § Editing a memo. 409 on anything else |
-| `POST` | `/api/credit-memos/{id}/apply`     | admin, ap_manager | Apply an `open` credit memo against a payable. Every refusal (here and on a linked create) is a coded `409` `detail = {code, message, params}`: `credit_memo_invoice_settled` (`status`), `credit_memo_vendor_unresolved`, `credit_memo_vendor_mismatch`, `credit_memo_entity_mismatch`, `credit_memo_currency_mismatch`, `credit_memo_invoice_currency_unknown` (the invoice records no usable currency), `credit_memo_not_applicable` (`status`), `credit_memo_exceeds_balance` (`remaining` as an exact string, `currency`); an edit's refusal is `credit_memo_not_editable` (`status`) |
+| `POST` | `/api/credit-memos/{id}/apply`     | admin, ap_manager | Apply an `open` credit memo against a payable. Every refusal (here and on a linked create) is a coded `409` `detail = {code, message, params}`: `credit_memo_invoice_settled` (`status`), `credit_memo_vendor_unresolved`, `credit_memo_vendor_mismatch`, `credit_memo_entity_mismatch`, `credit_memo_currency_mismatch`, `credit_memo_invoice_currency_unknown` (the invoice records no usable currency), `credit_memo_payment_released` (its payment was already sent), `credit_memo_live_card` (a virtual card is out for it), `credit_memo_not_applicable` (`status`), `credit_memo_exceeds_balance` (`remaining` as an exact string, `currency`); an edit's refusal is `credit_memo_not_editable` (`status`) |
 | `POST` | `/api/credit-memos/{id}/void`      | admin, ap_manager | Void an `open` memo (409 once `applied` — applied memos are immutable for audit — and 409 on an already-`void` memo, so a retried void never writes a second `credit_memo.voided` row) |
 
 ### Search, sort and the chip counts
@@ -621,6 +621,21 @@ the memo itself — see § Editing a memo) and then enforce, in order, five 409s
 4. **No over-application** — the sum of `applied` memos on an invoice may never
    exceed the invoice amount (a credit past the balance would mint a negative
    payable).
+5. **The money must still be here** (`_assert_money_not_released`, decisions
+   §1026) — a credit only works by being netted when a payment is built or
+   dispatched. An invoice with a live payment that was already sent (at the
+   processor, settled, in a NACHA file handed to the bank, or stamped by a
+   dispatch that crashed) is 409 `credit_memo_payment_released`; one with a card
+   that is not cancelled is 409 `credit_memo_live_card`, since the card stays
+   spendable to its limit. A staged or compliance-held payment does not refuse:
+   dispatch fails it as `net_amount_changed` and a fresh run pays net (§202).
+   Voiding the payment or cancelling the card makes the invoice creditable again.
+
+**One credit, recorded once.** Create, and an edit that changes the vendor,
+number, amount or currency, refuse a memo that repeats another memo's four (the
+number case-insensitively) while that one is not void: 409
+`credit_memo_duplicate_number` (decisions §1026). A credit note spread over two
+invoices is two memos with different amounts, or with their own numbers.
 
 **The guards keep holding after the apply.** An applied memo can never be
 undone, but the invoice under it stays editable until approval. So
@@ -645,10 +660,10 @@ and currency pairing as well. An invoice that fails it is refused as
 `GET /api/credit-memos/eligible-invoices?vendor_id=` (behind the create dialog's
 optional link) return the invoices the matching application path will accept —
 the same set, not an approximation of it (`docs/decisions.md` §202). One builder,
-`_eligible_invoices_query`, is the SQL form of the five guards above, clause by
+`_eligible_invoices_query`, is the SQL form of the guards above, clause by
 clause: the caller's `X-Entity-ID` scope (the application paths look the invoice
 up under it), a status in `CREDITABLE_INVOICE_STATUSES` (never `paid` or
-`done`), `Invoice.vendor_id` equal to the memo's vendor (through the invoice
+`done`), no payment already sent and no live card, `Invoice.vendor_id` equal to the memo's vendor (through the invoice
 list's own `vendor_id` leg, so an unlinked invoice is never offered), the entity
 rule (a NULL on either side admitted), the currency rule (case- and
 space-insensitive; an invoice with no usable currency — NULL, blank or

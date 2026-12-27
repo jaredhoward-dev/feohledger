@@ -231,6 +231,8 @@ describe('codedRefusalText', () => {
 		['credit_memo_vendor_unresolved', 'refusal.creditMemoVendorUnresolved'],
 		['credit_memo_entity_mismatch', 'refusal.creditMemoEntityMismatch'],
 		['credit_memo_currency_mismatch', 'refusal.creditMemoCurrencyMismatch'],
+		['credit_memo_payment_released', 'refusal.creditMemoPaymentReleased'],
+		['credit_memo_live_card', 'refusal.creditMemoLiveCard'],
 		['discount_offer_invoice_currency_unknown', 'refusal.discountOfferInvoiceCurrencyUnknown'],
 		['invoice_currency_has_payments', 'refusal.invoiceCurrencyHasPayments'],
 		['invoice_amounts_have_payments', 'refusal.invoiceAmountsHavePayments'],
@@ -689,6 +691,9 @@ describe('codedRefusalText', () => {
 	});
 
 	it('names a status by its label, and an unknown one verbatim', () => {
+		expect(
+			codedRefusalText('credit_memo_duplicate_number', { memo_number: 'CN-77' }, enT)
+		).toContain('CN-77');
 		expect(codedRefusalText('credit_memo_invoice_settled', { status: 'paid' }, enT)).toContain(
 			`The invoice is ${EN_ALL['invoices.status.paid']}:`
 		);
@@ -1194,6 +1199,7 @@ describe('codedRefusalText', () => {
 			gateParams({ recent_spend: '1.00', aggregate_amount: '2.00' })
 		],
 		['a status that is not a string', 'credit_memo_invoice_settled', { status: 7 }],
+		['a duplicate credit naming no memo', 'credit_memo_duplicate_number', {}],
 		['an empty field list', INVOICE_REQUIRED_FIELDS_MISSING, { fields: [] }],
 		['a balance with a malformed currency', 'credit_memo_exceeds_balance', { remaining: '1.00', currency: 'x' }]
 	])('is null for %s, so the server sentence renders', (_label, code, params) => {
