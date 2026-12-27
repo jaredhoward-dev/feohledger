@@ -2086,6 +2086,15 @@ async def _member_to_invite(
                 "That workspace removed this person itself, so only its admin can add them back.",
             ),
         )
+    # The client waits for this person as its owner, and they have joined the
+    # partner's staff since they were named: a staff invitation would replace
+    # the owner's with other roles and a new link. It is only re-sent, as at
+    # every other door (decisions §1003).
+    if await workspace_owner.handover_waits_for(db, child_id, member.email):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.invitation_protected_detail(),
+        )
     return member
 
 
@@ -2097,7 +2106,8 @@ async def _member_to_invite(
         {
             400: "The second factor did not verify.",
             404: "No such child workspace, or no such member of the partner.",
-            409: "The person is already a member there, or that workspace removed them.",
+            409: "The person is already a member there, that workspace removed them, or it "
+            "waits for them as its owner.",
         }
     ),
 )

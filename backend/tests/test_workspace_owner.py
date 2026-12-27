@@ -2599,3 +2599,88 @@ async def test_a_detached_workspaces_own_admin_may_deactivate_the_owner_invitati
         assert r.status_code == 200, r.text
     async with realdb.control_sessionmaker()() as s:
         assert (await s.get(Organization, a.org_id)).owner_handover_email == address
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_no_partner_route_replaces_the_owner_invitation_with_a_staff_one(realdb, monkeypatch):
+    """The named owner joins the partner's own staff while the client waits.
+    Inviting them as staff would replace the owner's invitation with other
+    roles and a new link inside the hour; it is refused, and so are naming an
+    owner again and provisioning the same client again (decisions §1003)."""
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    slug = f"dp{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+            before = await _owner_invitation(realdb, child.id)
+            await _join(realdb, b.users["admin"], a.org_id)
+            sent.clear()
+            async with realdb.client(key="a", role="admin") as c:
+                members = f"/api/partner/children/{child.id}/members"
+                for names in (["ap_clerk"], ["admin"]):
+                    # Before the second factor `admin` would ask for.
+                    r = await c.post(
+                        members,
+                        json={"user_id": str(b.users["admin"]), "role_names": names},
+                    )
+                    assert (r.status_code, _code(r)) == (
+                        409,
+                        "workspace_owner_invitation_protected",
+                    ), r.text
+                # The owner's invitation is not one the partner's staff list
+                # manages: it is neither listed, re-sent nor withdrawn there.
+                listed = (await c.get("/api/partner/invitations")).json()
+                assert str(before.id) not in {i["id"] for i in listed}
+                own = f"/api/partner/invitations/{before.id}"
+                assert (await c.post(f"{own}/resend")).status_code == 404
+                assert (await c.delete(own)).status_code == 404
+            r = await _name_owner(realdb, child.id, realdb.email("b", "ap_clerk"))
+            assert r.status_code == 409, r.text
+            assert (await _provision_for_existing(realdb, slug)).status_code in (409, 422)
+            # Its own re-send is held for the hour.
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200 and r.json()["sent"] is False, r.text
+            assert sent == []
+            assert _row_state(await _owner_invitation(realdb, child.id)) == _row_state(before)
+            # Another of the partner's staff is invited as before.
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.post(
+                    members, json={"user_id": str(a.users["ap_clerk"]), "role_names": ["ap_clerk"]}
+                )
+                assert r.status_code == 201, r.text
+            assert (await _accept_in_b_admin(realdb, mail)).status_code == 200
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_a_handover_that_starts_during_a_staff_invitation_is_seen(realdb, monkeypatch):
+    """The check runs again once the client's row is locked."""
+    from app.api import partner as partner_api
+    from tests.partner_capability_helpers import granted_partner
+
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    real_hold = partner_api.hold_people
+
+    async def named_meanwhile(db, *ids):
+        await _set_handover(realdb, b.org_id, realdb.email("a", "ap_clerk"))
+        await real_hold(db, *ids)
+
+    async with granted_partner(realdb, "a"), _b_child_of_a(realdb, provisioned=True):
+        monkeypatch.setattr(partner_api, "hold_people", named_meanwhile)
+        try:
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.post(
+                    f"/api/partner/children/{b.org_id}/members",
+                    json={"user_id": str(a.users["ap_clerk"]), "role_names": ["ap_clerk"]},
+                )
+            assert (r.status_code, _code(r)) == (409, "workspace_owner_invitation_protected")
+        finally:
+            await _set_handover(realdb, b.org_id, None)

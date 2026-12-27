@@ -469,7 +469,11 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   deactivated or given other roles before this rule can be activated and given
   **Admin** again. The Users page says it can only be sent again and offers
   nothing else (`owner_invitation_held` on the roster row). SCIM never reaches
-  it: an invitation is not a member. A refusal writes no audit row, as a
+  it: an invitation is not a member. The partner cannot replace it either: if
+  the named owner joins the partner's own staff while the client waits,
+  inviting them into that client as staff
+  (`POST /api/partner/children/{id}/members`) is refused with the same code.
+  A refusal writes no audit row, as a
   refused withdrawal never did.
 * **After a partner detaches the workspace**, its owner or an independent
   admin may do all of these. Withdrawing or re-addressing it ends the
