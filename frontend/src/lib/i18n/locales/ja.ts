@@ -101,6 +101,8 @@ export const messages = {
 
 	// Common buttons / states
 	'common.dueDate.rescheduledFrom': '{date} から変更',
+	'common.fxRates.asOf': '{time} 時点の為替レート',
+	'common.fxRates.stale': '警告: 為替レートが古い可能性があります。{time} 時点のレートです',
 	'common.save': '保存',
 	'common.saving': '保存中…',
 	'common.cancel': 'キャンセル',

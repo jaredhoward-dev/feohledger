@@ -110,6 +110,50 @@ test.describe('/cfo CFO-metrics section (admin)', () => {
 		);
 	});
 
+	test('says how old the rates behind the unrealized FX figures are', async ({ page }) => {
+		const unrealized: CfoAnalytics['unrealized_fx'] = {
+			reporting_currency: 'USD',
+			total_unrealized_gain_loss: '-50.00',
+			by_currency: [
+				{
+					currency: 'EUR',
+					open_original_amount: '1000.00',
+					booked_reporting_amount: '1050.00',
+					current_reporting_amount: '1100.00',
+					unrealized_gain_loss: '-50.00',
+					unconverted_count: 0
+				}
+			],
+			unconverted_count: 0,
+			fx_rates: [
+				{
+					source_currency: 'EUR',
+					target_currency: 'USD',
+					rate: '1.10',
+					as_of: '2026-01-31T12:00:00Z',
+					stale: false
+				}
+			],
+			available: true
+		};
+		await page.route(
+			(url) => url.pathname === '/api/analytics/cfo',
+			async (route) => {
+				const response = await route.fetch();
+				const body = (await response.json()) as CfoAnalytics;
+				await route.fulfill({ response, json: { ...body, unrealized_fx: unrealized } });
+			}
+		);
+		await page.reload();
+		const line = page.getByTestId('cfo-metrics-section').getByTestId('fx-rates-as-of');
+		await expect(line).toContainText('Rates as of Jan 31, 2026');
+		await expect(line).not.toContainText('Warning');
+
+		unrealized.fx_rates[0].stale = true;
+		await page.reload();
+		await expect(line).toContainText('Warning: exchange rates may be out of date');
+	});
+
 	test('re-fetches CFO metrics when the horizon control changes', async ({ page }) => {
 		const section = page.getByTestId('cfo-metrics-section');
 		await expect(section).toBeVisible({ timeout: 10_000 });

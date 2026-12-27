@@ -97,6 +97,8 @@ export const messages = {
 
 	// Common buttons / states
 	'common.dueDate.rescheduledFrom': 'verschoben vom {date}',
+	'common.fxRates.asOf': 'Wechselkurse, Stand: {time}',
+	'common.fxRates.stale': 'Warnung: Die Wechselkurse sind möglicherweise veraltet. Stand: {time}',
 	'common.save': 'Speichern',
 	'common.saving': 'Wird gespeichert …',
 	'common.cancel': 'Abbrechen',

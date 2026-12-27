@@ -7,6 +7,7 @@ import { formatMoney, type MoneyAmount, type MoneyString } from '#lib/utils/mone
 
 import type { BadgeTone } from '#lib/components/ui/badgeTone.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import type { DisplayFxRate } from './fx.ts';
 import { formatPercent } from '#lib/utils/percent.ts';
 
 // --- Run status -----------------------------------------------------------
@@ -260,6 +261,8 @@ export interface CloseReadinessResponse {
 	is_close_ready: boolean;
 	/** Blocking vendors not judged for want of a rate into their run's currency. */
 	unconverted_count: number;
+	/** Every rate the threshold was converted at; empty when none was needed. */
+	fx_rates: DisplayFxRate[];
 }
 
 // --- Pure display helpers -------------------------------------------------

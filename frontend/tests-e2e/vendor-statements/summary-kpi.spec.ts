@@ -96,6 +96,8 @@ test('the reconciliation KPIs are the whole-set rollup, not the loaded page', as
 	await expect(open.locator('.kpi-value')).toHaveText('7');
 	// summed across the whole set (19), not the 1 on the loaded open row
 	await expect(disc.locator('.kpi-value')).toHaveText('19');
+	// Nothing was converted, so nothing is said about rates.
+	await expect(page.getByTestId('fx-rates-as-of')).toHaveCount(0);
 });
 
 test('close readiness says how many lines block it with an amount we could not read', async ({
@@ -140,7 +142,16 @@ test('close readiness says how many lines block it with an amount we could not r
 					materiality_source: 'workspace',
 					blocking_vendors: [blocking(1), blocking(2)],
 					is_close_ready: false,
-					unconverted_count: 1
+					unconverted_count: 1,
+					fx_rates: [
+						{
+							source_currency: 'EUR',
+							target_currency: 'GBP',
+							rate: '0.86',
+							as_of: '2026-01-31T12:00:00Z',
+							stale: true
+						}
+					]
 				})
 			});
 		}
@@ -156,4 +167,8 @@ test('close readiness says how many lines block it with an amount we could not r
 	await expect(card).toContainText('Workspace threshold €500.00');
 	await expect(card).toContainText('3 lines with an amount we couldn’t read');
 	await expect(card).toContainText('1 vendor with no exchange rate');
+	// The provider is unreachable and its last good rate was used (§985).
+	await expect(card.getByTestId('fx-rates-as-of')).toContainText(
+		'Warning: exchange rates may be out of date. Rates as of Jan 31, 2026'
+	);
 });

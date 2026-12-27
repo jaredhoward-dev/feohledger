@@ -97,6 +97,8 @@ export const messages = {
 
 	// Common buttons / states
 	'common.dueDate.rescheduledFrom': 'reprogramada desde el {date}',
+	'common.fxRates.asOf': 'Tipos de cambio a fecha de {time}',
+	'common.fxRates.stale': 'Advertencia: los tipos de cambio pueden estar desactualizados. Fecha de los tipos: {time}',
 	'common.save': 'Guardar',
 	'common.saving': 'Guardando…',
 	'common.cancel': 'Cancelar',

@@ -19,6 +19,7 @@
 // ordering only). A day count, a percentage and a row count are genuinely
 // numbers and stay `number`.
 
+import type { DisplayFxRate } from './fx.ts';
 import type { MoneyAmount, MoneyString } from '#lib/utils/money.ts';
 import type { CurrencyFigure } from '#lib/components/ui/moneyByCurrency.ts';
 
@@ -272,6 +273,8 @@ export interface CfoUnrealizedFx {
 	by_currency: CfoUnrealizedFxByCurrency[];
 	/** A count, not money — see `CfoUnrealizedFxByCurrency.unconverted_count`. */
 	unconverted_count: number;
+	/** The rates the open exposure was marked at (decisions §920). */
+	fx_rates: DisplayFxRate[];
 	available: boolean;
 }
 
