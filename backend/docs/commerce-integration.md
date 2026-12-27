@@ -71,18 +71,35 @@ The message of an error is stored on the sync row and shown to an admin:
    Item: `commerce_sku_mappings` override, else `adapter.resolve_sku`, else
    `skipped/unmapped_sku`. A row planned for another provider fails
    `provider_changed`; a fraction on a whole-unit platform fails
-   `fractional_quantity`.
-3. **Cancel** (`plan_reversal`): a `synced`/`in_flight` receive gets a
-   `reverse` row (−qty, same item and location as the receive); anything that
-   never landed becomes `cancelled` and its reverse row `skipped/nothing_to_reverse`.
-4. **Idempotency**: unique `(gr_line_item_id, direction)` here; the row's
+   `fractional_quantity`. The item and location are committed to the row
+   **before** the provider is called (`_pin_target`).
+3. **A lost answer is not a refusal** (`docs/decisions.md` §1021). A timeout, a
+   5xx, a 429 or a push that died keeps the pinned item and location, so every
+   retry goes to the same place, where the adapter finds an earlier write by
+   its key. A mapping changed in between does not move that line. A plain
+   refusal of a line's only push (`rejected`, `unknown_location`,
+   `auth_failed`, …) clears the pin, so its retry follows the corrected
+   mapping. An adapter must therefore raise a **retryable** error whenever its
+   write may have been applied, an unreadable 2xx included.
+4. **Cancel** (`plan_reversal`): a `synced`/`in_flight` receive gets a
+   `reverse` row (−qty, same item and location as the receive). A receive with
+   a lost answer is sent again under its own key, which settles it, and its
+   `reverse` row waits `pending` for that. Anything that never landed becomes
+   `cancelled` and its reverse row `skipped/nothing_to_reverse`; so does a
+   receive that was in flight during the cancel and came back refused. When a
+   receive settles, its waiting reversal is pushed in the same run
+   (`_reversal_to_push`), with or without the sweep.
+5. **Idempotency**: unique `(gr_line_item_id, direction)` here; the row's
    `idempotency_key` (`feoh:<line id>:<direction>`) at the provider.
-5. **Retry**: `POST /api/commerce/syncs/{id}/retry` (receipt-entry roles) for a
-   `failed` row or a `skipped` one with `unmapped_sku`/`no_location`. The sweep
+6. **Retry**: `POST /api/commerce/syncs/{id}/retry` (receipt-entry roles) for a
+   `failed` row, a `skipped` one with `unmapped_sku`/`no_location`, or one its
+   push abandoned: `pending` for over 2 minutes, or `in_flight` for over 15
+   (`can_retry`, which the list returns per row). With no platform connected the
+   push records `failed/not_configured`. The sweep
    (`FEOH_COMMERCE_SYNC_ENABLED`, off by default) retries retryable failures
    with backoff (1, 2, 4 … min, max 6 h) up to `FEOH_COMMERCE_SYNC_MAX_ATTEMPTS`,
    pushes rows left `pending`, and reclaims `in_flight` claims older than 15 min.
-6. **Audit**: `commerce_inventory.{synced,skipped,failed}` (a retryable failure
+7. **Audit**: `commerce_inventory.{synced,skipped,failed}` (a retryable failure
    only once it stops being retried) and `commerce_inventory.retry_requested`,
    on the goods receipt; `organization.commerce_{updated,locations_updated,disconnected}`
    and `commerce_sku_mapping.{saved,deleted}` for configuration.
@@ -363,7 +380,8 @@ as a comma-separated list.
    `replayed=True`, write nothing;
 5. writes `stock_quantity = current + delta` **and** the key into that meta in
    one `PUT`, so a response lost after the write leaves the key recorded and
-   the retry is recognised.
+   the retry is recognised. A 2xx to the `PUT` that is not JSON (a PHP notice
+   printed first) counts as a lost response: `transient`, never `rejected`.
 
 The meta value is a JSON list of `{k, d, a}` (key, delta, quantity after),
 bounded to the newest `MAX_RECORDED_SYNCS` (100) entries per product; a replay

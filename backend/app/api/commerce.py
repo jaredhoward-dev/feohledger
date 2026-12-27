@@ -833,8 +833,7 @@ def sync_dict(row: CommerceInventorySync) -> dict:
         "attempts": row.attempts,
         "last_attempt_at": row.last_attempt_at.isoformat() if row.last_attempt_at else None,
         "synced_at": row.synced_at.isoformat() if row.synced_at else None,
-        "can_retry": row.status == "failed"
-        or (row.status == "skipped" and row.reason in commerce_sync.RETRYABLE_SKIPS),
+        "can_retry": commerce_sync.can_retry(row),
     }
 
 
