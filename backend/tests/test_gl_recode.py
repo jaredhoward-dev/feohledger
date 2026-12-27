@@ -99,6 +99,7 @@ def _make_db_for(
     priors,
     skipped_immutable: int = 0,
     skipped_no_vendor: int = 0,
+    skipped_still_extracting: int = 0,
 ):
     """Sequence the SELECTs `bulk_recode_gl` issues:
     1. _load_active_chart           → list of (code, entity_id) tuples
@@ -112,7 +113,8 @@ def _make_db_for(
                                       the SQL's job now)
     3. _select_scope immutable count
     4. _select_scope no-vendor count
-    5. _load_priors                 → list of (vendor_id, value) tuples
+    5. _select_scope still-being-read count
+    6. _load_priors                 → list of (vendor_id, value) tuples
     """
     chart_rows = [c if isinstance(c, tuple) else (c, None) for c in active_codes]
     db = MagicMock()
@@ -124,6 +126,7 @@ def _make_db_for(
             _scalars_all(eligible_invoices),
             _scalar(skipped_immutable),
             _scalar(skipped_no_vendor),
+            _scalar(skipped_still_extracting),
             _all_rows([(vid, val) for vid, val in priors.items()]),
         ]
     )

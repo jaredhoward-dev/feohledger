@@ -252,6 +252,27 @@ In `local` mode a read waits as a row in the tenant table `extraction_jobs`
 - **The reaper** leaves a waiting job alone and times a running one from its
   claim (`background-sweeps.md`).
 
+#### An edit while the read is under way
+
+A read replaces the header and the lines when it lands, so `PATCH
+/api/invoices/{id}` and `PUT /{id}/line-items` answer 409
+`invoice_still_extracting` while one is running or still to come (decisions
+§996), and `bulk-recode-gl` skips the invoice (`skipped.still_extracting`).
+`extraction_jobs.read_in_progress` decides, and it is not the status alone:
+
+| The `pending` invoice's read | An edit |
+|---|---|
+| Held by a worker whose lease is live, however long it has taken | refused |
+| Waiting in the queue, for less than 24 h | refused |
+| Waiting, with the queue sweep off: for less than `FEOH_EXTRACTION_TIMEOUT_SECONDS` | refused |
+| Lambda mode: `pending` for less than `FEOH_EXTRACTION_TIMEOUT_SECONDS` | refused |
+| None recorded, or past those limits | accepted, and what is left of the job is deleted with it |
+
+The way out of a read that is running is `POST /{id}/reset-extraction`; a read
+that fails or is paused leaves the invoice at `failed` or `new`, both editable.
+Swapping the file is not refused: the read lands on the document it was given
+and never approves (`_locked_auto_approve_suppression`).
+
 What a crash can repeat is the call to the provider, and only when the process
 died before the result committed. The provider bills that call again. We record
 one `ExtractionUsage` row, one result and one set of fields, because they commit
@@ -616,7 +637,7 @@ The same guard runs again right after `apply_priors_to_invoice` overlays a cache
 1. **Vendor priors** — for each invoice, look up the cached `gl_account` correction for its vendor. Apply when it validates against the active chart. Free, fast, idempotent.
 2. **AI fallback** (opt-in via `include_ai_fallback=true`) — for invoices with no usable prior, `gl_recode.recode_gl_with_ai` reads the document with the configured adapter against the invoice's own chart (`extraction.load_invoice_gl_chart`, the same chart full extraction injects and judges by) and applies **only** the model's `suggested_gl_account` — when it is confident (≥ 0.7) and the chart admits it. Nothing else moves: amount, currency, vendor, line items, warnings and status stay exactly as keyed. It is still a read, so it passes the AI-read allowance gate (a paused org's re-code counts as `ai_failed`) and writes an `ExtractionUsage` row. It used to run `run_extraction` end-to-end, which overwrote a hand-keyed draft's figures and vendor, replaced its line items and transitioned it — possibly to `approved`; that path had been unreachable only because the runner was called with a `ctrl_db=` it did not take. `tests/test_gl_recode.py` pins both: an autospec of the real runner, and a real-DB re-code that leaves a hand-keyed `new` invoice untouched but for its GL code.
 
-Eligibility: invoices in `IMMUTABLE_STATUSES` (sending_to_erp through paid) are skipped — re-coding a posted invoice would create reconciliation drift with the ERP.
+Eligibility: invoices in `IMMUTABLE_STATUSES` (sending_to_erp through paid) are skipped — re-coding a posted invoice would create reconciliation drift with the ERP. So is one an AI read is under way for, which would replace the code (`still_extracting`, § An edit while the read is under way).
 
 Defaults to `dry_run=true`. Response shape:
 
@@ -625,7 +646,7 @@ Defaults to `dry_run=true`. Response shape:
   "matched": 42,
   "would_change": 18,        // "applied" when dry_run=false
   "by_source": {"vendor_prior": 15, "ai": 3},
-  "skipped": {"immutable_status": 7, "no_vendor": 2, "no_change": 16,
+  "skipped": {"immutable_status": 7, "still_extracting": 0, "no_vendor": 2, "no_change": 16,
               "no_prior_no_ai": 4, "ai_failed": 1, "invalid_code": 0},
   "changes": [{"invoice_id": "...", "old_gl": null, "new_gl": "6100",
                "source": "vendor_prior", "vendor_name": "...",

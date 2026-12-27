@@ -110,6 +110,7 @@ def _make_db_for(*, chart_rows, eligible_invoices, priors):
             _scalars_all(eligible_invoices),
             _scalar(0),  # immutable count
             _scalar(0),  # no-vendor count
+            _scalar(0),  # still-being-read count
             _all_rows([(vid, val) for vid, val in priors.items()]),
         ]
     )

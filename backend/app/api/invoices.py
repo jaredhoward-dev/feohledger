@@ -42,8 +42,10 @@ from app.api.invoice_entry import (
     is_entry_only,
     may_import_history,
     missing_required_fields,
+    refuse_edit_under_a_read,
     refuse_entry_only_outside_window,
     stamp_entry_editor,
+    still_extracting,
 )
 from app.api.invoice_version import (
     INVOICE_STALE_APPROVAL,
@@ -1547,7 +1549,12 @@ def _canonical_lines(rows) -> list[tuple[str, ...]]:
 
 @router.put(
     "/{invoice_id}/line-items",
-    responses=refusal_responses({409: "The invoice's lines cannot be changed as it stands."}),
+    responses=refusal_responses(
+        {
+            409: "The invoice's lines cannot be changed as it stands, or an AI read is "
+            "under way that would replace them (`invoice_still_extracting`)."
+        }
+    ),
 )
 async def save_invoice_line_items(
     invoice_id: uuid.UUID,
@@ -1603,6 +1610,7 @@ async def _save_line_items_locked(
     # own, and the status guard right after must not be read from a stale row.
     invoice = await get_invoice_for_update(db, invoice_id)
     refuse_entry_only_outside_window(user, invoice)
+    await refuse_edit_under_a_read(db, invoice)
     # Line items are financial content — frozen once the invoice is approved
     # (the approved amount was signed off; payment reads it), including at a
     # failed ERP push after approval. See `invoice_entry.financial_lock_refusal`.
@@ -2160,7 +2168,11 @@ async def refuse_places_beyond_currency(
     "/{invoice_id}",
     response_model=InvoiceResponse,
     responses=refusal_responses(
-        {409: "The invoice cannot be edited as it stands, or it changed since it was loaded."}
+        {
+            409: "The invoice cannot be edited as it stands, it changed since it was loaded, "
+            "or an AI read is under way that would replace the edit "
+            "(`invoice_still_extracting`)."
+        }
     ),
 )
 async def update_invoice(
@@ -2226,6 +2238,11 @@ async def _update_invoice_locked(
                     "Reload and reapply your changes.",
                 ),
             )
+    # After the stale check: a client that loaded the invoice before the read
+    # began is told to reload, and then finds it locked with the reason. Every
+    # field, not only the money: a read rewrites the description, the addresses
+    # and the GL code too.
+    await refuse_edit_under_a_read(db, invoice)
     # An approved invoice is financially frozen — the signed-off amount is what
     # the payment run pays — and so is one whose ERP push failed after approval
     # (`/retry-erp` re-pushes it unapproved). Non-financial edits (notes,
@@ -3538,9 +3555,6 @@ INVOICE_BULK_NOT_FOUND = "invoice_bulk_not_found"
 #: `invoice_not_completable` shape).
 INVOICE_STATUS_IMMUTABLE = "invoice_status_immutable"
 
-#: `pending → new` on a row the extraction worker is still reading (§253).
-INVOICE_STILL_EXTRACTING = "invoice_still_extracting"
-
 #: `→ ready_for_review` on a row holding a recallable approval: a recall goes
 #: through `POST /{id}/recall-approval`, one invoice at a time (§374).
 INVOICE_RECALL_ONE_AT_A_TIME = "invoice_recall_one_at_a_time"
@@ -3887,13 +3901,7 @@ def _bulk_status_refusal(
         # only (decisions §253). A `pending` invoice is mid-read: sent back to
         # draft by hand, the still-running extraction would then land its own
         # transition on top of whatever was keyed meanwhile.
-        return _coded_skip(
-            inv.id,
-            coded_refusal(
-                INVOICE_STILL_EXTRACTING,
-                "the invoice is still being read; wait for extraction to finish",
-            ),
-        )
+        return _coded_skip(inv.id, still_extracting())
     if (
         inv.status == DBInvoiceStatus.failed
         and target == DBInvoiceStatus.new
