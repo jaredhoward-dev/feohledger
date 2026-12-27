@@ -792,7 +792,7 @@ caller's own `vendor_id`; cross-vendor IDs return 404. See
 | `GET`  | `/api/portal/invoices/{id}/einvoice`    | UBL 2.1 XML download (vendor-scoped; 404 cross-vendor; soft tax warnings logged only, never 422'd to the supplier; 422 PII-free `BR-DEC-*` list when an amount is stored past the cent, decisions §823). |
 | `POST` | `/api/portal/invoices`                  | Multipart PDF upload → extraction pipeline |
 | `GET`  | `/api/portal/payments`                  | Payment history |
-| `GET`  | `/api/portal/payments/{id}/remittance`  | Remittance-advice PDF (404 on a foreign payment) |
+| `GET`  | `/api/portal/payments/{id}/remittance`  | Remittance-advice PDF of a completed payment (404 on a foreign payment, 409 when it has not completed or was reversed) |
 | `GET`  | `/api/portal/purchase-orders`           | Vendor-scoped PO list |
 | `GET`  | `/api/portal/purchase-orders/{id}`      | PO detail + line items |
 | `POST` | `/api/portal/purchase-orders/{id}/flip` | PO flip → new invoice (idempotent per vendor+PO) |
