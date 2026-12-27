@@ -21,6 +21,7 @@ from app.api.deps import (
     get_current_user,
     resolve_session_membership,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import effective_permissions, money_role
 from app.api.refusals import (
     MFA_CHALLENGE_INVALID_DETAIL,
@@ -957,7 +958,10 @@ async def _refuse_other_workspace(
     )
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    responses=refusal_responses({400: "The account has several workspaces and none was named."}),
+)
 async def login(
     body: LoginRequest,
     request: Request,
@@ -1454,7 +1458,11 @@ async def forgot_password(
     return ForgotPasswordResponse()
 
 
-@router.post("/reset-password/check", response_model=ResetPasswordCheckResponse)
+@router.post(
+    "/reset-password/check",
+    response_model=ResetPasswordCheckResponse,
+    responses=refusal_responses({400: "The reset link is invalid or expired."}),
+)
 async def check_reset_token(
     body: ResetPasswordCheckRequest,
     request: Request,
@@ -1521,7 +1529,11 @@ def _reset_completion_workspace(memberships: list, issued_for: uuid.UUID | None)
     return memberships[0].organization_id
 
 
-@router.post("/reset-password", response_model=ResetPasswordResponse)
+@router.post(
+    "/reset-password",
+    response_model=ResetPasswordResponse,
+    responses=refusal_responses({400: "The reset link is invalid or expired."}),
+)
 async def reset_password(
     body: ResetPasswordRequest,
     request: Request,
@@ -1611,7 +1623,11 @@ async def reset_password(
     return ResetPasswordResponse()
 
 
-@router.post("/mfa/challenge/email", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/mfa/challenge/email",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({400: "MFA is turned off."}),
+)
 async def request_email_otp(
     body: MFAEmailChallengeRequest,
     request: Request,
@@ -1656,7 +1672,11 @@ async def request_email_otp(
     await _send_email_otp(user, code)
 
 
-@router.post("/mfa/verify", response_model=TokenResponse)
+@router.post(
+    "/mfa/verify",
+    response_model=TokenResponse,
+    responses=refusal_responses({400: "MFA is turned off, or no authenticator is enrolled."}),
+)
 async def verify_mfa(
     body: MFAVerifyRequest,
     request: Request,
@@ -2390,7 +2410,11 @@ async def require_account_step_up(
     return proofs
 
 
-@router.post("/mfa/enroll", response_model=MFAEnrollStartResponse)
+@router.post(
+    "/mfa/enroll",
+    response_model=MFAEnrollStartResponse,
+    responses=refusal_responses({400: "MFA is turned off, or the step-up proof was refused."}),
+)
 async def enroll_mfa_start(
     body: MFAStepUpRequest | None = None,
     user: User = Depends(get_current_user),
@@ -2430,7 +2454,13 @@ async def enroll_mfa_start(
     )
 
 
-@router.post("/mfa/enroll/verify", response_model=UserResponse)
+@router.post(
+    "/mfa/enroll/verify",
+    response_model=UserResponse,
+    responses=refusal_responses(
+        {400: "MFA is turned off, no enrollment is pending, or the code is wrong."}
+    ),
+)
 async def enroll_mfa_verify(
     body: MFAEnrollVerifyRequest,
     user: User = Depends(get_current_user),
@@ -2484,7 +2514,13 @@ async def enroll_mfa_verify(
     return await _user_response(db, user, org)
 
 
-@router.post("/mfa/disable", response_model=UserResponse)
+@router.post(
+    "/mfa/disable",
+    response_model=UserResponse,
+    responses=refusal_responses(
+        {400: "The step-up proof was refused, or the workspace requires a second factor."}
+    ),
+)
 async def disable_mfa(
     body: MFADisableRequest,
     user: User = Depends(get_current_user),
@@ -2601,7 +2637,11 @@ def _credential_to_response(
     )
 
 
-@router.post("/mfa/passkey/register", response_model=WebAuthnRegisterStartResponse)
+@router.post(
+    "/mfa/passkey/register",
+    response_model=WebAuthnRegisterStartResponse,
+    responses=refusal_responses({400: "MFA is turned off, or the step-up proof was refused."}),
+)
 async def passkey_register_start(
     body: MFAStepUpRequest | None = None,
     user: User = Depends(get_current_user),
@@ -2640,7 +2680,13 @@ async def passkey_register_start(
     return WebAuthnRegisterStartResponse(options=json.loads(options_json))
 
 
-@router.post("/mfa/passkey/register/verify", response_model=WebAuthnCredentialResponse)
+@router.post(
+    "/mfa/passkey/register/verify",
+    response_model=WebAuthnCredentialResponse,
+    responses=refusal_responses(
+        {400: "MFA is turned off, or the passkey could not be registered."}
+    ),
+)
 async def passkey_register_finish(
     body: WebAuthnRegisterFinishRequest,
     user: User = Depends(get_current_user),
@@ -2748,7 +2794,16 @@ async def passkey_list(
     ]
 
 
-@router.delete("/mfa/passkey/{credential_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/mfa/passkey/{credential_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            400: "The step-up proof was refused, or the workspace requires a second factor.",
+            404: "No such passkey.",
+        }
+    ),
+)
 async def passkey_delete(
     credential_id: str,
     body: MFAStepUpRequest | None = None,
@@ -2820,7 +2875,11 @@ async def passkey_delete(
     await _revoke_other_sessions_after(user, reason="passkey_removed")
 
 
-@router.post("/mfa/passkey/authenticate", response_model=WebAuthnAuthStartResponse)
+@router.post(
+    "/mfa/passkey/authenticate",
+    response_model=WebAuthnAuthStartResponse,
+    responses=refusal_responses({400: "MFA is turned off, or no passkey works on this address."}),
+)
 async def passkey_authenticate_start(
     body: WebAuthnAuthStartRequest,
     request: Request,
@@ -2860,7 +2919,11 @@ async def passkey_authenticate_start(
     return WebAuthnAuthStartResponse(options=json.loads(options_json))
 
 
-@router.post("/mfa/step-up/passkey", response_model=WebAuthnAuthStartResponse)
+@router.post(
+    "/mfa/step-up/passkey",
+    response_model=WebAuthnAuthStartResponse,
+    responses=refusal_responses({400: "MFA is turned off, or no passkey works on this address."}),
+)
 async def passkey_step_up_start(
     body: WebAuthnStepUpStartRequest,
     user: User = Depends(get_current_user),
@@ -2926,7 +2989,11 @@ async def passkey_step_up_start(
     return WebAuthnAuthStartResponse(options=json.loads(options_json))
 
 
-@router.post("/mfa/passkey/authenticate/verify", response_model=TokenResponse)
+@router.post(
+    "/mfa/passkey/authenticate/verify",
+    response_model=TokenResponse,
+    responses=refusal_responses({400: "MFA is turned off."}),
+)
 async def passkey_authenticate_finish(
     body: WebAuthnAuthFinishRequest,
     request: Request,
@@ -3744,7 +3811,11 @@ async def list_my_sessions(user: User = Depends(get_current_user)):
     return [_session_to_response(s, current_jti) for s in sessions]
 
 
-@router.delete("/sessions/{jti}", response_model=SessionRevokeResponse)
+@router.delete(
+    "/sessions/{jti}",
+    response_model=SessionRevokeResponse,
+    responses=refusal_responses({404: "No such session."}),
+)
 async def revoke_my_session(jti: str, user: User = Depends(get_current_user)):
     """End one of the caller's own sessions.
 
@@ -4001,7 +4072,11 @@ async def _revoke_other_account_sessions(
     return len(revoked)
 
 
-@router.patch("/me", response_model=UserResponse)
+@router.patch(
+    "/me",
+    response_model=UserResponse,
+    responses=refusal_responses({400: "The current password is missing or wrong."}),
+)
 async def update_me(
     body: UpdateProfileRequest,
     user: User = Depends(get_current_user),
@@ -4067,7 +4142,11 @@ async def update_me(
     return await _user_response(db, user, org)
 
 
-@router.post("/change-password", response_model=UserResponse)
+@router.post(
+    "/change-password",
+    response_model=UserResponse,
+    responses=refusal_responses({400: "The current password is missing or wrong."}),
+)
 async def change_password(
     body: ChangePasswordRequest,
     user: User = Depends(get_authenticated_user),

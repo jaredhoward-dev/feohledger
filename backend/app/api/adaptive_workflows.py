@@ -934,7 +934,9 @@ async def suggestions(
 @router.post(
     "/suggestions/{suggestion_id}/dismiss",
     response_model=SuggestionListResponse,
-    responses=refusal_responses({404: "No such suggestion."}),
+    responses=refusal_responses(
+        {404: "No such suggestion.", 409: "The suggestion is no longer open."}
+    ),
 )
 async def dismiss_suggestion(
     suggestion_id: uuid.UUID,

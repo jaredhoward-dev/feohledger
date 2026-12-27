@@ -325,7 +325,11 @@ async def get_1099_dashboard(
     return dashboard.to_dict()
 
 
-@router.get("/vendors/{vendor_id}/usd-figures", status_code=status.HTTP_200_OK)
+@router.get(
+    "/vendors/{vendor_id}/usd-figures",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_usd_figures(
     vendor_id: uuid.UUID,
     year: int = Query(..., ge=2000, le=2100),
@@ -431,7 +435,11 @@ def _usd_figure_row(row: Row) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@router.patch("/vendors/{vendor_id}/w9", status_code=status.HTTP_200_OK)
+@router.patch(
+    "/vendors/{vendor_id}/w9",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def update_vendor_w9_fields(
     vendor_id: uuid.UUID,
     body: W9UpdateRequest,
@@ -564,7 +572,13 @@ async def upload_vendor_w9(
 @router.post(
     "/vendors/{vendor_id}/tin-verify",
     status_code=status.HTTP_200_OK,
-    responses=refusal_responses({400: "The vendor has no TIN on file.", 404: "No such vendor."}),
+    responses=refusal_responses(
+        {
+            400: "The vendor has no TIN on file.",
+            404: "No such vendor.",
+            409: "The configured TIN-validation provider is not supported.",
+        }
+    ),
 )
 async def verify_vendor_tin(
     vendor_id: uuid.UUID,

@@ -54,6 +54,7 @@ from app.api.auth import (
     workspace_sign_in_url,
 )
 from app.api.deps import get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import (
     ERASURE_REPORT_BEING_SENT,
     ERASURE_REPORT_BEING_SENT_MESSAGE,
@@ -452,7 +453,11 @@ def _blocked(blockers: list[dict], deferrals: list[dict] | None = None) -> HTTPE
     )
 
 
-@router.post("/erasure", response_model=AccountErasureResponse)
+@router.post(
+    "/erasure",
+    response_model=AccountErasureResponse,
+    responses=refusal_responses({409: "Open records or a report being sent hold the erasure."}),
+)
 async def erase_my_account(
     body: AccountErasureRequest,
     user: User = Depends(get_current_user),

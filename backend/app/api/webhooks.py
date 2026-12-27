@@ -323,7 +323,11 @@ async def _get_owned_subscription(
     return row
 
 
-@router.patch("/{sub_id}", response_model=SubscriptionResponse)
+@router.patch(
+    "/{sub_id}",
+    response_model=SubscriptionResponse,
+    responses=refusal_responses({404: "No such webhook subscription."}),
+)
 async def update_subscription(
     sub_id: uuid.UUID,
     body: UpdateSubscriptionRequest,
@@ -401,7 +405,11 @@ class SecretRotatedResponse(BaseModel):
     previous_secret_expires_at: datetime | None = None
 
 
-@router.post("/{sub_id}/rotate-secret", response_model=SecretRotatedResponse)
+@router.post(
+    "/{sub_id}/rotate-secret",
+    response_model=SecretRotatedResponse,
+    responses=refusal_responses({404: "No such webhook subscription."}),
+)
 async def rotate_subscription_secret(
     sub_id: uuid.UUID,
     body: RotateSecretRequest,
@@ -478,7 +486,11 @@ async def rotate_subscription_secret(
     )
 
 
-@router.delete("/{sub_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{sub_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such webhook subscription."}),
+)
 async def delete_subscription(
     sub_id: uuid.UUID,
     org: Organization = Depends(get_tenant),

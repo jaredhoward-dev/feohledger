@@ -1277,7 +1277,11 @@ async def expense_summary(
     )
 
 
-@router.get("/{expense_id}", response_model=ExpenseResponse)
+@router.get(
+    "/{expense_id}",
+    response_model=ExpenseResponse,
+    responses=refusal_responses({404: "No such expense."}),
+)
 async def get_expense(
     expense_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1647,7 +1651,11 @@ async def create_report(
     return _report_to_response(fresh)
 
 
-@reports_router.get("/{report_id}", response_model=ExpenseReportDetail)
+@reports_router.get(
+    "/{report_id}",
+    response_model=ExpenseReportDetail,
+    responses=refusal_responses({404: "No such expense report."}),
+)
 async def get_report(
     report_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1661,7 +1669,11 @@ async def get_report(
     return _report_detail(await _get_report_or_404(db, report_id), user, org.settings)
 
 
-@reports_router.get("/{report_id}/summary", response_model=ExpenseReportSummary)
+@reports_router.get(
+    "/{report_id}/summary",
+    response_model=ExpenseReportSummary,
+    responses=refusal_responses({404: "No such expense report."}),
+)
 async def report_summary(
     report_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1756,7 +1768,11 @@ async def report_summary(
     )
 
 
-@reports_router.patch("/{report_id}", response_model=ExpenseReportResponse)
+@reports_router.patch(
+    "/{report_id}",
+    response_model=ExpenseReportResponse,
+    responses=refusal_responses({404: "No such expense report.", 409: "The report is locked."}),
+)
 async def update_report(
     report_id: uuid.UUID,
     body: ExpenseReportUpdate,
@@ -1967,7 +1983,11 @@ async def attach_expenses(
 # ---------------------------------------------------------------------------
 
 
-@reports_router.post("/{report_id}/submit", response_model=ExpenseReportResponse)
+@reports_router.post(
+    "/{report_id}/submit",
+    response_model=ExpenseReportResponse,
+    responses=refusal_responses({404: "No such expense report."}),
+)
 async def submit_report(
     report_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2135,7 +2155,11 @@ async def submit_report(
     return _report_to_response(fresh)
 
 
-@reports_router.post("/{report_id}/approve", response_model=ExpenseReportResponse)
+@reports_router.post(
+    "/{report_id}/approve",
+    response_model=ExpenseReportResponse,
+    responses=refusal_responses({404: "No such expense report."}),
+)
 async def approve_report(
     report_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2198,7 +2222,11 @@ async def approve_report(
     return _report_to_response(fresh)
 
 
-@reports_router.post("/{report_id}/reject", response_model=ExpenseReportResponse)
+@reports_router.post(
+    "/{report_id}/reject",
+    response_model=ExpenseReportResponse,
+    responses=refusal_responses({404: "No such expense report."}),
+)
 async def reject_report(
     report_id: uuid.UUID,
     body: ExpenseReportDecision | None = None,

@@ -29,6 +29,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import coded_refusal
 from app.models.expense import ExpensePreapproval, PreapprovalStatus
@@ -181,7 +182,11 @@ async def create_preapproval(
     return _to_response(fresh)
 
 
-@router.get("/{preapproval_id}", response_model=ExpensePreapprovalResponse)
+@router.get(
+    "/{preapproval_id}",
+    response_model=ExpensePreapprovalResponse,
+    responses=refusal_responses({404: "No such pre-approval."}),
+)
 async def get_preapproval(
     preapproval_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -254,7 +259,11 @@ async def _decide(
     return _to_response(fresh)
 
 
-@router.post("/{preapproval_id}/approve", response_model=ExpensePreapprovalResponse)
+@router.post(
+    "/{preapproval_id}/approve",
+    response_model=ExpensePreapprovalResponse,
+    responses=refusal_responses({404: "No such pre-approval."}),
+)
 async def approve_preapproval(
     preapproval_id: uuid.UUID,
     body: ExpensePreapprovalDecision | None = None,
@@ -276,7 +285,11 @@ async def approve_preapproval(
     )
 
 
-@router.post("/{preapproval_id}/reject", response_model=ExpensePreapprovalResponse)
+@router.post(
+    "/{preapproval_id}/reject",
+    response_model=ExpensePreapprovalResponse,
+    responses=refusal_responses({404: "No such pre-approval."}),
+)
 async def reject_preapproval(
     preapproval_id: uuid.UUID,
     body: ExpensePreapprovalDecision | None = None,

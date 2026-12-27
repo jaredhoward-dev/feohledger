@@ -26,6 +26,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.openapi_refusals import refusal_responses
 from app.config import settings
 from app.database import get_control_db
 from app.models.membership import Membership
@@ -596,7 +597,11 @@ async def _account_is_shared(db: AsyncSession, org: Organization, user: User) ->
     return shared
 
 
-@router.get("/Users", response_model=SCIMListResponse)
+@router.get(
+    "/Users",
+    response_model=SCIMListResponse,
+    responses=refusal_responses({400: "Unsupported filter."}),
+)
 async def list_users(
     request: Request,
     startIndex: int = Query(1, ge=1),
@@ -636,7 +641,9 @@ async def list_users(
     )
 
 
-@router.get("/Users/{user_id}", response_model=SCIMUser)
+@router.get(
+    "/Users/{user_id}", response_model=SCIMUser, responses=refusal_responses({404: "No such user."})
+)
 async def get_user(
     user_id: uuid.UUID,
     request: Request,
@@ -647,7 +654,14 @@ async def get_user(
     return _user_to_scim(user, request)
 
 
-@router.post("/Users", response_model=SCIMUser, status_code=201)
+@router.post(
+    "/Users",
+    response_model=SCIMUser,
+    status_code=201,
+    responses=refusal_responses(
+        {400: "The userName is a reserved address.", 409: "The userName is taken."}
+    ),
+)
 async def create_user(
     body: SCIMUserCreate,
     request: Request,
@@ -707,7 +721,17 @@ async def create_user(
     return _user_to_scim(user, request)
 
 
-@router.put("/Users/{user_id}", response_model=SCIMUser)
+@router.put(
+    "/Users/{user_id}",
+    response_model=SCIMUser,
+    responses=refusal_responses(
+        {
+            400: "A value is not valid, or the change would leave no admin.",
+            404: "No such user.",
+            409: "The userName is taken.",
+        }
+    ),
+)
 async def replace_user(
     user_id: uuid.UUID,
     body: SCIMUserCreate,
@@ -786,7 +810,17 @@ async def replace_user(
     return _user_to_scim(user, request)
 
 
-@router.patch("/Users/{user_id}", response_model=SCIMUser)
+@router.patch(
+    "/Users/{user_id}",
+    response_model=SCIMUser,
+    responses=refusal_responses(
+        {
+            400: "A value is not valid, or the change would leave no admin.",
+            404: "No such user.",
+            409: "The userName is taken.",
+        }
+    ),
+)
 async def patch_user(
     user_id: uuid.UUID,
     body: SCIMPatchRequest,
@@ -898,7 +932,11 @@ async def patch_user(
     return _user_to_scim(user, request)
 
 
-@router.delete("/Users/{user_id}", status_code=204)
+@router.delete(
+    "/Users/{user_id}",
+    status_code=204,
+    responses=refusal_responses({400: "The change would leave no admin.", 404: "No such user."}),
+)
 async def delete_user(
     user_id: uuid.UUID,
     org: Organization = Depends(get_scim_tenant),
@@ -1021,7 +1059,11 @@ def _group_to_scim(group_id: str, data: dict, request: Request, emails: dict) ->
     )
 
 
-@router.get("/Groups", response_model=SCIMGroupListResponse)
+@router.get(
+    "/Groups",
+    response_model=SCIMGroupListResponse,
+    responses=refusal_responses({400: "Unsupported filter."}),
+)
 async def list_groups(
     request: Request,
     startIndex: int = Query(1, ge=1),
@@ -1053,7 +1095,11 @@ async def list_groups(
     )
 
 
-@router.get("/Groups/{group_id}", response_model=SCIMGroup)
+@router.get(
+    "/Groups/{group_id}",
+    response_model=SCIMGroup,
+    responses=refusal_responses({404: "No such group."}),
+)
 async def get_group(
     group_id: str,
     request: Request,
@@ -1067,7 +1113,14 @@ async def get_group(
     return _group_to_scim(group_id, data, request, emails)
 
 
-@router.post("/Groups", response_model=SCIMGroup, status_code=201)
+@router.post(
+    "/Groups",
+    response_model=SCIMGroup,
+    status_code=201,
+    responses=refusal_responses(
+        {400: "The change would leave no admin.", 409: "The displayName is taken."}
+    ),
+)
 async def create_group(
     body: SCIMGroupCreate,
     request: Request,
@@ -1101,7 +1154,11 @@ async def create_group(
     return _group_to_scim(group_id, groups[group_id], request, emails)
 
 
-@router.put("/Groups/{group_id}", response_model=SCIMGroup)
+@router.put(
+    "/Groups/{group_id}",
+    response_model=SCIMGroup,
+    responses=refusal_responses({400: "The change would leave no admin.", 404: "No such group."}),
+)
 async def replace_group(
     group_id: str,
     body: SCIMGroupCreate,
@@ -1133,7 +1190,16 @@ async def replace_group(
     return _group_to_scim(group_id, data, request, emails)
 
 
-@router.patch("/Groups/{group_id}", response_model=SCIMGroup)
+@router.patch(
+    "/Groups/{group_id}",
+    response_model=SCIMGroup,
+    responses=refusal_responses(
+        {
+            400: "The path is not supported, or the change would leave no admin.",
+            404: "No such group.",
+        }
+    ),
+)
 async def patch_group(
     group_id: str,
     body: SCIMPatchRequest,
@@ -1164,7 +1230,11 @@ async def patch_group(
     return _group_to_scim(group_id, data, request, emails)
 
 
-@router.delete("/Groups/{group_id}", status_code=204)
+@router.delete(
+    "/Groups/{group_id}",
+    status_code=204,
+    responses=refusal_responses({400: "The change would leave no admin.", 404: "No such group."}),
+)
 async def delete_group(
     group_id: str,
     org: Organization = Depends(get_scim_tenant),
@@ -1209,7 +1279,7 @@ async def service_provider_config():
     }
 
 
-@router.get("/Schemas/{schema_id}")
+@router.get("/Schemas/{schema_id}", responses=refusal_responses({404: "Unknown schema."}))
 async def schemas(schema_id: str):
     """Entra probes this. Return the core User schema — enough for both IdPs
     to stop complaining and proceed with user sync."""

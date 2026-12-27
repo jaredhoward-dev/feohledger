@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -233,7 +234,11 @@ def _requires_independent() -> HTTPException:
     )
 
 
-@router.post("/{item_id}/confirm", response_model=SuspendedConfigList)
+@router.post(
+    "/{item_id}/confirm",
+    response_model=SuspendedConfigList,
+    responses=refusal_responses({404: "No such suspended setting."}),
+)
 async def reconfirm_suspended_config(
     item_id: uuid.UUID,
     body: ReconfirmRequest,
@@ -289,7 +294,11 @@ async def reconfirm_suspended_config(
     return await _list(db, org, can_confirm=True)
 
 
-@router.post("/{item_id}/discard", response_model=SuspendedConfigList)
+@router.post(
+    "/{item_id}/discard",
+    response_model=SuspendedConfigList,
+    responses=refusal_responses({404: "No such suspended setting."}),
+)
 async def discard_suspended_config(
     item_id: uuid.UUID,
     body: ReconfirmRequest,

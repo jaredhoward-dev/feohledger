@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_account_step_up
 from app.api.deps import ROLE_ADMIN, get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.api.set_password_links import require_link_base, send_set_password_email
 from app.database import get_control_db
@@ -150,7 +151,16 @@ class OwnerTransferResponse(BaseModel):
     owner_user_id: str
 
 
-@router.post("/transfer", response_model=OwnerTransferResponse)
+@router.post(
+    "/transfer",
+    response_model=OwnerTransferResponse,
+    responses=refusal_responses(
+        {
+            404: "No such member.",
+            409: "A handover or an ownership claim is open, or the member cannot take ownership.",
+        }
+    ),
+)
 async def transfer_ownership(
     body: OwnerTransferRequest,
     request: Request,
@@ -245,7 +255,13 @@ class OwnerConfirmResponse(BaseModel):
     confirmed: bool
 
 
-@router.post("/confirm", response_model=OwnerConfirmResponse)
+@router.post(
+    "/confirm",
+    response_model=OwnerConfirmResponse,
+    responses=refusal_responses(
+        {409: "Ownership is already confirmed, or the caller came through the partner."}
+    ),
+)
 async def confirm_ownership(
     body: OwnerConfirmRequest,
     request: Request,
@@ -325,7 +341,14 @@ class OwnerRecoverResponse(BaseModel):
     expires_at: datetime
 
 
-@router.post("/recover", response_model=OwnerRecoverResponse, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/recover",
+    response_model=OwnerRecoverResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {409: "The workspace has an admin, or a claim holds the owner's roles."}
+    ),
+)
 async def request_admin_recovery(
     body: OwnerRecoverRequest,
     request: Request,
@@ -411,7 +434,11 @@ class OwnerRecoverConfirmResponse(BaseModel):
     recovered: bool
 
 
-@router.post("/recover/confirm", response_model=OwnerRecoverConfirmResponse)
+@router.post(
+    "/recover/confirm",
+    response_model=OwnerRecoverConfirmResponse,
+    responses=refusal_responses({409: "The workspace has an admin."}),
+)
 async def confirm_admin_recovery(
     body: OwnerRecoverConfirmRequest,
     request: Request,
@@ -594,7 +621,12 @@ async def get_owner_claim(
     return await _claim_state(db, org, user)
 
 
-@router.post("/claim", response_model=OwnerClaimState, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/claim",
+    response_model=OwnerClaimState,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({409: "The claim cannot be started now; the code says why."}),
+)
 async def start_owner_claim(
     body: OwnerClaimRequest,
     request: Request,
@@ -649,7 +681,13 @@ async def start_owner_claim(
     return await _claim_state(db, org, user)
 
 
-@router.post("/claim/cancel", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/claim/cancel",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No claim is open.", 409: "The claim is backed, or the owner has left."}
+    ),
+)
 async def cancel_owner_claim(
     request: Request,
     body: OwnerClaimRequest | None = None,
@@ -699,7 +737,11 @@ async def cancel_owner_claim(
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
 
 
-@router.post("/claim/withdraw", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/claim/withdraw",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No claim is open."}),
+)
 async def withdraw_owner_claim(
     request: Request,
     user: User = Depends(get_current_user),
@@ -722,7 +764,16 @@ async def withdraw_owner_claim(
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
 
 
-@router.post("/claim/back-domain", response_model=OwnerClaimState)
+@router.post(
+    "/claim/back-domain",
+    response_model=OwnerClaimState,
+    responses=refusal_responses(
+        {
+            404: "No claim is open.",
+            409: "The claim is already backed, or the domain does not prove it.",
+        }
+    ),
+)
 async def back_owner_claim_with_domain(
     body: OwnerClaimRequest,
     request: Request,
@@ -772,7 +823,13 @@ async def back_owner_claim_with_domain(
     return await _claim_state(db, org, user)
 
 
-@router.post("/claim/cosign", response_model=OwnerClaimState)
+@router.post(
+    "/claim/cosign",
+    response_model=OwnerClaimState,
+    responses=refusal_responses(
+        {404: "No claim is open.", 409: "The caller has already signed the claim."}
+    ),
+)
 async def cosign_owner_claim(
     body: OwnerClaimRequest,
     request: Request,
@@ -926,7 +983,14 @@ async def get_ownership_dispute(
     return await _dispute_state(db, org, user)
 
 
-@router.post("/dispute", response_model=DisputeState, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dispute",
+    response_model=DisputeState,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {409: "Disputes are not available, one is already open, or the claim is backed."}
+    ),
+)
 async def file_ownership_dispute(
     body: DisputeFileRequest,
     request: Request,
@@ -979,7 +1043,14 @@ async def file_ownership_dispute(
     return await _dispute_state(db, org, user)
 
 
-@router.post("/dispute/documents", response_model=DisputeState, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/dispute/documents",
+    response_model=DisputeState,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {404: "No dispute is open.", 409: "The dispute holds as many documents as it can."}
+    ),
+)
 async def add_ownership_dispute_document(
     request: Request,
     file: UploadFile = File(...),
@@ -1003,7 +1074,11 @@ async def add_ownership_dispute_document(
     return await _dispute_state(db, org, user)
 
 
-@router.post("/dispute/withdraw", response_model=DisputeState)
+@router.post(
+    "/dispute/withdraw",
+    response_model=DisputeState,
+    responses=refusal_responses({404: "No dispute is open."}),
+)
 async def withdraw_ownership_dispute(
     request: Request,
     user: User = Depends(get_current_user),

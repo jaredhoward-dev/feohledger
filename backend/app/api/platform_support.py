@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_account_step_up
 from app.api.deps import get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -132,7 +133,9 @@ async def list_ownership_disputes(
     return SupportDisputeList(items=[_out(v) for v in views])
 
 
-@router.get("/{dispute_id}/documents/{document_id}")
+@router.get(
+    "/{dispute_id}/documents/{document_id}", responses=refusal_responses({404: "No such document."})
+)
 async def download_ownership_dispute_document(
     dispute_id: uuid.UUID,
     document_id: uuid.UUID,
@@ -177,7 +180,16 @@ class DecideRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
-@router.post("/{dispute_id}/decide", response_model=SupportDispute)
+@router.post(
+    "/{dispute_id}/decide",
+    response_model=SupportDispute,
+    responses=refusal_responses(
+        {
+            404: "No such dispute.",
+            409: "The dispute is already decided, or the workspace changed since it was filed.",
+        }
+    ),
+)
 async def decide_ownership_dispute(
     dispute_id: uuid.UUID,
     body: DecideRequest,

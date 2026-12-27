@@ -473,7 +473,12 @@ class PlanChangePreviewResponse(BaseModel):
 @router.post(
     "/change-plan/preview",
     response_model=PlanChangePreviewResponse,
-    responses=refusal_responses({404: "Plan change not available."}),
+    responses=refusal_responses(
+        {
+            404: "Plan change not available.",
+            409: "Billing cannot make this change now; the code says why.",
+        }
+    ),
 )
 async def preview_subscription_plan_change(
     body: PlanChangePreviewRequest,
@@ -558,7 +563,12 @@ class PlanChangeResponse(BaseModel):
 @router.post(
     "/change-plan",
     response_model=PlanChangeResponse,
-    responses=refusal_responses({404: "Plan change not available."}),
+    responses=refusal_responses(
+        {
+            404: "Plan change not available.",
+            409: "Billing cannot make this change now; the code says why.",
+        }
+    ),
 )
 async def change_subscription_plan(
     body: PlanChangeRequest,
@@ -632,7 +642,12 @@ class KeepPlanResponse(BaseModel):
 @router.post(
     "/scheduled-change/cancel",
     response_model=KeepPlanResponse,
-    responses=refusal_responses({404: "Plan change not available."}),
+    responses=refusal_responses(
+        {
+            404: "Plan change not available.",
+            409: "Billing cannot make this change now; the code says why.",
+        }
+    ),
 )
 async def cancel_scheduled_plan_change(
     org: Organization = Depends(get_tenant),
@@ -839,7 +854,16 @@ class DefaultPaymentMethodRequest(BaseModel):
     setup_intent_id: str = Field(min_length=1, max_length=255)
 
 
-@router.post("/payment-method/default", response_model=PaymentMethodsResponse)
+@router.post(
+    "/payment-method/default",
+    response_model=PaymentMethodsResponse,
+    responses=refusal_responses(
+        {
+            404: "No such card setup.",
+            409: "The card is not confirmed yet, or billing is not configured.",
+        }
+    ),
+)
 async def set_default_payment_method(
     body: DefaultPaymentMethodRequest,
     org: Organization = Depends(get_tenant),

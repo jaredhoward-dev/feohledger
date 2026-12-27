@@ -480,7 +480,13 @@ async def update_experiment(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{experiment_id}/start", response_model=ExperimentResponse)
+@router.post(
+    "/{experiment_id}/start",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def start_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -538,7 +544,13 @@ async def start_experiment(
     )
 
 
-@router.post("/{experiment_id}/stop", response_model=ExperimentResponse)
+@router.post(
+    "/{experiment_id}/stop",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def stop_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -577,7 +589,13 @@ async def stop_experiment(
     )
 
 
-@router.post("/{experiment_id}/conclude", response_model=ExperimentResponse)
+@router.post(
+    "/{experiment_id}/conclude",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def conclude_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -628,7 +646,13 @@ async def conclude_experiment(
 # ---------------------------------------------------------------------------
 
 
-@router.delete("/{experiment_id}", status_code=204)
+@router.delete(
+    "/{experiment_id}",
+    status_code=204,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def delete_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -813,7 +837,11 @@ def _variant_dict(m) -> dict:
     }
 
 
-@router.get("/{experiment_id}/results", response_model=ExperimentResultsResponse)
+@router.get(
+    "/{experiment_id}/results",
+    response_model=ExperimentResultsResponse,
+    responses=refusal_responses({404: "No such experiment."}),
+)
 async def experiment_results(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

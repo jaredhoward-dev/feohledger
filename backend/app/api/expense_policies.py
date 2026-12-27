@@ -29,6 +29,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import refuse_places_after_edit
 from app.models.expense import ExpensePolicy
@@ -166,7 +167,11 @@ async def create_policy(
     return _to_response(fresh)
 
 
-@router.get("/{policy_id}", response_model=ExpensePolicyResponse)
+@router.get(
+    "/{policy_id}",
+    response_model=ExpensePolicyResponse,
+    responses=refusal_responses({404: "No such expense policy."}),
+)
 async def get_policy(
     policy_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -179,7 +184,11 @@ async def get_policy(
     return _to_response(await _get_policy_or_404(db, policy_id))
 
 
-@router.patch("/{policy_id}", response_model=ExpensePolicyResponse)
+@router.patch(
+    "/{policy_id}",
+    response_model=ExpensePolicyResponse,
+    responses=refusal_responses({404: "No such expense policy."}),
+)
 async def update_policy(
     policy_id: uuid.UUID,
     body: ExpensePolicyUpdate,
@@ -231,7 +240,11 @@ async def update_policy(
     return _to_response(fresh)
 
 
-@router.delete("/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{policy_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such expense policy."}),
+)
 async def delete_policy(
     policy_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

@@ -682,7 +682,11 @@ async def create_offer(
     return _response(offer, vmap, imap)
 
 
-@router.get("/offers/{offer_id}", response_model=DiscountOfferResponse)
+@router.get(
+    "/offers/{offer_id}",
+    response_model=DiscountOfferResponse,
+    responses=refusal_responses({404: "No such discount offer."}),
+)
 async def get_offer(
     offer_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

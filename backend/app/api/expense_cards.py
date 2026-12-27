@@ -446,7 +446,11 @@ async def sync_virtual_cards_endpoint(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{txn_id}/match-suggestions", response_model=list[CorporateCardMatchSuggestion])
+@router.get(
+    "/{txn_id}/match-suggestions",
+    response_model=list[CorporateCardMatchSuggestion],
+    responses=refusal_responses({404: "No such card transaction."}),
+)
 async def match_suggestions(
     txn_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -507,7 +511,16 @@ async def match_card_transaction(
     return _to_response(fresh)
 
 
-@router.post("/{txn_id}/unmatch", response_model=CorporateCardTransactionResponse)
+@router.post(
+    "/{txn_id}/unmatch",
+    response_model=CorporateCardTransactionResponse,
+    responses=refusal_responses(
+        {
+            404: "No such card transaction, or its expense is gone.",
+            409: "The transaction's status does not allow this.",
+        }
+    ),
+)
 async def unmatch_card_transaction(
     txn_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -566,7 +579,13 @@ async def unmatch_card_transaction(
     return _to_response(fresh)
 
 
-@router.post("/{txn_id}/ignore", response_model=CorporateCardTransactionResponse)
+@router.post(
+    "/{txn_id}/ignore",
+    response_model=CorporateCardTransactionResponse,
+    responses=refusal_responses(
+        {404: "No such card transaction.", 409: "The transaction's status does not allow this."}
+    ),
+)
 async def ignore_card_transaction(
     txn_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -606,7 +625,13 @@ async def ignore_card_transaction(
     return _to_response(fresh)
 
 
-@router.post("/{txn_id}/create-expense", response_model=CorporateCardTransactionResponse)
+@router.post(
+    "/{txn_id}/create-expense",
+    response_model=CorporateCardTransactionResponse,
+    responses=refusal_responses(
+        {404: "No such card transaction.", 409: "The transaction's status does not allow this."}
+    ),
+)
 async def create_expense_from_card(
     txn_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

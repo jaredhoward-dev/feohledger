@@ -507,7 +507,7 @@ def _exception_list_filters(
     return query
 
 
-@router.get("")
+@router.get("", responses=refusal_responses({400: "Malformed assigned_to_user_id."}))
 async def list_exceptions(
     status_filter: str | None = Query(None, alias="status"),
     exception_type: str | None = Query(None, alias="type"),
@@ -589,7 +589,11 @@ async def list_exceptions(
 
 # Registered BEFORE the parametric `/{exception_id}` route — same reason
 # `/summary` sits above it.
-@router.get("/ids", response_model=MatchingIdsResponse)
+@router.get(
+    "/ids",
+    response_model=MatchingIdsResponse,
+    responses=refusal_responses({400: "Malformed assigned_to_user_id."}),
+)
 async def list_exception_ids(
     status_filter: str | None = Query(None, alias="status"),
     exception_type: str | None = Query(None, alias="type"),
@@ -629,7 +633,7 @@ async def list_exception_ids(
     return MatchingIdsResponse(ids=ids, total=int(total), truncated=int(total) > len(ids))
 
 
-@router.get("/summary")
+@router.get("/summary", responses=refusal_responses({400: "Malformed assigned_to_user_id."}))
 async def exception_summary(
     status_filter: str | None = Query(None, alias="status"),
     exception_type: str | None = Query(None, alias="type"),

@@ -529,7 +529,11 @@ async def get_contract_file(
     )
 
 
-@router.get("/{contract_id}", response_model=ContractResponse)
+@router.get(
+    "/{contract_id}",
+    response_model=ContractResponse,
+    responses=refusal_responses({404: "No such contract."}),
+)
 async def get_contract(
     contract_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -575,7 +579,11 @@ def _refuse_places_beyond_contract_currency(contract, payload: dict, body) -> No
     "/{contract_id}",
     response_model=ContractResponse,
     responses=refusal_responses(
-        {400: "`vendor_id` names no vendor in this workspace.", 404: "No such contract."}
+        {
+            400: "`vendor_id` names no vendor in this workspace.",
+            404: "No such contract.",
+            409: "The contract's figures can no longer be edited.",
+        }
     ),
 )
 async def update_contract(
@@ -664,7 +672,13 @@ async def update_contract(
     return _to_response(contract, user, vendor_name=vendor_name, spend=spend)
 
 
-@router.delete("/{contract_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{contract_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such contract.", 409: "The contract's status does not allow deleting it."}
+    ),
+)
 async def delete_contract(
     contract_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -770,7 +784,13 @@ async def _transition(
     return _to_response(contract, user, vendor_name=vendor_name, spend=spend)
 
 
-@router.post("/{contract_id}/activate", response_model=ContractResponse)
+@router.post(
+    "/{contract_id}/activate",
+    response_model=ContractResponse,
+    responses=refusal_responses(
+        {404: "No such contract.", 409: "The contract's status does not allow this change."}
+    ),
+)
 async def activate_contract(
     contract_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -782,7 +802,13 @@ async def activate_contract(
     return await _transition("activate", contract_id, db, user, org_id)
 
 
-@router.post("/{contract_id}/terminate", response_model=ContractResponse)
+@router.post(
+    "/{contract_id}/terminate",
+    response_model=ContractResponse,
+    responses=refusal_responses(
+        {404: "No such contract.", 409: "The contract's status does not allow this change."}
+    ),
+)
 async def terminate_contract(
     contract_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -794,7 +820,13 @@ async def terminate_contract(
     return await _transition("terminate", contract_id, db, user, org_id)
 
 
-@router.post("/{contract_id}/cancel", response_model=ContractResponse)
+@router.post(
+    "/{contract_id}/cancel",
+    response_model=ContractResponse,
+    responses=refusal_responses(
+        {404: "No such contract.", 409: "The contract's status does not allow this change."}
+    ),
+)
 async def cancel_contract(
     contract_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -813,6 +845,7 @@ async def cancel_contract(
         {
             400: "The new `end_date` is not after the current one.",
             404: "No such contract.",
+            409: "The contract's status does not allow renewing it.",
         }
     ),
 )
@@ -1033,7 +1066,16 @@ async def _load_po(db: AsyncSession, *where) -> PurchaseOrder | None:
     ).scalar_one_or_none()
 
 
-@router.post("/{contract_id}/create-po", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{contract_id}/create-po",
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such contract.",
+            409: "The contract cannot raise this purchase order, or the PO number is taken.",
+        }
+    ),
+)
 async def create_po_from_contract(
     contract_id: uuid.UUID,
     body: ContractCreatePORequest,

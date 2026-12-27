@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_account_step_up
 from app.api.deps import get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -47,7 +48,16 @@ async def _check(db: AsyncSession, org: Organization, caller_mid, user_id: uuid.
         ) from None
 
 
-@router.post("/rehome", response_model=RehomeResponse)
+@router.post(
+    "/rehome",
+    response_model=RehomeResponse,
+    responses=refusal_responses(
+        {
+            404: "No such member.",
+            409: "A claim is backed, or the member is not the partner's to re-home.",
+        }
+    ),
+)
 async def rehome_member(
     body: RehomeRequest,
     request: Request,

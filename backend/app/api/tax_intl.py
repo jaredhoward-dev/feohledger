@@ -165,6 +165,7 @@ def _require_rate_adapter(org: Organization):
         {
             400: "The rate lookup is not valid for that country.",
             404: "No tax rules for that country.",
+            409: "The configured tax-rate provider is not supported.",
         }
     ),
 )
@@ -202,6 +203,7 @@ async def lookup_tax_rate(
         {
             400: "The computation is not valid for that country.",
             404: "No tax rules for that country.",
+            409: "The configured tax-rate provider is not supported.",
         }
     ),
 )
@@ -249,6 +251,7 @@ async def compute_vat_endpoint(
         {
             400: "The computation is not valid for that country.",
             404: "No tax rules for that country.",
+            409: "The configured tax-rate provider is not supported.",
         }
     ),
 )

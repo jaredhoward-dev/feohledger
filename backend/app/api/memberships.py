@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_account_step_up, session_is_own_proof, workspace_sign_in_url
 from app.api.deps import get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal, membership_leave_open_records_detail
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -207,7 +208,13 @@ async def _refuse_while_open_records_hold(
     return holds
 
 
-@router.post("/leave", status_code=204)
+@router.post(
+    "/leave",
+    status_code=204,
+    responses=refusal_responses(
+        {409: "The caller owns it, is its last admin, has open records, or has no other."}
+    ),
+)
 async def leave_workspace(
     request: Request,
     body: LeaveRequest | None = None,
