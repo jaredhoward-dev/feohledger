@@ -1055,6 +1055,9 @@ Response:
   outstanding_amount, reporting_outstanding_amount, reporting_currency,
   reporting_outstanding_unconverted_count, invoice_count, open_exceptions,
   open_po_amount}`
+- `open_exceptions` counts **open and escalated** exceptions, the dashboard's
+  population (`exception_lifecycle.ACTIONABLE_STATUSES`). It left escalated ones
+  out, so an entity whose flags had all been escalated read 0 (decisions §1022).
 - `consolidated` — the same metric block computed with `entity_id=None`
   (equals the sum across `entities[]`)
 
@@ -1195,6 +1198,22 @@ case **deterministic** (a copilot `plan_id` must not flap between reads), it
 does not invent an ordering. Guard:
 `tests/test_cashflow_forecast_api.py::test_two_payment_schedules_do_not_double_count_the_invoice`.
 
+### A commitment is net of the credits applied to it
+
+`commitment_rows` takes the credit memos **applied** to an invoice off its
+amount, as the payment run that pays it does
+(`payment_runs.net_payable_amounts`; decisions §1022). It used the face amount,
+so a USD 1,000 invoice carrying a USD 400 credit was forecast at USD 1,000: the
+cash position, the shortfall email and the copilot's plan all took out USD 400
+nobody will pay. An open or void memo changes nothing. A foreign invoice's
+locked reporting amount prices the whole invoice, so the same share of it is
+left. An invoice credited in full stays in the rows at zero, so the overdue
+**count** still matches the dashboard's.
+
+Only the cash projections are net. The dashboard's overdue and due-soon totals,
+its aging, and the AP balance state each invoice's face amount. Guard:
+`tests/test_cashflow_applied_credits.py`.
+
 ### `unconverted_count` — the outflow-side currency caveat
 
 Every commitment row is expressed in the org's **reporting** currency via the
@@ -1309,6 +1328,13 @@ returning "no threshold" rather than raising.
 | `aging_snapshot` | as_of_date, current, days_30, days_60, days_90, days_90_plus, total, reporting_currency, unconverted_count. The bands are in the org's **reporting currency** — the rate locked on each invoice, else face value, with those face-value rows counted on `unconverted_count` (the dashboard `aging_reporting` rule, and the figure the CFO `reporting_accounts_payable_balance` they reconcile with uses). Both the export route and the emailed report call ONE builder, `ap_commitments.aging_snapshot_buckets`; they used to be two hand-copied loops that summed raw `Invoice.amount` across currencies, so a ¥1,000,000 invoice sat in a band as "1000000.00" beside dollars in a file that names no currency. `as_of_date` defaults to `utc_today()` — neither caller passes `snapshot_date`, and both bucket against a UTC `today`, so a local-time default labelled the file with one date while the buckets were computed as of another |
 | `cashflow_forecast` | period, period_start, period_end, scheduled_amount, committed_amount, pending_amount, discount_eligible_amount, count, overdue_amount, overdue_count. The last two are the AP already past due, carried into the first period (inside `scheduled_amount`, outside committed / pending — see [Overdue AP](#overdue-ap-is-carried-into-the-first-period)); a caller reporting no overdue figure exports them blank, not `0` |
 | `expense_register` | date, merchant, category, amount, currency, gl_code, payment_method, status, report_number |
+
+**Money keeps its currency's places** (decisions §1022): a register's amount is
+written on its own row's currency grid (`report_export.money_text`: three places
+for KWD / BHD / OMR and the other three-decimal currencies, two for every
+other), and a reporting-currency total on the grid it was rounded to (§840). The
+files cut everything to the cent, so a dinar register did not add up to the
+ledger. A row that records no currency is written as stored.
 
 `cashflow_forecast` is forward-looking — it takes `granularity` +
 `horizon_days` (not `period_days`) and runs the same forecast query as the
