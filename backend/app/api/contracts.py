@@ -86,9 +86,10 @@ from app.services.contract_controls import (
     contract_renew_refusal,
     contract_transition_refusal,
 )
-from app.services.contract_spend import compute_spend_summary
+from app.services.contract_spend import compute_spend_summaries, compute_spend_summary
 from app.services.memberships import load_member
 from app.services.report_export import csv_safe_cell
+from app.services.requisition_service import line_total as priced_line_total
 from app.services.storage import upload_contract_file, upload_refusal_detail
 from app.services.vendor_matching import get_vendor_in_scope
 from app.tenant import (
@@ -165,7 +166,9 @@ def _to_response(
     user: User,
     *,
     vendor_name: str | None = None,
-    spend: ContractSpendSummary | None = None,
+    # Required: every answer replaces a row or the open contract on screen, so
+    # one without it blanks the Spend column or the panel (decisions §1015).
+    spend: ContractSpendSummary,
 ) -> ContractResponse:
     return ContractResponse(
         id=str(contract.id),
@@ -392,7 +395,8 @@ async def list_contracts(
         .limit(pagination.limit)
     )
     rows = (await db.execute(paged)).all()
-    items = [_to_response(c, user, vendor_name=name) for c, name in rows]
+    spend = await compute_spend_summaries(db, [c for c, _ in rows])
+    items = [_to_response(c, user, vendor_name=name, spend=spend[c.id]) for c, name in rows]
     return ContractListResponse(
         items=items, total=total, page=pagination.page, page_size=pagination.page_size
     )
@@ -507,7 +511,8 @@ async def create_contract(
     )
     await db.commit()
     fresh = await _get_contract_or_404(db, contract.id)
-    return _to_response(fresh, user, vendor_name=vendor.name)
+    spend = await compute_spend_summary(db, fresh)
+    return _to_response(fresh, user, vendor_name=vendor.name, spend=spend)
 
 
 @router.get("/file/{file_key:path}")
@@ -742,7 +747,8 @@ async def upload_document(
     await db.commit()
     contract = await _get_contract_or_404(db, contract.id)
     vendor_name = await _vendor_name(db, contract.vendor_id)
-    return _to_response(contract, user, vendor_name=vendor_name)
+    spend = await compute_spend_summary(db, contract)
+    return _to_response(contract, user, vendor_name=vendor_name, spend=spend)
 
 
 # --------------------------------------------------------------------------
@@ -873,10 +879,17 @@ async def renew_contract(
         )
     refuse_places_beyond(((n, getattr(body, n)) for n in CONTRACT_MONEY_FIELDS), contract.currency)
     contract.end_date = body.end_date
-    if body.total_value is not None:
-        contract.total_value = body.total_value
-    if body.spend_limit is not None:
-        contract.spend_limit = body.spend_limit
+    # What this renewal changed. The spend limit is the cap a not-to-exceed
+    # contract is held to, so the audit row says it moved, and from what to
+    # what (decisions §1015).
+    renewed: dict = {"end_date": body.end_date.isoformat(), "fields": ["end_date"]}
+    for name in CONTRACT_MONEY_FIELDS:
+        old, new = getattr(contract, name), getattr(body, name)
+        if new is None or new == old:
+            continue
+        setattr(contract, name, new)
+        renewed["fields"].append(name)
+        renewed[name] = {"old": str(old) if old is not None else None, "new": str(new)}
     contract.status = ContractStatus.active
     if contract.activated_at is None:
         # Renewing a draft puts it in force without passing through activate,
@@ -892,7 +905,7 @@ async def renew_contract(
         action="contract.renewed",
         entity_type="contract",
         entity_id=contract.id,
-        details={"end_date": body.end_date.isoformat()},
+        details=renewed,
     )
     await db.commit()
     contract = await _get_contract_or_404(db, contract.id)
@@ -1058,6 +1071,17 @@ def _po_response(po: PurchaseOrder, contract_id: uuid.UUID) -> dict:
     }
 
 
+def _line_amount(line: ContractLineItem, currency: str | None) -> Decimal | None:
+    """What a contract line comes to: its stated total, else its quantity at
+    its price, on the currency's grid. ``None`` when it states neither — a
+    description, or a rate with no quantity. A line's total is optional, and one
+    left blank used to count as nothing, so the PO understated what it ordered
+    and drew too little of a not-to-exceed cap (decisions §1015)."""
+    if line.total is not None:
+        return line.total
+    return priced_line_total(line.quantity, line.unit_price, currency)
+
+
 async def _load_po(db: AsyncSession, *where) -> PurchaseOrder | None:
     return (
         await db.execute(
@@ -1090,7 +1114,9 @@ async def create_po_from_contract(
 
     Vendor, line items, and total are copied from the contract. ``po_number``
     defaults to ``PO-<contract_number>-<short>`` and ``total`` to the sum of
-    the lines the PO carries (falling back to ``total_value``). The lines are
+    the lines the PO carries (falling back to ``total_value`` when no lines are
+    named); a line stating no total counts, and is copied, at its quantity times
+    its price. The lines are
     the ones ``line_item_ids`` names, else every contract line — unless the
     body states ``total``, when an unnamed set is none (decisions §831). A
     named line not on this contract (or named twice) is 422
@@ -1177,18 +1203,22 @@ async def create_po_from_contract(
         chosen = list(contract.line_items)
     else:
         chosen = []
-    line_total = sum((li.total or Decimal(0)) for li in chosen)
+    # The contract's currency — its line items and `total_value`, which the
+    # PO's figures are taken from, are denominated in it.
+    currency = po_currency_code(contract.currency)
+    amounts = {li.id: _line_amount(li, currency) for li in chosen}
+    line_total = sum((a for a in amounts.values() if a is not None), Decimal(0))
     if body.total is not None:
         total = body.total
+    elif body.line_item_ids is not None:
+        # The named lines, never the whole contract's value: naming only a
+        # credit line made a PO for all of it. A PO is never negative.
+        total = max(line_total, Decimal(0))
     elif line_total > 0:
         total = line_total
     else:
         total = contract.total_value or Decimal(0)
-    _raise_if(
-        contract_po_lines_refusal(
-            lines_total=line_total, total=total, currency=po_currency_code(contract.currency)
-        )
-    )
+    _raise_if(contract_po_lines_refusal(lines_total=line_total, total=total, currency=currency))
 
     _raise_if(contract_create_po_refusal(contract))
 
@@ -1204,9 +1234,6 @@ async def create_po_from_contract(
         if taken is not None:
             raise contract_po_number_refusal(explicit_number).http()
 
-    # The contract's currency — its line items and `total_value`, which this
-    # total is taken from, are denominated in it.
-    currency = po_currency_code(contract.currency)
     drawn = (
         await db.execute(
             select(PurchaseOrder.total, PurchaseOrder.currency).where(
@@ -1245,7 +1272,7 @@ async def create_po_from_contract(
                 description=li.description,
                 quantity=li.quantity,
                 unit_price=li.unit_price,
-                total=li.total,
+                total=amounts[li.id],
                 # The contract line's item code is the SKU snapshot (migration
                 # 0111); a contract line has no catalog item behind it.
                 sku=(li.item_code or "").strip() or None,
