@@ -531,9 +531,10 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   A **duplicate whose own sanctions screen is an unresolved `match` or
   `review`** → 409 `vendor_merge_unresolved_screen` (decisions §946): its
   invoices would leave that hold unjudged.
-  A **row that stayed busy** for the whole of
+  A **vendor, ERP link or row to be moved that stayed busy** for the whole of
   `FEOH_PAYMENT_INVOICE_LOCK_TIMEOUT_MS` → 409 `vendor_merge_busy` (decisions
-  §1005): nothing was written; send it again.
+  §1005): nothing was written; send it again. A card mint holds its vendor
+  through the issuer's call, so one slow mint can cause it.
   Each is a coded refusal (`{code, message, params}`,
   `api/refusals.py::coded_refusal`) so the web app states it in the reader's
   language: `vendor_merge_self`, `vendor_merge_no_duplicates`,

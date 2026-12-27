@@ -117,9 +117,12 @@ What happens per card, each with its own audit row on the card
   `card.cancel_deferred_to_void`, reported as `requires_payment_void`. Closing
   it without the void would leave the books saying paid while the vendor can
   never be paid; the void (`POST /api/payments/{id}/void`, `payment.void`)
-  closes the card and reopens the invoice in one step. Such a card is reported
-  without being locked, so a void of it that is already running is not waited
-  for (§ Vendors and money rows, decisions §1005).
+  closes the card and reopens the invoice in one step.
+- **Behind a payment somebody is working on**, a void of it for example →
+  **left live**, `card.cancel_failed` with the outcome `card_busy`, reported as
+  `not_closed`. The void may or may not get the issuer to close the card, and
+  it cannot be waited for (§ Vendors and money rows, decisions §1005). Run
+  Cancel live cards again: it closes the card, or finds it closed.
 - **Provider did not confirm** (refused, outage, cards switched off,
   unregistered provider) → **left live**, `card.cancel_failed` with the outcome
   tag, reported as `not_closed`. The vendor write still commits — refusing to
@@ -565,8 +568,8 @@ them without waiting, or lets the vendor go first.
 | Payment webhook (settlement, return), reconciler, settlement acceptance, ERP payment sync | payment, or payment then invoice | none |
 | Card webhook | payment, invoice, card | none |
 | Direct card mint (`POST /api/cards/generate`) | the invoice, after the vendor, bounded wait | `FOR SHARE`, first. Safe: whoever holds the invoice wants the vendor `FOR SHARE` at most, and the two are granted together |
-| Vendor merge | every row it writes, `SKIP LOCKED`; if one is busy it lets the vendors go and waits holding nothing | canonical and duplicates, first |
-| Closing a vendor's cards (block, reject, deactivate, sanctions match, merge) | unbooked cards only. A card behind a live payment is reported, not locked | held by the caller |
+| Vendor merge | every row it writes, `SKIP LOCKED`; if one is busy it lets the vendors go and waits holding nothing | canonical and duplicates, first. Every wait is bounded, these too (409 `vendor_merge_busy`) |
+| Closing a vendor's cards (block, reject, deactivate, sanctions match, merge) | unbooked cards, waiting for each: their holders never want the vendor. A booked card and its payment are tried with `SKIP LOCKED`; busy ones are reported `card_busy`, to try again | held by the caller |
 | Bank-change approval | none; it adds exceptions, whose foreign key does not wait for the void's or the dispatch's invoice lock | the vendor and those it was merged into |
 
 So a merge that meets a void waits for it, then finds the invoice approved and

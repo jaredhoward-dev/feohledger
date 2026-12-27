@@ -1056,7 +1056,8 @@ an un-payable canonical cancels the vendor's live, **unbooked** cards in the
 same transaction (`services/vendor_card_revocation.py`). Same provider-first
 leg as the void (`card_issuance.cancel_card_at_provider`), same outcome
 vocabulary. A card behind a live payment is left for the payment void and
-reported `requires_payment_void`; a card the provider did not confirm closed is
+reported `requires_payment_void`; a card the provider did not confirm closed, or
+whose payment is being voided at that moment (`card_busy`), is
 reported `not_closed` and stays live until `POST /api/vendors/{id}/cancel-cards`
 succeeds. Full table of doors and outcomes:
 [vendor-management.md](vendor-management.md) § Leaving `active` cancels the
