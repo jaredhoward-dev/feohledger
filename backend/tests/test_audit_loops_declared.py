@@ -107,7 +107,6 @@ NOT_MOVED_YET = {
     "api/payments.py::verify_run_nacha::dispatch_audit",
     "api/workflow_definitions.py::bulk_delete_workflows::_audit_workflow_deleted",
     "services/commerce_sync.py::plan_receipt::_audit",
-    "services/gl_recode.py::bulk_recode_gl::dispatch_audit",
     "services/payment_runs.py::create_payment_run_for_invoices::audit_applied_discount",
     # `dispatch_auth_audit` has no batch form, and swallows a failed write.
     "services/scim_groups.py::reconcile_members::reconcile_user_roles",
