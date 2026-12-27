@@ -30,6 +30,7 @@ const REASON_KEYS = {
 	file_missing: 'audit.extractionReason.fileMissing',
 	file_too_large: 'audit.extractionReason.fileTooLarge',
 	unreadable_file: 'audit.extractionReason.unreadableFile',
+	not_an_invoice: 'audit.extractionReason.notAnInvoice',
 	ai_unavailable: 'audit.extractionReason.aiUnavailable',
 	timed_out: 'audit.extractionReason.timedOut',
 	ai_unusable_answer: 'audit.extractionReason.aiUnusableAnswer',

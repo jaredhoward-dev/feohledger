@@ -70,6 +70,8 @@ _VAT_PREFIX_TO_COUNTRY = {
     "EL": "GR",
     # UK (post-Brexit) keeps the GB prefix.
     "GB": "GB",
+    # Northern Ireland: VAT prefix XI, ISO-2 GB.
+    "XI": "GB",
 }
 
 

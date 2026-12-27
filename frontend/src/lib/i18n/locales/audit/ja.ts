@@ -474,6 +474,7 @@ export const messages = {
 	'audit.extractionReason.fileMissing': "アップロードされたファイルが見つかりません。請求書をもう一度アップロードしてください。",
 	'audit.extractionReason.fileTooLarge': "ファイルが大きすぎてAIが読み取れません。より小さいファイルか、ページ数を減らしてアップロードしてください。",
 	'audit.extractionReason.unreadableFile': "ファイルを請求書として読み取れませんでした。ファイルが開けるか確認するか、手動で入力してください。",
+	'audit.extractionReason.notAnInvoice': "このファイルは貸方票など、請求書ではない文書です。請求書として入力せず、クレジットは「貸方票」に登録してください。",
 	'audit.extractionReason.aiUnavailable': "AIサービスに接続できませんでした。数分後にもう一度お試しください。",
 	'audit.extractionReason.timedOut': "ファイルの読み取りに時間がかかりすぎたため中止しました。数分後にもう一度お試しください。",
 	'audit.extractionReason.aiUnusableAnswer': "AIはこのファイルを正しく読み取れませんでした。もう一度お試しいただくか、手動で入力してください。",

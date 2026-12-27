@@ -172,3 +172,17 @@ def test_adapter_single_rate_still_emits_tax_rate():
 async def test_test_connection_true():
     adapter = EInvoiceExtractionAdapter({})
     assert await adapter.test_connection() is True
+
+
+@pytest.mark.asyncio
+async def test_a_credit_note_fails_the_read_and_says_it_is_not_an_invoice():
+    """`unreadable_file` tells the reader to key the details by hand, which would
+    turn a credit into a bill."""
+    credit = _UBL.replace(b"<cbc:InvoiceTypeCode>380<", b"<cbc:InvoiceTypeCode>381<")
+    assert credit != _UBL
+    result = await EInvoiceExtractionAdapter({}).extract(
+        file_bytes=credit, file_key="credit.xml", mime_type="application/xml"
+    )
+    assert result.success is False
+    assert result.reason == "not_an_invoice"
+    assert result.amount.value is None

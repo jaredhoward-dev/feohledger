@@ -1,4 +1,4 @@
-"""The officially published code lists behind BR-CL-16, BR-CL-23 and BR-CL-25.
+"""The officially published code lists behind the BR-CL-* rules.
 
 Codes only. Names, descriptions, schemas and Schematron files are not copied
 here: this repository is public, and vendoring the validation artefacts is a
@@ -10,8 +10,8 @@ the official validators use:
 https://ec.europa.eu/digital-building-blocks/sites/spaces/DIGITAL/pages/467108974/Registry+of+supporting+artefacts+to+implement+EN16931
 
 * "Full listing of the code lists as used in EN16931", version 18.0, published
-  2026-10-12, in force from 2026-11-15 (Excel, tabs ``Unit``, ``Payment`` and
-  ``EAS``, and the genericode files dated 2026-11-15).
+  2026-10-12, in force from 2026-11-15 (Excel, tabs ``Unit``, ``Payment``,
+  ``EAS``, ``1001``, ``Currency`` and ``Country``, and the genericode files dated 2026-11-15).
 * "EAS code list", version 17.0, same dates.
 
 **Checked 2026-12-26.** The Excel, the genericode files and the lists inside the
@@ -165,5 +165,51 @@ CEF_EAS_SCHEMES: frozenset[str] = frozenset(
     0246 0248 9910 9913 9914 9915 9918 9919 9920 9922 9923 9924 9925 9926 9927 9928 9929 9930
     9931 9932 9933 9934 9935 9936 9937 9938 9939 9940 9941 9942 9943 9944 9945 9946 9947 9948
     9949 9950 9951 9952 9953 9957 9959 9960 AN AQ AS AU EM XA
+    """.split()
+)
+
+# UNTDID 1001, the EN 16931 subset (BT-3), split by the listing's own column
+# "EN16931 interpretation": 49 types that charge the buyer, 13 that credit it.
+UNTDID_1001_INVOICE_TYPES: frozenset[str] = frozenset(
+    """
+    71 80 82 84 102 130 202 203 204 211 218 219 295 325 326 331 380 382 383 384 385 386 387 388
+    389 390 393 394 395 456 457 471 472 473 500 501 527 553 575 623 633 751 780 817 870 875 876
+    877 935
+    """.split()
+)
+
+UNTDID_1001_CREDIT_NOTE_TYPES: frozenset[str] = frozenset(
+    """
+    81 83 261 262 296 308 381 396 420 458 502 503 532
+    """.split()
+)
+
+# ISO 4217 as EN 16931 uses it (BT-5): 178 codes, ``CNH`` (offshore yuan) included.
+EN16931_CURRENCIES: frozenset[str] = frozenset(
+    """
+    AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN
+    BZD CAD CDF CHE CHF CHW CLF CLP CNH CNY COP COU CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB
+    EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD
+    JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP
+    MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR
+    RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND
+    TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XAG XAU XBA XBB
+    XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG
+    """.split()
+)
+
+# ISO 3166-1 alpha-2 as EN 16931 extends it (BT-40 / BT-55): 251 codes. The two
+# that are not ISO's are ``1A`` (Kosovo) and ``XI`` (Northern Ireland).
+EN16931_COUNTRY_CODES: frozenset[str] = frozenset(
+    """
+    1A AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ
+    BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO
+    DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU
+    GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW
+    KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU
+    MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW
+    PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF
+    TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XI YE YT
+    ZA ZM ZW
     """.split()
 )

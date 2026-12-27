@@ -479,6 +479,7 @@ export const enAudit = {
 	'audit.extractionReason.fileMissing': "The uploaded file could not be found. Upload the invoice again.",
 	'audit.extractionReason.fileTooLarge': "The file is too large for the AI to read. Upload a smaller file or fewer pages.",
 	'audit.extractionReason.unreadableFile': "The file could not be read as an invoice. Check that it opens, or enter the details by hand.",
+	'audit.extractionReason.notAnInvoice': "The file is a credit note or another document that is not an invoice. Do not enter it as a bill: record a credit under Credit Memos.",
 	'audit.extractionReason.aiUnavailable': "The AI service could not be reached. Try again in a few minutes.",
 	'audit.extractionReason.timedOut': "Reading the file took too long and was stopped. Try again in a few minutes.",
 	'audit.extractionReason.aiUnusableAnswer': "The AI could not give a usable reading of this file. Try again, or enter the details by hand.",

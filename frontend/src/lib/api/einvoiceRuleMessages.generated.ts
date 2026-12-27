@@ -19,7 +19,7 @@ export const E_INVOICE_RULE_MESSAGE_KEYS = {
 	'BR-AE-05': 'invoices.modal.einvoice.rule.vatCategory05',
 	// VAT category taxable amount must equal the sum of its invoice lines
 	'BR-AE-08': 'invoices.modal.einvoice.rule.vatCategory08',
-	// Invoice type code must be a member of UNTDID 1001
+	// Invoice type code must be an invoice type of UNTDID 1001
 	'BR-CL-01': 'invoices.modal.einvoice.rule.brCl01',
 	// Document currency must be a member of ISO 4217 (alphabetic)
 	'BR-CL-03': 'invoices.modal.einvoice.rule.brCl03',
@@ -113,4 +113,5 @@ export const E_INVOICE_OPAQUE_CODES = [
 	'inconsistent',
 	'malformed',
 	'missing',
+	'unsupported',
 ] as const;

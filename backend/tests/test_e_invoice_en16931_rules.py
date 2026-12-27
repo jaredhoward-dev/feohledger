@@ -308,7 +308,7 @@ def test_br_cl_01_invoice_type_code_must_be_untdid_1001():
     doc.invoice_type_code = "999"
     assert ("invoice_type_code", "BR-CL-01") in _pairs(code_list_errors(doc))
 
-    doc.invoice_type_code = "381"  # credit note
+    doc.invoice_type_code = "384"  # corrected invoice
     assert "BR-CL-01" not in _codes(code_list_errors(doc))
 
 
@@ -433,6 +433,58 @@ def test_every_currency_the_codebase_already_models_is_in_the_iso_list():
     assert set(_MINOR_UNIT_EXPONENTS) <= codelists.ISO_4217_CURRENCIES
 
 
+def test_the_published_header_lists_are_held_whole():
+    from app.services.e_invoice import official_code_lists as lists
+
+    assert len(lists.UNTDID_1001_INVOICE_TYPES) == 49
+    assert len(lists.UNTDID_1001_CREDIT_NOTE_TYPES) == 13
+    assert not lists.UNTDID_1001_INVOICE_TYPES & lists.UNTDID_1001_CREDIT_NOTE_TYPES
+    assert len(lists.EN16931_CURRENCIES) == 178
+    assert len(lists.EN16931_COUNTRY_CODES) == 251
+    # An organization's own address does not offer the e-invoice-only code.
+    assert "XI" not in codelists.ISO_3166_ALPHA2
+    # Stored amounts may still carry a withdrawn currency; a sent document may not.
+    assert "HRK" in codelists.ISO_4217_CURRENCIES
+    assert not codelists.is_valid_currency("HRK")
+
+
+def test_a_northern_ireland_vat_number_is_accepted():
+    """XI is not an ISO country, and the official BR-CO-09 lists it."""
+    doc = _doc()
+    doc.seller.tax_id = "XI123456789"
+    doc.seller.country_code = "GB"
+    doc.buyer.country_code = "XI"
+    assert code_list_errors(doc) == []
+
+
+def test_offshore_yuan_is_a_listed_currency():
+    doc = _doc()
+    doc.currency = "CNH"
+    assert code_list_errors(doc) == []
+
+
+@pytest.mark.parametrize("code", ["471", "472", "473", "500", "501"])
+def test_the_newer_invoice_types_are_listed(code):
+    doc = _doc()
+    doc.invoice_type_code = code
+    assert code_list_errors(doc) == []
+    assert codelists.document_kind(code) == "invoice"
+
+
+@pytest.mark.parametrize("code", ["81", "381", "502", "503", "532"])
+def test_a_credit_note_type_is_known_as_a_credit_and_never_claims_the_invoice_profile(code):
+    """Our UBL root is `Invoice`, and a credit note has its own root."""
+    doc = _doc()
+    doc.invoice_type_code = code
+    assert codelists.document_kind(code) == "credit_note"
+    assert _pairs(code_list_errors(doc)) == {("invoice_type_code", "BR-CL-01")}
+
+
+@pytest.mark.parametrize("code", [None, "", "999", "320"])
+def test_an_unlisted_document_type_has_no_kind(code):
+    assert codelists.document_kind(code) is None
+
+
 def test_the_published_lists_are_held_whole():
     """Counts from the Commission's version 18.0 listing. A refresh changes them
     on purpose; an edit that drops codes would refuse a conforming send."""
@@ -474,7 +526,7 @@ def test_the_mappers_default_vat_category_is_in_the_en16931_subset():
 def test_the_generators_default_invoice_type_code_is_in_untdid_1001():
     from app.services.e_invoice.generate import _DEFAULT_INVOICE_TYPE_CODE
 
-    assert codelists.is_valid_document_type(_DEFAULT_INVOICE_TYPE_CODE)
+    assert codelists.is_valid_invoice_type(_DEFAULT_INVOICE_TYPE_CODE)
 
 
 # ---------------------------------------------------------------------------
@@ -698,3 +750,39 @@ def test_the_br_dec_ids_reach_the_client_catalogue():
         "BR-DEC-20",
         "BR-DEC-23",
     } <= ids
+
+
+def test_a_northern_ireland_suppliers_invoice_can_be_sent():
+    """The whole outbound path, not one rule: the seller's country comes from
+    the VAT prefix, so XI also has to map to a country and pass its format."""
+    from app.services.e_invoice.validate import validate_document
+
+    invoice = Invoice(
+        invoice_number="NI-1",
+        vendor_name="Belfast Supplies Ltd",
+        vendor_tax_id="XI123456789",
+        amount=Decimal("120.00"),
+        currency="GBP",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 1, 31),
+        subtotal=Decimal("100.00"),
+        tax_amount=Decimal("20.00"),
+        tax_rate=Decimal("20.00"),
+    )
+    line = InvoiceLineItem(
+        line_number=1,
+        description="Widget",
+        quantity=Decimal("1"),
+        unit_price=Decimal("100.00"),
+        total=Decimal("100.00"),
+        tax=Decimal("20.00"),
+    )
+    doc = invoice_to_einvoice_document(
+        invoice, [line], BuyerIdentity(name="Buyer Co", country_code="DE")
+    )
+    for party in (doc.seller, doc.buyer):
+        party.endpoint_id, party.endpoint_scheme_id = "123456789", "9932"
+
+    assert doc.seller.country_code == "GB"
+    assert validate_document(doc) == []
+    assert bis3_conformance_errors(doc) == []

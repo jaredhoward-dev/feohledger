@@ -70,8 +70,8 @@ _TAX_ID_PATTERNS: dict[str, re.Pattern[str]] = {
     "SE": re.compile(r"^SE\d{12}$"),
     "SI": re.compile(r"^SI\d{8}$"),
     "SK": re.compile(r"^SK\d{10}$"),
-    # --- UK VAT (GB prefix) ---
-    "GB": re.compile(r"^GB(\d{9}|\d{12}|GD\d{3}|HA\d{3})$"),
+    # --- UK VAT (GB prefix; XI for Northern Ireland, same number) ---
+    "GB": re.compile(r"^(?:GB|XI)(\d{9}|\d{12}|GD\d{3}|HA\d{3})$"),
     # --- GST / ABN ---
     "AU": re.compile(r"^\d{11}$"),  # ABN — 11 digits
     "NZ": re.compile(r"^\d{8,9}$"),  # GST / IRD number
