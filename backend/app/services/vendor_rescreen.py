@@ -223,6 +223,8 @@ async def screen_one_due_vendor(
                     org_settings=org_settings,
                     check_type=check_type,
                     actor_id=actor_id,
+                    sent=request,
+                    sent_inputs_hash=inputs,
                 )
                 await db.commit()
                 return RecordedScreen(outcome, was_flagged)

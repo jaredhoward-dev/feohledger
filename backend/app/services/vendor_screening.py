@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import Row, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sanctions_check import SanctionsCheck
@@ -75,6 +75,11 @@ from app.services.sanctions_adjudication import (
 from app.services.sanctions_categories import (
     has_adverse_media,
     merge_categories_into_raw_response,
+)
+from app.services.screened_vendor import (
+    SUPERSEDED_HOLDS,
+    SUPERSEDED_IGNORED,
+    SUPERSEDED_KEY,
 )
 from app.services.vendor_card_revocation import VendorCardRevocation, revoke_vendor_cards
 
@@ -210,9 +215,12 @@ def screen_request(vendor: Vendor | Row) -> ScreenRequest:
     )
 
 
-async def _screened_inputs_changed(db: AsyncSession, vendor: Vendor) -> bool:
+async def _screened_inputs_changed(
+    db: AsyncSession, vendor: Vendor, sent: ScreenRequest | None
+) -> bool:
     """Whether the committed vendor (or this transaction's own edit of it) no
-    longer has what ``vendor``, as loaded before the provider was called, sent.
+    longer has what was sent: ``sent``, or by default what ``vendor``, as loaded
+    before the provider was called, says.
     Columns, not the instance, so the session's stale copy is not read back."""
     current = (
         await db.execute(
@@ -221,7 +229,7 @@ async def _screened_inputs_changed(db: AsyncSession, vendor: Vendor) -> bool:
             ).where(Vendor.id == vendor.id)
         )
     ).one()
-    return screen_request(current) != screen_request(vendor)
+    return screen_request(current) != (sent or screen_request(vendor))
 
 
 async def call_sanctions_provider(
@@ -314,14 +322,17 @@ async def record_screen(
     check_type: str,
     actor_id: uuid.UUID | None = None,
     correlation_id: uuid.UUID | None = None,
+    sent: ScreenRequest | None = None,
+    sent_inputs_hash: str | None = None,
 ) -> ScreenOutcome:
     """Record a provider result for `vendor` (steps 2-6 of the module
     docstring). `vendor` must be the instance as it was when `screening` was
     requested. If its screened inputs were changed since by someone else, the
     trail row is written but the vendor keeps its status and stays as due as it
-    was; only an uncovered hit is still applied (decisions §1012). Raises
-    :class:`ScreenNotRecordedError` when it cannot, and the caller must not
-    commit."""
+    was; only an uncovered hit is still applied (decisions §1012). A caller
+    that re-read `vendor` after the call says what was sent in `sent` and
+    `sent_inputs_hash`. Raises :class:`ScreenNotRecordedError` when it cannot,
+    and the caller must not commit."""
     try:
         return await _record_screen(
             db,
@@ -332,6 +343,8 @@ async def record_screen(
             check_type=check_type,
             actor_id=actor_id,
             correlation_id=correlation_id,
+            sent=sent,
+            sent_inputs_hash=sent_inputs_hash,
         )
     except Exception as exc:
         # Class only: a database error quotes the row, provider payload included.
@@ -353,6 +366,8 @@ async def _record_screen(
     check_type: str,
     actor_id: uuid.UUID | None,
     correlation_id: uuid.UUID | None,
+    sent: ScreenRequest | None,
+    sent_inputs_hash: str | None,
 ) -> ScreenOutcome:
     corr = correlation_id or uuid.uuid4()
 
@@ -378,7 +393,7 @@ async def _record_screen(
     # An edit or an ERP sync may have committed another name meanwhile. The
     # result is about the old one, so a clear must not stand for the new one,
     # nor end the screen it is due (decisions §1012).
-    inputs_changed = await _screened_inputs_changed(db, vendor)
+    inputs_changed = await _screened_inputs_changed(db, vendor, sent)
 
     row = SanctionsCheck(
         # On the vendor a merge would have moved it to; it screened this one.
@@ -401,8 +416,12 @@ async def _record_screen(
             ),
             # What was screened (decisions §477): an adjudication covers this
             # result only for these inputs.
-            SCREENED_INPUTS_KEY: await screened_inputs_hash(db, vendor),
+            SCREENED_INPUTS_KEY: sent_inputs_hash or await screened_inputs_hash(db, vendor),
         },
+        # Now, under the vendor's lock. The column's default is when the
+        # transaction began, which may be before the provider was called, and
+        # the newest check must be the one stored last.
+        checked_at=func.clock_timestamp(),
         correlation_id=corr,
     )
     db.add(row)
@@ -423,8 +442,17 @@ async def _record_screen(
     adjudicated = covering is not None
     # An uncovered hit holds the vendor whichever inputs it was for.
     applied = not inputs_changed or (screening.result != "clear" and not adjudicated)
+    if inputs_changed:
+        # Kept out of the vendor's own newest screen: nobody may judge it, or
+        # judge an older one while this one's hit holds (`screened_vendor`).
+        row.raw_response = {
+            **row.raw_response,
+            SUPERSEDED_KEY: SUPERSEDED_HOLDS if applied else SUPERSEDED_IGNORED,
+        }
     if applied:
-        vendor.screening_status = _STATUS_MAP.get(screening.result, "review")
+        if not (inputs_changed and vendor.screening_status == "match"):
+            # A hit on the old inputs never softens a match on the current ones.
+            vendor.screening_status = _STATUS_MAP.get(screening.result, "review")
         vendor.screening_adjudication_id = covering.id if covering is not None else None
     if not inputs_changed:
         vendor.last_screened_at = now
