@@ -86,7 +86,22 @@
 		unit_price: string;
 		gl_account_id: string;
 		uom: string;
+		// What the line orders: a punch-out cart's SKU and a catalog item's id.
+		// The form does not edit them, but a save replaces every line, so it has
+		// to send them back or the PO loses its SKU (decisions §1020).
+		item_code: string | null;
+		catalog_item_id: string | null;
 	}
+
+	const EMPTY_LINE: Readonly<LineRow> = {
+		description: '',
+		quantity: null,
+		unit_price: '',
+		gl_account_id: '',
+		uom: '',
+		item_code: null,
+		catalog_item_id: null
+	};
 
 	function toRow(li: RequisitionLineItemInput): LineRow {
 		return {
@@ -94,7 +109,9 @@
 			quantity: li.quantity ?? null,
 			unit_price: li.unit_price == null ? '' : String(li.unit_price),
 			gl_account_id: li.gl_account_id ?? '',
-			uom: li.uom ?? ''
+			uom: li.uom ?? '',
+			item_code: li.item_code ?? null,
+			catalog_item_id: li.catalog_item_id ?? null
 		};
 	}
 
@@ -123,7 +140,7 @@
 
 	// Seed a create modal with one empty line so the user has somewhere to type.
 	if (isCreate && lines.length === 0) {
-		lines = [{ description: '', quantity: null, unit_price: '', gl_account_id: '', uom: '' }];
+		lines = [{ ...EMPTY_LINE }];
 	}
 
 	let saving = $state(false);
@@ -246,7 +263,7 @@
 	);
 
 	function addLine() {
-		lines = [...lines, { description: '', quantity: null, unit_price: '', gl_account_id: '', uom: '' }];
+		lines = [...lines, { ...EMPTY_LINE }];
 	}
 
 	function removeLine(idx: number) {
@@ -280,14 +297,23 @@
 		saving = true;
 		try {
 			const lineItems: RequisitionLineItemInput[] = lines
-				.filter((l) => l.description.trim() || l.quantity != null || l.unit_price.trim())
+				.filter(
+					(l) =>
+						l.description.trim() ||
+						l.quantity != null ||
+						l.unit_price.trim() ||
+						l.item_code ||
+						l.catalog_item_id
+				)
 				.map((l, i) => ({
 					line_number: i + 1,
 					description: l.description.trim() || null,
 					quantity: l.quantity,
 					unit_price: l.unit_price.trim() || null,
 					gl_account_id: l.gl_account_id || null,
-					uom: l.uom.trim() || null
+					uom: l.uom.trim() || null,
+					item_code: l.item_code,
+					catalog_item_id: l.catalog_item_id
 				}));
 			// Refuse, don't repair: a price the exact parser can't read must not
 			// be silently coerced or dropped on its way to the wire.
@@ -522,6 +548,9 @@
 									{:else}
 										{l.description || '—'}
 									{/if}
+									{#if l.item_code}
+										<span class="line-sku">{m('procurement.sku', { sku: l.item_code })}</span>
+									{/if}
 								</td>
 								<td class="right">
 									{#if editable}
@@ -620,6 +649,12 @@
 		align-items: center;
 		gap: 10px;
 		margin-bottom: 12px;
+	}
+	.line-sku {
+		display: block;
+		font-size: 0.75rem;
+		color: var(--text-muted);
+		overflow-wrap: anywhere;
 	}
 	.muted {
 		font-size: 0.82rem;
