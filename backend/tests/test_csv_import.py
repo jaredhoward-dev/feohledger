@@ -85,6 +85,10 @@ class _StubSession:
     async def flush(self):
         self.flushed += 1
 
+    async def rollback(self):
+        # The importer starts the file again after asking for an exchange rate.
+        self.added.clear()
+
 
 @pytest.fixture
 def stub_refresh_warnings(monkeypatch):
@@ -429,7 +433,7 @@ async def test_import_vendors_local_audit_rows_are_written_in_file_order():
 
 
 @pytest.mark.asyncio
-async def test_import_invoices_local_audit_rows_keep_stubs_before_invoices():
+async def test_import_invoices_local_audit_rows_keep_stubs_before_invoices(monkeypatch):
     """`local` audit mode, an invoice file that mints stubs: the audit rows are
     the same rows in the same order as when each stub's row was written while
     its line was read, every `vendor.imported_csv` before the first
@@ -438,11 +442,17 @@ async def test_import_invoices_local_audit_rows_keep_stubs_before_invoices():
     csv_text = (
         "invoice_number,vendor_name,amount,currency,status\n"
         "INV-1,Alpha,10.00,USD,done\n"
-        # Refused AFTER its stub is minted: the stub session assigns no ids, so
-        # this reads as the first row's number for the same vendor.
+        # Refused AFTER its stub is minted, by the lookup faked below.
         "INV-001,Beta,20.00,USD,done\n"
         "INV-3,Gamma,30.00,USD,done\n"
     )
+
+    async def match(_db, number, _scope):
+        if number == "INV-001":
+            return SimpleNamespace(id=uuid.uuid4(), invoice_number="INV-1", entity_id=None)
+        return None
+
+    monkeypatch.setattr(csv_import_module, "find_normalized_number_match", match)
     db = _StubSession()
 
     result = await import_invoices_csv(db, uuid.uuid4(), csv_text, actor_id=uuid.uuid4())
@@ -577,7 +587,9 @@ async def test_import_invoices_refreshes_warnings_on_live_rows_only(stub_refresh
     assert refreshed == ["INV-R1", "INV-R4"]
     for call in stub_refresh_warnings.await_args_list:
         assert call.args[0] is db
-        assert call.kwargs == {"org_settings": settings}
+        assert call.kwargs["org_settings"] == settings
+        # Never left to ask an outside service from inside the import (§995).
+        assert call.kwargs["ahead"].settled
 
 
 async def test_import_invoices_without_historical_refuses_done_and_paid(stub_refresh_warnings):
