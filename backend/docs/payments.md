@@ -1650,7 +1650,11 @@ whoever the invoice names now, and two things change that while an invoice is
 paid without flagging it: a **vendor merge** moves paid invoices to the
 canonical vendor (§379), and a **bank change** skips paid invoices (§286). The
 void reads the invoice's vendor `FOR SHARE`, so a bank-change approval racing it
-is seen by whichever of the two runs second.
+is seen by whichever of the two runs second. The vendor is the last row it locks,
+after the payment, the invoice, the card and every provider call; a merge or a
+block that meets a void does not wait for it with the vendor held
+([vendor-management.md](vendor-management.md) § Vendors and money rows, decisions
+§1005).
 
 | The voided payment | The invoice now | Flag (`fraud_flag`, blocks the run and the ERP push) | Raisers (one flag each; none can clear their own) |
 |---|---|---|---|

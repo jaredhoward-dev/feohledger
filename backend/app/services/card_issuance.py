@@ -276,9 +276,11 @@ async def lock_invoices_for_mint(
 
     Lock modes and order:
 
-    - Vendors ``FOR SHARE``, then invoices ``FOR NO KEY UPDATE`` — vendor
-      before invoice, each in id order, the order ``vendor_merge`` takes them
-      in, so no cycle with it. ``FOR SHARE`` lets two mints for one vendor run
+    - Vendors ``FOR SHARE``, then invoices ``FOR NO KEY UPDATE``, each in id
+      order. The payment void takes them the other way round, but also ``FOR
+      SHARE``, so it never waits for this one's vendor lock; and
+      ``vendor_merge`` waits for no invoice while it holds a vendor (decisions
+      §1005). ``FOR SHARE`` lets two mints for one vendor run
       together but holds off a status change (deactivate / reject / block)
       until the card is committed, so the vendor-side check cannot go stale and
       whatever that change does about live cards sees this one.

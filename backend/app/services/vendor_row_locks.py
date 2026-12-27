@@ -12,6 +12,9 @@ The whole order, for a path that takes more than one of these: the link lock
 id, change requests by id. A path that locks a single vendor needs no order
 among vendors, but takes nothing earlier in that list after it.
 
+A path that holds a vendor never waits for a payment, an invoice or a booked
+card: the payment void holds those when it takes the vendor (decisions §1005).
+
 Recording a sanctions screen locks the vendor and every vendor it was merged
 into, so a path that may re-screen a vendor counts those among the vendors it
 locks (:func:`with_merge_survivors`).
