@@ -7,6 +7,7 @@ rollup totals.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -357,3 +358,66 @@ def test_a_yen_offer_is_scored_in_whole_yen():
     assert rec.roi.savings == Decimal("2469")
     assert result.total_savings_selected == Decimal("2469")
     assert result.total_outlay_selected == Decimal("120988")
+
+
+# ---------------------------------------------------------------------------
+# one invoice, one discount (decisions §1016)
+# ---------------------------------------------------------------------------
+
+
+def _two_offers_on_one_invoice():
+    """The same 1,000.00 invoice offered at 4 % and, re-sent, at 3 %."""
+    pay_by = date(2026, 1, 11)
+    better = replace(
+        _opp("better", base="1000.00", percent="4.00", pay_by=pay_by), invoice_id="inv-shared"
+    )
+    worse = replace(
+        _opp("worse", base="1000.00", percent="3.00", pay_by=pay_by), invoice_id="inv-shared"
+    )
+    return better, worse
+
+
+def test_two_offers_on_one_invoice_count_its_discount_once():
+    """The invoice is paid once and one payment takes one discount, so the pair
+    is worth 40.00 for 960.00, never 70.00 for 1,930.00."""
+    result = optimize(
+        list(_two_offers_on_one_invoice()),
+        cash_budget=None,
+        cost_of_capital_pct=Decimal("8.00"),
+        today=_TODAY,
+    )
+    assert {r.opportunity.offer_id: r.selected for r in result.recommendations} == {
+        "better": True,
+        "worse": False,
+    }
+    assert result.total_savings_available == Decimal("40.00")
+    assert result.total_savings_selected == Decimal("40.00")
+    assert result.total_outlay_selected == Decimal("960.00")
+
+
+def test_a_second_offer_on_one_invoice_does_not_eat_the_budget():
+    """The duplicate used to commit the invoice's cash twice and push another
+    supplier's discount out of the budget."""
+    other = _opp("other", base="900.00", percent="2.00", pay_by=date(2026, 1, 11))
+    result = optimize(
+        [*_two_offers_on_one_invoice(), other],
+        cash_budget=Decimal("2000.00"),
+        cost_of_capital_pct=Decimal("8.00"),
+        today=_TODAY,
+    )
+    assert {r.opportunity.offer_id for r in result.recommendations if r.selected} == {
+        "better",
+        "other",
+    }
+    assert result.total_outlay_selected == Decimal("1842.00")  # 960.00 + 882.00
+
+
+def test_vendor_wide_offers_are_never_folded_together():
+    """An offer that names no invoice shares none with another."""
+    a, b = (
+        replace(_opp(i, base="1000.00", percent="3.00", pay_by=date(2026, 1, 11)), invoice_id=None)
+        for i in ("a", "b")
+    )
+    result = optimize([a, b], cash_budget=None, cost_of_capital_pct=Decimal("8.00"), today=_TODAY)
+    assert all(r.selected for r in result.recommendations)
+    assert result.total_savings_selected == Decimal("60.00")

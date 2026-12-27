@@ -98,7 +98,9 @@ def normalize_tier(tier: dict) -> dict:
     """Coerce one tier into the canonical ``{"days": int, "percent": "X.XX"}``.
 
     ``percent`` is normalized to a 2-dp Decimal-**string** (JSONB has no
-    Decimal). Validates ``days >= 0`` and ``0 < percent < 100``.
+    Decimal). Validates ``days >= 0`` and ``0 < percent < 100`` — the percent
+    as it will be STORED, after rounding: 99.999 would be kept as "100.00", the
+    whole bill, and 0.001 as "0.00" (decisions §1016).
 
     Raises ``ValueError`` on missing keys or out-of-range values.
     """
@@ -115,13 +117,13 @@ def normalize_tier(tier: dict) -> dict:
         raise ValueError(f"tier days must be >= 0, got {days}")
 
     try:
-        percent = Decimal(str(tier["percent"]))
+        percent = _q_pct(Decimal(str(tier["percent"])))
     except (TypeError, ArithmeticError) as exc:
         raise ValueError(f"tier percent is not a number: {tier['percent']!r}") from exc
     if not (Decimal("0") < percent < _HUNDRED):
-        raise ValueError(f"tier percent must be in (0, 100), got {percent}")
+        raise ValueError(f"tier percent must be between 0.01 and 99.99, got {tier['percent']}")
 
-    return {"days": days, "percent": str(_q_pct(percent))}
+    return {"days": days, "percent": str(percent)}
 
 
 def parse_tiers(tiers: list[dict]) -> list[dict]:

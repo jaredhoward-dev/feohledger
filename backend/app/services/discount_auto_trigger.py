@@ -93,6 +93,7 @@ from app.models.discount import (
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.services.audit_dispatch import dispatch_audit
+from app.services.discount_capture import invoices_with_agreed_discount
 from app.services.discount_offers import (
     best_tier_for_date,
     expire_if_past,
@@ -500,6 +501,15 @@ async def _sweep_tenant(
                         # make early, so the discount can never be realized —
                         # whatever its ROI. Left `offered` (no decision made).
                         if await settled_invoice_status(db, offer) is not None:
+                            await db.rollback()
+                            continue
+
+                        # Nor is there a second discount on an invoice whose
+                        # accepted offer a run would take today: accepting this
+                        # one too left it `accepted` for good (decisions §1016).
+                        if offer.invoice_id is not None and await invoices_with_agreed_discount(
+                            db, [offer.invoice_id], as_of=ref_today
+                        ):
                             await db.rollback()
                             continue
 

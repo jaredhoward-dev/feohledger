@@ -19,6 +19,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.models.credit_memo import CreditMemo
 from app.models.discount import (
     OFFER_STATUS_CAPTURED,
     OFFER_STATUS_DECLINED,
@@ -1809,3 +1810,188 @@ async def test_create_offer_refuses_a_base_finer_than_its_currency_allows(realdb
     assert too_fine.status_code == 422, too_fine.text
     assert "decimal places" in too_fine.text
     assert whole.status_code == 201, whole.text
+
+
+# ---------------------------------------------------------------------------
+# decisions §1016 — stored tiers, the invoice's entity, one discount an invoice
+# ---------------------------------------------------------------------------
+
+_BAD_SCALES = [
+    pytest.param([{"days": 5, "percent": "99.999"}], id="rounds-to-100"),
+    pytest.param([{"days": 5, "percent": "0.001"}], id="rounds-to-0"),
+    pytest.param(
+        [{"days": 5, "percent": "3.00"}, {"days": 5, "percent": "2.00"}], id="duplicate-days"
+    ),
+]
+
+
+@pytest.mark.parametrize("tiers", _BAD_SCALES)
+@pytest.mark.parametrize("path", ["offers", "bulk-negotiate"])
+async def test_a_scale_the_store_cannot_hold_is_a_422_and_leaves_the_list_readable(
+    realdb, tiers, path
+):
+    """`99.999` was stored as `100.00`, which the response model refuses: the
+    create answered 500 AFTER it committed, and every later read of the offers
+    list was a 500 too. Two tiers for the same day were a 500 outright."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Scale Supply")
+    invoice_id = await _add_invoice(mk, org_id, vendor_id=vendor_id)
+    body = (
+        {"scope": "invoice", "invoice_id": invoice_id, "tiers": tiers}
+        if path == "offers"
+        else {"vendor_id": vendor_id, "tiers": tiers}
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(f"/api/discounts/{path}", json=body)
+        listed = await c.get("/api/discounts/offers")
+    assert resp.status_code == 422, resp.text
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["total"] == 0
+
+
+@pytest.mark.parametrize("percent", ["100.00", "0.00"])
+async def test_a_stored_out_of_range_tier_does_not_take_the_list_down(realdb, percent):
+    """A row written before the write refused it still lists, beside the rest."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    good = await _add_offer_row(mk, org_id, status=OFFER_STATUS_OFFERED)
+    bad = await _add_offer_row(mk, org_id, status=OFFER_STATUS_OFFERED)
+    async with mk() as s:
+        (await s.get(DiscountOffer, uuid.UUID(bad))).tiers = [{"days": 5, "percent": percent}]
+        await s.commit()
+    async with realdb.client(key="a", role="ap_manager") as c:
+        listed = await c.get("/api/discounts/offers")
+    assert listed.status_code == 200, listed.text
+    assert {o["id"] for o in listed.json()["items"]} == {good, bad}
+
+
+async def test_an_invoice_offer_is_filed_under_its_invoices_entity(realdb):
+    """With no entity selected the offer took the tenant's DEFAULT entity, so an
+    offer pricing a subsidiary's invoice was missing from that subsidiary's
+    offers and optimizer, and stood in head office's instead."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    invoice_id = await _add_invoice(mk, org_id)
+    async with mk() as s:
+        default_id = await _default_entity_id(s)
+        sub = Entity(
+            organization_id=org_id,
+            name="EU Subsidiary",
+            slug=f"eu-{uuid.uuid4().hex[:6]}",
+            is_default=False,
+        )
+        s.add(sub)
+        await s.flush()
+        sub_id = sub.id
+        (await s.get(Invoice, uuid.UUID(invoice_id))).entity_id = sub_id
+        await s.commit()
+
+    seen: dict[uuid.UUID, tuple[set, set]] = {}
+    async with realdb.client(key="a", role="ap_manager") as c:
+        created = await c.post(
+            "/api/discounts/offers",
+            json={"scope": "invoice", "invoice_id": invoice_id, "tiers": _tiers()},
+        )
+        assert created.status_code == 201, created.text
+        for eid in (sub_id, default_id):
+            h = {"X-Entity-ID": str(eid)}
+            listed = (await c.get("/api/discounts/offers", headers=h)).json()
+            ranked = (await c.post("/api/discounts/optimize", json={}, headers=h)).json()
+            seen[eid] = (
+                {o["id"] for o in listed["items"]},
+                {r["offer_id"] for r in ranked["recommendations"]},
+            )
+    offer_id = created.json()["id"]
+    assert seen[sub_id] == ({offer_id}, {offer_id})
+    assert seen[default_id] == (set(), set())
+
+
+async def _savings(c) -> tuple[Decimal, Decimal, set[str]]:
+    opt = (await c.post("/api/discounts/optimize", json={})).json()
+    dash = (await c.get("/api/discounts/dashboard")).json()
+    return (
+        Decimal(str(opt["total_savings_available"])),
+        Decimal(str(dash["projected_savings"])),
+        {r["offer_id"] for r in opt["recommendations"]},
+    )
+
+
+async def test_an_invoice_whose_discount_is_agreed_projects_no_more_savings(realdb):
+    """A re-sent offer on one invoice. While both are open the invoice's
+    discount counts once; once one is accepted a run takes THAT one, so the
+    other is no longer savings anybody can add. It becomes an opportunity again
+    when the agreed deadline passes, because the run then falls through to it."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    invoice_id = await _add_invoice(mk, org_id, amount="1000.00")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        ids = []
+        for percent in ("4.00", "3.00"):
+            r = await c.post(
+                "/api/discounts/offers",
+                json={
+                    "scope": "invoice",
+                    "invoice_id": invoice_id,
+                    "tiers": [{"days": 5, "percent": percent}],
+                },
+            )
+            assert r.status_code == 201, r.text
+            ids.append(r.json()["id"])
+        first, second = ids
+        assert await _savings(c) == (Decimal("40.00"), Decimal("40.00"), {first, second})
+
+        accepted = await c.post(f"/api/discounts/offers/{first}/accept", json={})
+        assert accepted.status_code == 200, accepted.text
+        assert await _savings(c) == (Decimal("0"), Decimal("0"), set())
+
+        async with mk() as s:
+            offer = await s.get(DiscountOffer, uuid.UUID(first))
+            offer.valid_from = utc_today() - timedelta(days=30)
+            await s.commit()
+        assert await _savings(c) == (Decimal("30.00"), Decimal("30.00"), {second})
+
+
+async def test_a_linked_credit_memo_keeps_the_invoices_discount_taken(realdb):
+    """A credit memo that IS the agreed discount (§520) is already off the
+    payable, whatever the deadline says, so the invoice's other open offer is
+    not savings. An ordinary credit takes no discount and changes nothing."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Memo Supply")
+    invoice_id = await _add_invoice(mk, org_id, vendor_id=vendor_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        ids = []
+        for percent in ("4.00", "3.00"):
+            r = await c.post(
+                "/api/discounts/offers",
+                json={
+                    "scope": "invoice",
+                    "invoice_id": invoice_id,
+                    "tiers": [{"days": 5, "percent": percent}],
+                },
+            )
+            assert r.status_code == 201, r.text
+            ids.append(r.json()["id"])
+        first, second = ids
+        accepted = await c.post(f"/api/discounts/offers/{first}/accept", json={})
+        assert accepted.status_code == 200, accepted.text
+        async with mk() as s:
+            offer = await s.get(DiscountOffer, uuid.UUID(first))
+            offer.valid_from = utc_today() - timedelta(days=30)  # the deadline has passed
+            memo = CreditMemo(
+                memo_number=f"CM-{uuid.uuid4().hex[:6]}",
+                vendor_id=uuid.UUID(vendor_id),
+                invoice_id=uuid.UUID(invoice_id),
+                amount=Decimal("40.00"),
+                currency="USD",
+                status="applied",
+                organization_id=org_id,
+            )
+            s.add(memo)
+            await s.commit()
+            assert (await _savings(c))[2] == {second}  # an ordinary credit
+
+            memo.discount_offer_id = offer.id
+            await s.commit()
+        assert await _savings(c) == (Decimal("0"), Decimal("0"), set())

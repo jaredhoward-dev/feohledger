@@ -784,3 +784,52 @@ async def test_sweep_never_auto_accepts_an_offer_on_a_settled_invoice(realdb):
         row = await db.get(DiscountOffer, offer_id)
         assert row.status == OFFER_STATUS_OFFERED
         assert row.accepted_tier is None
+
+
+@pytest.mark.asyncio
+async def test_sweep_accepts_one_offer_per_invoice(realdb):
+    """A supplier re-sent an offer. The sweep accepted both, with two audit rows,
+    though a run takes one: the second stood `accepted` for good and could never
+    be captured (decisions §1016)."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models.invoice import Invoice, InvoiceStatus
+
+    mk = realdb.sessionmaker("a")
+    info = realdb.info("a")
+    async with mk() as db:
+        inv = Invoice(
+            organization_id=info.org_id,
+            invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+            vendor_name="Resent Offers Co",
+            amount=Decimal("10000.00"),
+            currency="USD",
+            due_date=_TODAY + timedelta(days=30),
+            status=InvoiceStatus.approved,
+            uploaded_by_id=None,  # seeded fixture row, no employee author
+        )
+        db.add(inv)
+        await db.flush()
+        for _ in range(2):
+            offer = _make_offer(info.org_id, tiers=[{"days": 5, "percent": "3.00"}])
+            offer.invoice_id = inv.id
+            db.add(offer)
+        await db.commit()
+        invoice_id = inv.id
+
+    outcome = await discount_auto_trigger._sweep_tenant(info.db_name, _TODAY, _resolver_const)
+
+    async with mk() as db:
+        statuses = (
+            (
+                await db.execute(
+                    select(DiscountOffer.status).where(DiscountOffer.invoice_id == invoice_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert sorted(statuses) == [OFFER_STATUS_ACCEPTED, OFFER_STATUS_OFFERED]
+    assert (outcome.captured, outcome.offer_failures) == (1, 0)
