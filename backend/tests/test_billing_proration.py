@@ -387,7 +387,7 @@ async def test_provisioning_resolves_and_persists_mock_ids(realdb):
             ).scalar_one()
         billing = org.settings["billing"]
         assert billing["stripe_customer_id"] == f"mock_cus_{org_id}"
-        assert billing["plan_price_ids"]["prtest_growth"] == "mock_price_prtest_growth"
+        assert billing["plan_price_ids"]["prtest_growth:49:USD"] == "mock_price_prtest_growth"
     finally:
         await _cleanup(realdb, org_id)
 

@@ -938,6 +938,33 @@ async def test_free_to_paid_creates_the_stripe_subscription(
 
 
 @pytest.mark.asyncio
+async def test_a_repriced_plan_is_charged_at_its_new_price(
+    realdb, fake_stripe, org_a, _audit_engine_on_loop
+):
+    """An org that priced the plan before an operator changed it must not be
+    subscribed at the old price its settings remembered."""
+    free = await _plan(realdb, "free", "0.00", overage=False)
+    growth = await _plan(realdb, "growth", "49.00")
+    await _sub(realdb, org_a, free)
+    await _set_billing(realdb, org_a, stripe_customer_id="cus_org")
+    fake_stripe.add_card("cus_org")
+    await _preview(realdb, org_a, "growth")  # resolves and stores the $49 price
+
+    async with realdb.control_sessionmaker()() as s:
+        plan = await s.get(Plan, growth)
+        plan.monthly_price = Decimal("59.00")
+        plan.usage_components = {"ai_invoices": {"included": 500, "overage_unit_price": "0.12"}}
+        await s.commit()
+    await _change(realdb, org_a, "growth")
+
+    (create,) = fake_stripe.calls("POST", "/v1/subscriptions")
+    form = FakeStripe.form(create)
+    by_id = {price_id: key for key, price_id in fake_stripe.prices.items()}
+    assert by_id[form["items[0][price]"]] == f"feohledger_plan_{PREFIX}growth_5900_usd"
+    assert by_id[form["items[1][price]"]] == f"feohledger_ai_overage_{PREFIX}growth_12_usd"
+
+
+@pytest.mark.asyncio
 async def test_paid_to_paid_updates_items_and_paid_to_free_schedules_the_end(
     realdb, fake_stripe, org_a, _audit_engine_on_loop
 ):
