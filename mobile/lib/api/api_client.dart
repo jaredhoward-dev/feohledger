@@ -1022,7 +1022,9 @@ class ApiClient {
     final decoded = jsonDecode(response.body);
     if (decoded is List) return PagedResult(decoded, decoded.length);
     // Backend wraps lists in { "items": [...], "total": N } (the canonical
-    // envelope) or, on a few older routes, { "invoices": [...] }.
+    // envelope, `app/api/pagination.py`). One route this parser reads still
+    // names its list otherwise: `GET /api/adaptive/suggestions` answers
+    // { "suggestions": [...] }, which the first-list fallback below reads.
     if (decoded is Map<String, dynamic>) {
       final items = decoded['items'] is List
           ? decoded['items'] as List<dynamic>

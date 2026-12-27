@@ -30,7 +30,10 @@ import 'package:feohledger_mobile/widgets/load_error_state.dart';
 /// then says how many of the server's total are shown — "Showing 20 of 57" as
 /// a live region, so the count a screen-reader user hears grows with each page
 /// — with a 48dp "Load more" button while a next page exists, and "Showing all
-/// N" once none does.
+/// N" once none does. Rows served from the offline cache ([fromCache]) get no
+/// footer: a saved copy is one page with no server total, so its own length
+/// is not a count of what the server holds, and "Showing all 20" would tell a
+/// reader offline they see every row. The saved-copy banner is what is said.
 class AsyncListBody<T> extends StatelessWidget {
   final List<T> items;
   final bool loading;
@@ -59,7 +62,8 @@ class AsyncListBody<T> extends StatelessWidget {
   /// line, such as the approvals queue's count.
   final Widget? header;
 
-  /// Reads the next page. Null for an unpaged list: no footer is drawn.
+  /// Reads the next page. Null for an unpaged list: no footer is drawn. Nor
+  /// is one drawn while [fromCache], whatever is passed here.
   final Future<void> Function()? onLoadMore;
 
   /// The server holds rows past [items].
@@ -156,7 +160,9 @@ class AsyncListBody<T> extends StatelessWidget {
               itemBuilder: (context, index) =>
                   itemBuilder(context, items[index]),
             ),
-          if (onLoadMore != null && items.isNotEmpty)
+          // Never over a saved copy: its total is its own length, not the
+          // server's, so the footer would state a count nobody has.
+          if (onLoadMore != null && items.isNotEmpty && !fromCache)
             SliverToBoxAdapter(
               child: LoadMoreFooter(
                 shown: items.length,

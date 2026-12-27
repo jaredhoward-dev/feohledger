@@ -284,7 +284,13 @@ instances go to the database in one flush. Vendor resolution, the duplicate and
 warning checks and the import's own audit rows all run before either lock is
 taken. Each row gets the arm it would have got alone
 (`workflow_experiments.assign_variant`), and one `invoice.experiment_assigned`
-audit row. A workflow that imported rows carry can't be deleted, as with any
+audit row. Those rows, and the file's own `vendor.imported_csv` and
+`invoice.imported_csv` rows before the locks, are each handed over in one call
+(`audit_dispatch.dispatch_audit_batch`, decisions §966): with
+`FEOH_AUDIT_MODE=lambda` that is one lookup of the tenant's database and one
+queue request per ten rows, where it was one of each per row, and the
+experiment's map is written before its rows are sent
+(`audit-log-shipping.md` § How a row reaches the table). A workflow that imported rows carry can't be deleted, as with any
 invoice.
 
 ## Live rows are checked for warnings on import
@@ -460,6 +466,17 @@ Two properties worth knowing:
   importer flushes the batch *before* writing its audit rows.
 - **Skipped and errored rows write nothing.** Nothing was created, so there is
   nothing to attribute — a duplicate that dedups out leaves no evidence behind.
+- **A file's rows are handed over together.** Each importer makes one
+  `audit_dispatch.dispatch_audit_batch` call after its flush: the vendor
+  importer for its `vendor.imported_csv` rows, the invoice importer for the
+  `vendor.imported_csv` rows of the stubs it minted followed by its
+  `invoice.imported_csv` rows (decisions §966, §967). With
+  `FEOH_AUDIT_MODE=local` those are the same rows, in the same order, in the
+  import's own transaction. With `lambda` the file costs one lookup of the
+  tenant's database and one queue request per ten rows, sent before the
+  import commits. A stub whose invoice row is then refused stays created, so
+  its row is still sent; a file that fails outright before the call has sent
+  nothing (`audit-log-shipping.md` § How a row reaches the table).
 
 `details` is PII-free by construction: `name` / `code` for a vendor (the same
 two fields `vendor.created` records) and `invoice_number` / `status` for an

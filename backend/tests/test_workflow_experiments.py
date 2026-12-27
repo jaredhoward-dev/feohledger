@@ -357,6 +357,155 @@ def test_experiment_create_accepts_builder_step_types():
 
 
 # ---------------------------------------------------------------------------
+# The assignment audit rows of a file go out together (decisions §966; no DB)
+# ---------------------------------------------------------------------------
+
+
+class _AssignSession:
+    """Just enough session for `assign_experiment_variants`: the locked read
+    answers one running experiment, and the savepoint and flush are recorded
+    in the order they happen."""
+
+    def __init__(self, experiment, events: list[str], *, flush_error=None) -> None:
+        self._experiment = experiment
+        self._events = events
+        self._flush_error = flush_error
+
+    async def execute(self, _stmt):
+        from unittest.mock import MagicMock
+
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = [self._experiment]
+        return result
+
+    def begin_nested(self):
+        events = self._events
+
+        class _Savepoint:
+            async def __aenter__(self):
+                events.append("savepoint")
+
+            async def __aexit__(self, exc_type, *_):
+                events.append("rollback" if exc_type else "release")
+                return False
+
+        return _Savepoint()
+
+    async def flush(self):
+        self._events.append("flush")
+        if self._flush_error:
+            raise self._flush_error
+
+    def add(self, _obj):
+        self._events.append("add")
+
+
+def _assignment_fixture(count: int):
+    from types import SimpleNamespace
+
+    org = uuid.uuid4()
+    defn = SimpleNamespace(id=uuid.uuid4(), organization_id=org)
+    experiment = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Faster approvals",
+        entity_id=None,
+        split_a_pct=50,
+        assignments={},
+        config_a={"arm": "a"},
+        config_b={"arm": "b"},
+    )
+    invoices = [
+        SimpleNamespace(
+            id=uuid.uuid4(), organization_id=org, entity_id=None, correlation_id=uuid.uuid4()
+        )
+        for _ in range(count)
+    ]
+    return org, defn, experiment, invoices
+
+
+async def test_a_files_assignment_audit_is_one_lookup_and_a_send_per_ten(monkeypatch):
+    """`lambda` audit mode, under the experiment's lock: twelve assigned
+    invoices are one lookup of the tenant's database and two queue sends, and
+    the map is written before the first of them."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.services import audit_dispatch
+    from app.services.workflow_experiments_runtime import assign_experiment_variants
+
+    org, defn, experiment, invoices = _assignment_fixture(12)
+    events: list[str] = []
+    batches: list[list[dict]] = []
+
+    def _send_message_batch(**kwargs):
+        events.append("send")
+        batches.append(kwargs["Entries"])
+        return {"Successful": [{"Id": entry["Id"]} for entry in kwargs["Entries"]]}
+
+    client = MagicMock()
+    client.send_message_batch = MagicMock(side_effect=_send_message_batch)
+    resolve = AsyncMock(return_value="feoh_acme")
+    monkeypatch.setattr(audit_dispatch.settings, "audit_mode", "lambda")
+    with (
+        patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
+        patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)),
+    ):
+        configs = await assign_experiment_variants(
+            _AssignSession(experiment, events), invoices, defn
+        )
+
+    resolve.assert_awaited_once_with(org)
+    client.send_message.assert_not_called()
+    assert events == ["savepoint", "flush", "send", "send", "release"]
+    assert [len(entries) for entries in batches] == [10, 2]
+    sent = [json.loads(entry["MessageBody"]) for entries in batches for entry in entries]
+    assert [m["entity_id"] for m in sent] == [str(inv.id) for inv in invoices]
+    assert [m["correlation_id"] for m in sent] == [str(inv.correlation_id) for inv in invoices]
+    assert {m["action"] for m in sent} == {"invoice.experiment_assigned"}
+    assert {m["actor_id"] for m in sent} == {None}
+    for message, invoice in zip(sent, invoices, strict=True):
+        assert message["details"] == {
+            "experiment_id": str(experiment.id),
+            "experiment_name": "Faster approvals",
+            "variant": experiment.assignments[str(invoice.id)],
+            "workflow_definition_id": str(defn.id),
+        }
+    assert set(configs) == {inv.id for inv in invoices}
+
+
+async def test_no_assignment_message_is_sent_when_the_map_cannot_be_written(monkeypatch):
+    """A queued message cannot be recalled, so the write of the map comes
+    first: when it fails, nothing says "assigned"."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.services import audit_dispatch
+    from app.services.workflow_experiments_runtime import assign_experiment_variants
+
+    _org, defn, experiment, invoices = _assignment_fixture(4)
+    events: list[str] = []
+    client = MagicMock()
+    resolve = AsyncMock(return_value="feoh_acme")
+    monkeypatch.setattr(audit_dispatch.settings, "audit_mode", "lambda")
+    with (
+        patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
+        patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)),
+    ):
+        with pytest.raises(RuntimeError, match="experiment row"):
+            await assign_experiment_variants(
+                _AssignSession(
+                    experiment, events, flush_error=RuntimeError("experiment row not written")
+                ),
+                invoices,
+                defn,
+            )
+
+    assert events == ["savepoint", "flush", "rollback"]
+    client.send_message_batch.assert_not_called()
+    client.send_message.assert_not_called()
+    resolve.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
 # Real-DB / API tests (realdb fixture)
 # ---------------------------------------------------------------------------
 
@@ -658,7 +807,7 @@ async def test_concurrent_assignment_does_not_lose_an_entry(realdb):
     connections contending for a row lock), so this drives two genuinely
     independent ``realdb`` sessions at once via ``asyncio.gather``.
 
-    ``dispatch_audit`` is patched to sleep briefly right where the real
+    ``dispatch_audit_batch`` is patched to sleep briefly right where the real
     function is called — after `maybe_assign_experiment_variant` has read and
     locally mutated the assignments dict, before either racer commits — so
     both racers are provably in-flight at the same time; the row lock (not
@@ -711,7 +860,7 @@ async def test_concurrent_assignment_does_not_lose_an_entry(realdb):
             await s.commit()
 
     with patch(
-        "app.services.workflow_experiments_runtime.dispatch_audit",
+        "app.services.workflow_experiments_runtime.dispatch_audit_batch",
         new_callable=AsyncMock,
         side_effect=_slow_audit,
     ):

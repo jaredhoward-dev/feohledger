@@ -19,7 +19,9 @@ import 'package:feohledger_mobile/widgets/record_usd_figure_dialog.dart';
 /// `PaymentQueueScreen`'s tab view, so it has no app bar of its own. The
 /// list, its offline copy and its request ordering live in [PaymentStore];
 /// the body is [AsyncListBody], so a failed first load offers Retry and a
-/// failed refresh over a loaded list says so.
+/// failed refresh over a loaded list says so. The list is paged: "Load more"
+/// under the rows, with the server's count of every payment the filter
+/// matches (decisions §965).
 ///
 /// The US-dollar figure for the 1099 (decisions §942): a "No USD figure" chip
 /// filters, on the server, to the completed payments that lack one, for
@@ -86,6 +88,14 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
               ? ''
               : describeLoadError(l, loadError, l.paymentsLoadErrorPrefix),
           onRefresh: store.fetch,
+          // Paged: the footer counts from the server's total for the current
+          // filter, so under "No USD figure" it says how many payments still
+          // need one, not how many are loaded.
+          onLoadMore: store.loadMore,
+          hasMore: store.hasMore,
+          loadingMore: store.loadingMore,
+          loadMoreFailed: store.loadMoreError != null,
+          total: store.total,
           empty: Text(
             store.needsUsdFigure
                 ? l.paymentsNeedsUsdFigureEmpty
