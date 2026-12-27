@@ -696,6 +696,12 @@ async def hand_over_or_refuse(
     who can act on it, nothing of the person is erased, and asking again finds
     only what is left.
 
+    The email and push to each workspace's admins say the person is gone,
+    which is true only once the caller commits ``control_db``, its last
+    commit: they go with that commit, for every workspace, and not at all if
+    it never lands. The in-app rows commit with the move they describe
+    (decisions §992).
+
     ``held`` is the workspace rows ``control_db`` holds
     (``workspace_locks.hold_workspaces``, decisions §872), which keep each
     owner in place until it commits. One that is not among them is refused,
@@ -742,6 +748,8 @@ async def hand_over_or_refuse(
         )
         for handover in [*others, *([here] if here else [])]:
             await handover.record(actor_id=actor_id, reason=HANDOVER_REASON_ERASURE)
+            # Before any of these sessions commits (decisions §992).
+            handover.send_admin_notice_with(control_db)
         for handover in others:
             await handover.session.commit()
     except CannotHandOver:
