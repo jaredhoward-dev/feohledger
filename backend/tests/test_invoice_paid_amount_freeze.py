@@ -493,7 +493,7 @@ _EXEMPT = {
     ("app/api/cards.py", "_record_further_clearing"): _NOT_AN_INVOICE,
     ("app/api/purchase_orders.py", "_refresh_po_lines"): _NOT_AN_INVOICE,
     ("app/api/purchase_orders.py", "sync_pos_from_erp"): _NOT_AN_INVOICE,
-    ("app/services/catalog_service.py", "apply_returned_cart"): _NOT_AN_INVOICE,
+    ("app/services/catalog_service.py", "check_returned_cart"): _NOT_AN_INVOICE,
     ("app/services/e_invoice/cii.py", "_parse_line"): _NOT_AN_INVOICE,
     ("app/services/e_invoice/ubl.py", "_parse_line"): _NOT_AN_INVOICE,
     ("app/services/erp_adapters/netsuite.py", "_credit_sign_flipped"): _NOT_AN_INVOICE,
