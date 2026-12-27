@@ -57,6 +57,9 @@ run_extraction
                         + pass the real mime (xml vs pdf) into adapter.extract
 ```
 
+A plain scanned PDF (embedded-XML probe returns `None`) falls through to the
+org's configured vision/OCR adapter unchanged.
+
 ### Credit notes and unknown document types
 
 A credit note states positive amounts, so only its type says the supplier owes
@@ -67,9 +70,6 @@ published list, a UBL `CreditNote` root, or a CII document with no type code
 read. An uploaded file fails with the reason `not_an_invoice`, which tells the
 reader not to key it as a bill. A PEPPOL delivery books nothing and logs why.
 We do not create the credit memo (decisions §1010).
-
-A plain scanned PDF (embedded-XML probe returns `None`) falls through to the
-org's configured vision/OCR adapter unchanged.
 
 ## The `einvoice` extraction adapter
 
@@ -359,8 +359,9 @@ would refuse a document that does conform, and this gate is not advisory
 Units and payment means were a shape check, and the EAS scheme was not checked,
 until the lists could be held whole (decisions §1010). All of these judge only
 what we **send**. A received document with a code off a list is still read,
-except its document type (§ Credit notes and unknown document types). The EAS list is wider than the one PEPPOL's own
-validator carries, so a scheme can pass here and still be refused there.
+except its document type (§ Credit notes and unknown document types). The EAS
+list is wider than the one PEPPOL's own validator carries, so a scheme can pass
+here and still be refused there.
 
 ##### Refreshing the published code lists
 
