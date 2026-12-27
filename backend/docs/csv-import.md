@@ -259,6 +259,7 @@ the web import modal (`ImportCsvModal.svelte`, shared by `/vendors` and
 | `csv_status_records_history` | invoices | `status` | `done` / `paid` (or a blank status) from a caller without admin / AP manager. |
 | `gl_codes_outside_chart` | invoices | its own body | § Choosing the right status. |
 | `csv_invoice_number_matches_*` | invoices | see below | § Near-duplicate invoice numbers. |
+| `invoice_checks_unsettled` | invoices | — | The row's checks got no exchange rate or anomaly answer in time (§ Outside answers are asked for with nothing open). Import the file again. |
 
 ## Every row carries its workflow
 
@@ -320,6 +321,41 @@ reaches the warning check is what neither can see — an existing invoice with n
 linked vendor (emailed in or extracted, never matched), or the same supplier
 under a second vendor record.
 
+## Outside answers are asked for with nothing open
+
+A live row's checks can need two answers from an outside service: an exchange
+rate (a currency other than the reporting one) and the opt-in anomaly rule's
+verdict (`invoice-warnings.md` § Outside calls and row locks). The file is
+written in one transaction, so neither is asked from inside it (decisions §995):
+
+1. The file is read and its rows written, unsaved. Each `new` / `rejected` row
+   is compared with the answers in hand. History asks nothing.
+2. If any row lacks an answer, the attempt is rolled back, and every missing
+   answer is asked for with no transaction open
+   (`bulk_outside_answers.BatchAnswers`: each currency pair once per file, five
+   calls at a time, 60 seconds and three rounds for the request).
+3. The whole file is judged again against the database as it is then: vendors,
+   GL codes, duplicates and vendor history. An invoice that landed meanwhile
+   counts. Each file row keeps its ids from one attempt to the next, so the
+   answers still apply.
+
+A file with nothing to ask takes one attempt. Audit rows are sent only by the
+attempt that is saved.
+
+**A row still without an answer is left out**, with the row error
+`invoice_checks_unsettled`, and the rest of the file imports. A vendor stub only
+left-out rows named is not created. Import the same file again to get those rows
+in: the ones already imported are skipped as repeats and ask nothing. A later
+row of the file with the left-out row's number is still refused or skipped as
+its repeat, so it cannot land in its place.
+
+With the anomaly rule on, a file with many live rows from known vendors can need
+several imports, because each such row is its own model call. "Known" includes a
+vendor whose `done` / `paid` rows are in the same file.
+
+`import_invoices_csv` may therefore roll its session back. Call it with nothing
+else pending there.
+
 ## Near-duplicate invoice numbers are row errors, not skips
 
 The duplicate gate treats `INV-001`, `INV-1`, `inv 001` and `INV_001` as one
@@ -348,7 +384,7 @@ So, per row, for the vendor the row resolves to:
    (decisions §40). A NULL entity on either side is unstamped, not "another
    entity".
 3. **Same number once normalized as an earlier row of the same file** (which
-   was imported) → not imported; a row error naming that row:
+   was imported, or left out for want of an answer) → not imported; a row error naming that row:
    `{row, message, code: "csv_invoice_number_matches_row", params:
    {invoice_number, other_row, other_invoice_number}}`.
 

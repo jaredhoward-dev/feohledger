@@ -8,6 +8,10 @@ the questions to :meth:`BatchAnswers.ask`, and starts again from the lock.
 The asking is bounded for the request, not per invoice: a selection has no size
 limit, and one model call can take 30 seconds. A row left without its answer is
 the door's to skip and report; it is never moved unchecked.
+
+The CSV import (decisions §995) does the same with rows it creates and locks
+none: it gives each file row one id for all its attempts, so an answer still
+finds it.
 """
 
 from __future__ import annotations
