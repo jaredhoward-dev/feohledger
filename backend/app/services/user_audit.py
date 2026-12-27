@@ -72,7 +72,13 @@ def restricted(**facts: object) -> dict:
 #: that reached an audit writer, and is dropped before it is stored
 #: (fraudster re-review N8; `models/workflow.AuditLog.details`).
 RESTRICTED_ACTIONS = frozenset(
-    {"user.invited", "user.updated", "user.invitation_resent", "user.deleted"}
+    {
+        "user.invited",
+        "user.updated",
+        "user.invitation_resent",
+        "user.invitation_resend_held",
+        "user.deleted",
+    }
 )
 _RESTRICTED_VALUES = {
     "account": {ACCOUNT_NEW, ACCOUNT_EXISTING},

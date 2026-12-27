@@ -1867,6 +1867,8 @@ async def test_the_interim_admin_cannot_keep_replacing_the_owner_invitation(real
             row = await _last_audit_in(realdb, child.db_name, "user.invitation_resend_held")
             assert row is not None and row.actor_id == staffer and row.entity_id == before.id
             assert row.details["delivery"] == "none"
+            # The operator-only fact survives, as it does on a sent re-send.
+            assert set(row.details["restricted"]) == {"account"}
             assert await _last_audit_in(realdb, child.db_name, "user.invitation_resent") is None
 
             # Past the hour it is replaced, and that mail starts a new hour.
