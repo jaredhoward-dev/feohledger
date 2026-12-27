@@ -33,6 +33,7 @@ that query kept here, which could never notice the shipped one changing.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -60,6 +61,10 @@ def _make_invoice(*, vendor_id, gl_account=None, entity_id=None, invoice_number=
         vendor_name="Acme Corp",
         invoice_date=None,
         entity_id=entity_id,
+        amount=Decimal("100.00"),
+        currency="USD",
+        file_key=None,
+        file_sha256=None,
         warnings=None,
     )
 

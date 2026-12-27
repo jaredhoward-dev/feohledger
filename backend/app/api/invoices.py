@@ -4146,6 +4146,11 @@ async def bulk_recode_gl_endpoint(
     Eligibility: invoices in immutable statuses (sending_to_erp through
     paid) are skipped — re-coding a posted invoice would create
     reconciliation drift with the ERP.
+
+    A pass that writes saves each invoice by itself, judged again under its
+    lock, and nothing is held during an AI read (decisions §1002). So it
+    answers 200 with true counts even when some invoices were left out, and
+    what it saved stays saved if the request is cut short.
     """
     try:
         vendor_uuids = [uuid.UUID(v) for v in body.vendor_ids]
