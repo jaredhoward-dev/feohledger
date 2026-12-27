@@ -77,8 +77,8 @@ Refusals (raised as ``VendorMergeError`` → mapped to 4xx by the API layer):
     the canonical's state: its invoices would move to a vendor that hit was
     never about, and the hold would end with nobody having judged it.
     Adjudicate it, or re-screen it clear, then merge,
-  * a row the merge has to move stayed locked by another request for the whole
-    of ``settings.payment_invoice_lock_timeout_ms`` (``VENDOR_MERGE_BUSY``,
+  * a vendor, or a row the merge has to move, stayed locked by another request
+    for the whole of ``settings.payment_invoice_lock_timeout_ms`` (``VENDOR_MERGE_BUSY``,
     decisions §1005): a payment of a duplicate being voided, say. Nothing was
     written; send it again.
 """
@@ -197,7 +197,7 @@ VENDOR_MERGE_APPROVED_UNPAID = "vendor_merge_approved_unpaid"
 VENDOR_MERGE_PENDING_CHANGE_CONFLICT = "vendor_merge_pending_change_conflict"
 #: A duplicate's own sanctions hit is still waiting for a person (decisions §946).
 VENDOR_MERGE_UNRESOLVED_SCREEN = "vendor_merge_unresolved_screen"
-#: Another request held a row the merge has to move for the whole wait
+#: Another request held a vendor, or a row the merge has to move, for the whole wait
 #: (decisions §1005). Nothing was written, and trying again is safe.
 VENDOR_MERGE_BUSY = "vendor_merge_busy"
 #: Raised by the endpoint, not here: a request id that is not a UUID at all.
@@ -731,32 +731,37 @@ async def _lock_for_merge(
     Each pass runs in a savepoint. When a row is busy the savepoint is rolled
     back, which lets the vendors go, and the merge waits for that row holding
     nothing. Everything is then read and judged again: the invoice of a voided
-    payment comes back approved and unpaid, which refuses the merge. The waits
-    share one bound; past it ``VENDOR_MERGE_BUSY``.
+    payment comes back approved and unpaid, which refuses the merge.
+
+    Every lock wait is bounded, the vendors' and their ERP links' too: a card
+    mint holds the vendor through its issuer's call, and a sync holds many. Each
+    wait gets what is left of the bound when its pass began, so one slow request
+    costs at most the bound; past it ``VENDOR_MERGE_BUSY``.
     """
     bound_ms = settings.payment_invoice_lock_timeout_ms
     clock = asyncio.get_running_loop().time
     deadline = clock() + bound_ms / 1000
-    while True:
-        try:
-            async with db.begin_nested():
-                return await _lock_and_check(db, canonical_vendor_id, duplicates)
-        except _RowBusy as exc:
-            busy = exc
-        # 0 means no bound, as it does for the invoice lock.
-        left_ms = int((deadline - clock()) * 1000) if bound_ms > 0 else 0
-        try:
+    try:
+        while True:
+            # 0 means no bound, as it does for the invoice lock.
+            left_ms = int((deadline - clock()) * 1000) if bound_ms > 0 else 0
             if bound_ms > 0 and left_ms <= 0:
                 raise LockWaitTimeout
+            try:
+                # A savepoint of its own, rolled back on any error.
+                async with bounded_lock_wait(db, left_ms):
+                    return await _lock_and_check(db, canonical_vendor_id, duplicates)
+            except _RowBusy as exc:
+                busy = exc
             await _wait_for_row(db, busy, left_ms)
-        except LockWaitTimeout:
-            raise VendorMergeError(
-                VENDOR_MERGE_BUSY,
-                "A record of one of these vendors is being updated by someone else, a "
-                "payment being voided for example. Nothing was merged. Try again in a "
-                "moment.",
-                status_code=409,
-            ) from None
+    except LockWaitTimeout:
+        raise VendorMergeError(
+            VENDOR_MERGE_BUSY,
+            "A record of one of these vendors is being updated by someone else, a "
+            "payment being voided for example. Nothing was merged. Try again in a "
+            "moment.",
+            status_code=409,
+        ) from None
 
 
 async def merge_vendors(

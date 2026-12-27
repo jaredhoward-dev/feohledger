@@ -17,6 +17,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import func, select, text
@@ -27,7 +28,7 @@ from app.models.credit_memo import CreditMemo
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment
-from app.models.vendor import Vendor
+from app.models.vendor import Vendor, VendorErpLink
 from app.models.vendor_change_request import VendorChangeRequest
 from app.models.virtual_card import VirtualCard
 from app.models.workflow import AuditLog
@@ -40,6 +41,7 @@ from app.services.vendor_merge import (
 )
 
 TENANT = "a"
+_MOCK_CANCEL = "app.services.card_adapters.mock_adapter.MockCardAdapter.cancel_card"
 _MERGE_URL = "/api/enrichment/vendors/consolidation/merge"
 BANK_OLD = {"routing_number": "021000021", "account_number": "12345678", "bank_name": "First"}
 BANK_NEW = {"routing_number": "011000015", "account_number": "87654321", "bank_name": "Second"}
@@ -212,7 +214,7 @@ async def test_blocking_a_vendor_during_the_void_of_its_card_payment_lets_both_f
 ):
     """The void has the card and is about to read the vendor; the block has the
     vendor and closes its cards. The card stands behind a payment, so the block
-    leaves it to the void without waiting for it."""
+    reports it as busy without waiting for it, and here the void closes it."""
     from tests.test_card_generate_gates import _enable_cards
 
     await _enable_cards(realdb, org_id=org_id)
@@ -399,3 +401,148 @@ async def test_a_card_a_payment_takes_while_the_block_waits_is_left_to_the_void(
     ]
     assert result.cancelled == result.not_closed == []
     assert await _audited(mk, "card.cancel_deferred_to_void", card.id) == 1
+
+
+async def _only_card(mk, invoice_id) -> VirtualCard:
+    async with mk() as s:
+        return (
+            await s.execute(select(VirtualCard).where(VirtualCard.invoice_id == invoice_id))
+        ).scalar_one()
+
+
+@pytest.mark.parametrize("invoice_status", [InvoiceStatus.paid, InvoiceStatus.done])
+@pytest.mark.parametrize("card_locked", [True, False])
+async def test_a_card_the_void_may_fail_to_close_is_reported_to_try_again(
+    realdb, mk, org_id, monkeypatch, invoice_status, card_locked
+):
+    """The void is running when the vendor is blocked, and then the issuer does
+    not answer it: payment voided, card still spendable. The block must not have
+    said "void the payment", which now answers 409. It says the card is not
+    closed, and Cancel live cards closes it.
+
+    ``card_locked`` False: the void holds the payment only, and has yet to take
+    the card. A `done` invoice stays `done`, so its void never locks the vendor."""
+    from tests.test_card_generate_gates import _enable_cards
+
+    await _enable_cards(realdb, org_id=org_id)
+    vendor_id = await _vendor(mk, org_id, "Card Co", BANK_OLD)
+    invoice_id, payment_id = await _paid(mk, org_id, vendor_id, method="virtual_card", card=True)
+    async with mk() as s:
+        (await s.get(Invoice, invoice_id)).status = invoice_status
+        await s.commit()
+    card_id = (await _only_card(mk, invoice_id)).id
+
+    reached, go_on = asyncio.Event(), asyncio.Event()
+    close = payments_api._cancel_card_for_void
+
+    async def issuer_down(*args, **kwargs):
+        if card_locked:
+            reached.set()
+            await go_on.wait()
+        raise TimeoutError("issuer")
+
+    async def before_the_card(*args, **kwargs):
+        if not card_locked:
+            reached.set()
+            await go_on.wait()
+        return await close(*args, **kwargs)
+
+    monkeypatch.setattr(payments_api, "_cancel_card_for_void", before_the_card)
+    with patch(_MOCK_CANCEL, issuer_down):
+        void = asyncio.create_task(
+            _post(realdb, f"/api/payments/{payment_id}/void", reason="twice")
+        )
+        try:
+            async with asyncio.timeout(15):
+                await reached.wait()
+            # Never waits for the void: it answers while the void is stopped.
+            blocked = await asyncio.wait_for(
+                _post(realdb, f"/api/vendors/{vendor_id}/block", reason="fraud"), timeout=15
+            )
+            go_on.set()
+            voided = await asyncio.wait_for(void, timeout=30)
+        finally:
+            go_on.set()
+            if not void.done():
+                void.cancel()
+
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["void_card_disposition"] == "not_closed_retryable"
+    assert blocked.status_code == 200, blocked.text
+    revocation = blocked.json()["card_revocation"]
+    assert revocation["requires_payment_void"] == []
+    assert [(c["card_id"], c["outcome"]) for c in revocation["not_closed"]] == [
+        (str(card_id), "card_busy")
+    ]
+    assert await _audited(mk, "card.cancel_failed", card_id) == 1
+    assert (await _only_card(mk, invoice_id)).status == "active"
+
+    retried = await _post(realdb, f"/api/vendors/{vendor_id}/cancel-cards")
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["cancelled"] == 1
+    assert (await _only_card(mk, invoice_id)).status == "cancelled"
+
+
+async def test_a_card_whose_payment_was_voided_while_the_block_waited_is_closed(realdb, mk, org_id):
+    """The block waits for another card of the vendor. Meanwhile this one's
+    payment is voided and its card is left live. The block reads that and closes
+    the card; nothing else would."""
+    from tests.test_card_generate_gates import _enable_cards
+
+    await _enable_cards(realdb, org_id=org_id)
+    vendor_id = await _vendor(mk, org_id, "Card Co", BANK_OLD)
+    invoice_id, payment_id = await _paid(mk, org_id, vendor_id, method="virtual_card", card=True)
+    other_invoice_id, _ = await _paid(mk, org_id, vendor_id, method="virtual_card", card=True)
+    async with mk() as s:
+        other = await s.get(VirtualCard, (await _only_card(mk, other_invoice_id)).id)
+        other.payment_id = None
+        await s.commit()
+
+    async with mk() as holder:
+        await holder.get(VirtualCard, other.id, with_for_update=True)
+        block = asyncio.create_task(
+            _post(realdb, f"/api/vendors/{vendor_id}/block", reason="fraud")
+        )
+        await _settle(mk, block)
+        assert not block.done(), block.result().text
+        async with mk() as s:
+            (await s.get(Payment, payment_id)).status = "voided"
+            await s.commit()
+        await holder.commit()
+        blocked = await asyncio.wait_for(block, timeout=30)
+
+    assert blocked.status_code == 200, blocked.text
+    revocation = blocked.json()["card_revocation"]
+    assert (revocation["cancelled"], revocation["requires_payment_void"]) == (2, [])
+    assert (await _only_card(mk, invoice_id)).status == "cancelled"
+
+
+@pytest.mark.parametrize("what", ["vendor", "erp_link"])
+async def test_a_merge_gives_up_on_a_vendor_or_link_that_stays_busy(
+    realdb, mk, org_id, monkeypatch, what
+):
+    """The bound covers the merge's first locks too: a card mint holds the vendor
+    through the issuer's call."""
+    monkeypatch.setattr(settings, "payment_invoice_lock_timeout_ms", 200)
+    duplicate = await _vendor(mk, org_id, "Dup Co")
+    canonical = await _vendor(mk, org_id, "Canonical Co")
+    async with mk() as s:
+        s.add(
+            VendorErpLink(
+                organization_id=org_id,
+                vendor_id=duplicate,
+                realm=f"xero:{uuid.uuid4().hex[:12]}",
+                erp_vendor_id="E-1",
+            )
+        )
+        await s.commit()
+
+    model, column = (
+        (Vendor, Vendor.id) if what == "vendor" else (VendorErpLink, VendorErpLink.vendor_id)
+    )
+    async with mk() as holder:
+        await holder.execute(select(model.id).where(column == duplicate).with_for_update(read=True))
+        refused = await asyncio.wait_for(_merge(realdb, canonical, duplicate), timeout=15)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == VENDOR_MERGE_BUSY
+    assert (await _merge(realdb, canonical, duplicate)).status_code == 200
