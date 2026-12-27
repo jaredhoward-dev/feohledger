@@ -24,7 +24,7 @@ vi.mock('$app/state', () => ({
 
 import InvoiceModal from './InvoiceModal.svelte';
 import { auth } from '#lib/stores/auth.svelte.ts';
-import en from '#lib/i18n/locales/en.ts';
+import { en } from '#lib/i18n/locales/en.ts';
 import type { Invoice } from '#lib/types/invoice.ts';
 
 /**
