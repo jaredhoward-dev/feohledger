@@ -577,6 +577,7 @@ export const messages = {
 	'invoices.action.bulkRecode': 'Sachkonten neu zuordnen',
 	'invoices.bulkRecode.dialogLabel': "Sachkonten neu zuordnen",
 	'invoices.bulkRecode.applied': "{n, plural, one {# Rechnung neu zugeordnet} other {# Rechnungen neu zugeordnet}}",
+	'invoices.bulkRecode.appliedPartly': "{n, plural, one {# Rechnung neu zugeordnet.} other {# Rechnungen neu zugeordnet.}} {left, plural, one {# blieb unverändert: Sie wurde zwischenzeitlich geändert oder konnte nicht gespeichert werden.} other {# blieben unverändert: Sie wurden zwischenzeitlich geändert oder konnten nicht gespeichert werden.}}",
 	'invoices.bulkRecode.previewFailed': "Vorschau fehlgeschlagen",
 	'invoices.bulkRecode.applyFailed': "Anwenden fehlgeschlagen",
 	'invoices.bulkRecode.title': 'Sachkonten massenweise neu zuordnen',
