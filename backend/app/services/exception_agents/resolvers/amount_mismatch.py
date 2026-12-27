@@ -280,6 +280,9 @@ class AmountMismatchResolver(ExceptionResolver):
             # defaults — same value every HTTP approval door threads in.
             org_settings=org_settings,
             corrections={"amount": new_amount},
+            # A missing one ends this attempt; the coordinator asks with nothing
+            # held and runs again (decisions §994).
+            ahead=ahead,
         )
         # Re-point the caller's invoice reference (coordinator commits).
         invoice.amount = locked.amount

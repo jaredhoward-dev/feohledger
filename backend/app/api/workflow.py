@@ -32,12 +32,7 @@ from app.api.invoice_entry import (
     stamp_entry_editor,
     was_ever_approved,
 )
-from app.api.invoice_version import (
-    INVOICE_STALE_APPROVAL,
-    STALE_APPROVAL_MESSAGE,
-    ReviewStateSeen,
-    matches_loaded_version,
-)
+from app.api.invoice_version import ApprovedVersion, ReviewStateSeen
 from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_INVOICE_APPROVE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal, refuse_places_beyond
@@ -716,7 +711,16 @@ async def review_actions(
     }
 
 
-@router.post("/{invoice_id}/approve", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/approve",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            409: "Not in review, changed since the approver loaded it, or held by a control "
+            "the approval cannot pass."
+        }
+    ),
+)
 async def approve_invoice(
     invoice_id: uuid.UUID,
     body: ApproveRequest | None = None,
@@ -725,6 +729,48 @@ async def approve_invoice(
     user: User = Depends(require_permission(PERM_INVOICE_APPROVE)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    """Approve an invoice in review, with optional field corrections.
+
+    Corrections re-run the invoice's checks. An exchange rate or anomaly-model
+    answer those need is asked with the row unlocked, and the approval is then
+    judged again from the top (decisions §994): 409 ``invoice_stale_approval``
+    if the invoice changed meanwhile, 503 ``invoice_checks_unsettled`` if the
+    checks never settle.
+    """
+    corrections = body.model_dump(exclude_unset=True) if body else {}
+    # The version the approver loaded, compared under the row lock: an edit
+    # that landed after they read the invoice is refused, not signed
+    # (`api/invoice_version.py`). A request token, not a correction: popped
+    # before `corrections` reaches the review service.
+    version = ApprovedVersion(corrections.pop("expected_updated_at", None))
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _approve_invoice_locked(
+            db,
+            invoice_id,
+            corrections,
+            org=org,
+            user=user,
+            entity_id=entity_id,
+            ahead=ahead,
+            version=version,
+        ),
+    )
+
+
+async def _approve_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    corrections: dict,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+    version: ApprovedVersion,
+) -> InvoiceResponse:
+    """One attempt at ``POST /{id}/approve``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     invoice = await get_invoice_for_update(db, invoice_id)
     # The review stage, as the email / Slack / Teams doors already required:
@@ -732,17 +778,7 @@ async def approve_invoice(
     # state machine allows `new → approved` for bulk status), which the modal
     # never offered and the verdict below would have had to restate.
     review_svc.refuse_unless_in_review(invoice)
-    corrections = body.model_dump(exclude_unset=True) if body else {}
-    # The version the approver loaded, compared under the row lock above: an
-    # edit that landed after they read the invoice is refused, not signed
-    # (`api/invoice_version.py`). A request token, not a correction — popped
-    # before `corrections` reaches the review service.
-    expected_updated_at = corrections.pop("expected_updated_at", None)
-    if expected_updated_at is not None and not matches_loaded_version(invoice, expected_updated_at):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(INVOICE_STALE_APPROVAL, STALE_APPROVAL_MESSAGE),
-        )
+    version.hold(invoice)
     # The body carries no currency: a corrected amount is held to the
     # invoice's own (a KWD correction keeps its fils, a USD one with a third
     # place is a 422), decisions §824.
@@ -767,6 +803,7 @@ async def approve_invoice(
         actor_roles=actor_roles,
         corrections=corrections or None,
         org_settings=org.settings,
+        ahead=ahead,
     )
     return InvoiceResponse.from_db(invoice)
 

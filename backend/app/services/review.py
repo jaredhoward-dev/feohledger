@@ -19,6 +19,12 @@ from app.services.approval_chain import (
     SoleUserLookup,
     UnreadableApprovalStep,
 )
+from app.services.outside_answers import (
+    NOTHING_ASKED,
+    OutsideAnswerOutdated,
+    OutsideAnswers,
+    settle,
+)
 from app.services.rag import store_embedding
 from app.services.vendor_priors import record_corrections
 from app.services.workflow_engine import (
@@ -1492,6 +1498,7 @@ async def approve_invoice(
     receipt_recorders: Collection[str] | None = None,
     inspection_recorders: Collection[str] | None = None,
     sole_user: SoleUserLookup | None = None,
+    ahead: OutsideAnswers = NOTHING_ASKED,
 ) -> Invoice:
     """Approve ``invoice`` as ``actor_id`` — the one door every approval path
     (in-app single and bulk, email / Slack / Teams links, mobile, the exception
@@ -1503,6 +1510,14 @@ async def approve_invoice(
     up here. Either way they are re-read after a correction, which can re-point
     the invoice at another PO. ``sole_user`` is the batch's one
     ``approval_chain.SoleUserLookup`` for the same reason.
+
+    ``corrections`` re-run the invoice's checks, which can need an exchange
+    rate or the anomaly model's verdict. Neither is ever asked for from here,
+    under the caller's locks: ``ahead`` holds the answers in hand, and
+    ``outside_answers.OutsideAnswerNeeded`` is raised when one is missing. The
+    caller then rolls its whole transaction back, asks, and approves again from
+    its lock (``with_outside_answers``, or the exception agents' coordinator;
+    decisions §994). Without corrections nothing is asked.
     """
     from app.services.approval_chain import (
         advance_approval_chain,
@@ -1640,6 +1655,11 @@ async def approve_invoice(
                 db, invoice, currency_edited="currency" in after
             )
 
+        # The invoice stands as it will be signed. A missing outside answer
+        # ends the attempt here, before the correction is learned from, audited
+        # or judged by the money gates, which read the rate (decisions §994).
+        ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
+
         field_diff = build_field_diff(before, after, diff_fields)
 
         # Store vendor-consistent corrections in the correction cache so
@@ -1656,7 +1676,9 @@ async def approve_invoice(
         from app.services.invoice_warnings import refresh_warnings
 
         try:
-            await refresh_warnings(db, invoice, org_settings=org_settings)
+            await refresh_warnings(db, invoice, org_settings=org_settings, ahead=ahead)
+        except OutsideAnswerOutdated:
+            raise  # a check without its answer is never signed past
         except Exception as exc:  # noqa: BLE001
             _log.warning("refresh_warnings after corrections failed for %s: %s", invoice.id, exc)
 

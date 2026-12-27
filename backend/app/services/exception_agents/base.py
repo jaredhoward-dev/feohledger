@@ -86,7 +86,9 @@ class ExceptionResolver(ABC):
         run. ``apply`` runs under the invoice's lock, so a resolver that calls
         ``refresh_warnings`` hands ``ahead`` to ``outside_answers.settle``
         first, with every field the checks read set, after its own refusals
-        and before anything is audited, and passes the result on. ``settle``
+        and before anything is audited, and passes the result on. One that
+        approves with ``corrections`` hands ``ahead`` to ``approve_invoice``,
+        which does the same (decisions §994). ``settle``
         raises when an answer is missing; the coordinator asks with nothing
         held and starts the run again (decisions §982)."""
         return None

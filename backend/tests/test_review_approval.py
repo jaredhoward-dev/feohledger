@@ -360,7 +360,7 @@ async def test_corrections_rerun_refresh_warnings():
 
     captured: dict = {}
 
-    async def _capture_refresh(_db, inv, *, org_settings=None):
+    async def _capture_refresh(_db, inv, *, org_settings=None, ahead=None):
         captured["invoice"] = inv
         captured["org_settings"] = org_settings
 
@@ -401,7 +401,7 @@ async def test_no_corrections_does_not_rerun_refresh_warnings():
 
     calls: list = []
 
-    async def _refresh(_db, inv, *, org_settings=None):
+    async def _refresh(_db, inv, *, org_settings=None, ahead=None):
         calls.append(inv)
 
     with (
