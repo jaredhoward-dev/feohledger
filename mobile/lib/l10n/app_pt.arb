@@ -499,8 +499,7 @@
   "workflowDetailStepEnabled": "Ativado",
   "workflowDetailStepDisabled": "Desativado",
   "workflowDetailApproverCount": "{count, plural, one {{count} aprovador} other {{count} aprovadores}}",
-  "workflowDetailDelaySummary": "Atraso {hours} h",
-  "workflowDetailConditionSummary": "Em {field}",
+  "workflowDetailStepNotRun": "Não é executada nas faturas",
   "cashFlowTitle": "Previsão de Fluxo de Caixa",
   "cashFlowErrorPrefix": "Erro: {error}",
   "@cashFlowErrorPrefix": {

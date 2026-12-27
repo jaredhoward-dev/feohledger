@@ -27,6 +27,8 @@ const _webFigures = {
     'INR': '₹12,345.60',
     'EUR': '€12,345.60',
     'KWD': 'KWD\u00a012,345.600',
+    'PKR': 'PKR\u00a012,345.60',
+    'RSD': 'RSD\u00a012,345.60',
   },
   'de': {
     'USD': '12.345,60\u00a0\$',
@@ -48,6 +50,8 @@ const _webFigures = {
     'INR': '12.345,60\u00a0₹',
     'EUR': '12.345,60\u00a0€',
     'KWD': '12.345,600\u00a0KWD',
+    'PKR': '12.345,60\u00a0PKR',
+    'RSD': '12.345,60\u00a0RSD',
   },
   'es': {
     'USD': '12.345,60\u00a0US\$',
@@ -69,6 +73,8 @@ const _webFigures = {
     'INR': '12.345,60\u00a0INR',
     'EUR': '12.345,60\u00a0€',
     'KWD': '12.345,600\u00a0KWD',
+    'PKR': '12.345,60\u00a0PKR',
+    'RSD': '12.345,60\u00a0RSD',
   },
   'fr': {
     'USD': '12\u202f345,60\u00a0\$US',
@@ -90,6 +96,8 @@ const _webFigures = {
     'INR': '12\u202f345,60\u00a0₹',
     'EUR': '12\u202f345,60\u00a0€',
     'KWD': '12\u202f345,600\u00a0KWD',
+    'PKR': '12\u202f345,60\u00a0PKR',
+    'RSD': '12\u202f345,60\u00a0RSD',
   },
   'ja': {
     'USD': '\$12,345.60',
@@ -111,6 +119,8 @@ const _webFigures = {
     'INR': '₹12,345.60',
     'EUR': '€12,345.60',
     'KWD': 'KWD\u00a012,345.600',
+    'PKR': 'PKR\u00a012,345.60',
+    'RSD': 'RSD\u00a012,345.60',
   },
   'pt_BR': {
     'USD': 'US\$\u00a012.345,60',
@@ -132,7 +142,31 @@ const _webFigures = {
     'INR': '₹\u00a012.345,60',
     'EUR': '€\u00a012.345,60',
     'KWD': 'KWD\u00a012.345,600',
+    'PKR': 'PKR\u00a012.345,60',
+    'RSD': 'RSD\u00a012.345,60',
   },
+};
+
+/// Every currency the web's `Intl` lists, by the decimal places it writes: in
+/// Node 26 (CLDR 49), `Intl.supportedValuesOf('currency')` and each one's
+/// `resolvedOptions().maximumFractionDigits`. Printed, not typed.
+const _webDecimalPlaces = {
+  0: '''
+  AFN ALL BIF CLP COP DJF GNF HUF IDR IQD IRR ISK JPY KMF
+  KPW KRW LAK LBP MGA MMK PYG RWF SLL SOS SYP UGX VND VUV
+  XAF XOF XPF YER''',
+  2: '''
+  AED AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BMD BND
+  BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CNY CRC CUC CUP
+  CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS
+  GIP GMD GTQ GYD HKD HNL HRK HTG ILS INR JMD KES KGS KHR
+  KYD KZT LKR LRD LSL MAD MDL MKD MNT MOP MRU MUR MVR MWK
+  MXN MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR
+  PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SRD
+  SSP STN SVC SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD
+  UYU UZS VES WST XCD XCG XDR XSU ZAR ZMW ZWG ZWL''',
+  3: '''
+  BHD JOD KWD LYD OMR TND''',
 };
 
 /// The formatter every money figure in the app goes through.
@@ -240,6 +274,22 @@ void main() {
 
     test('with no locale set, the English symbols', () {
       expect(formatMoney(5, currency: 'CAD'), r'CA$5.00');
+    });
+
+    test('every currency keeps the decimal places the web gives it', () {
+      // `intl`'s table and CLDR's differ, and move apart on an upgrade: PKR
+      // had two places in one patch release and none in the next (§1000).
+      var compared = 0;
+      for (final MapEntry(key: places, value: codes)
+          in _webDecimalPlaces.entries) {
+        for (final code in codes.trim().split(RegExp(r'\s+'))) {
+          final figure = formatMoney(1, currency: code, locale: 'en');
+          final decimals = RegExp(r'1(?:\.(0+))?$').firstMatch(figure)!.group(1);
+          expect(decimals?.length ?? 0, places, reason: code);
+          compared++;
+        }
+      }
+      expect(compared, 162);
     });
 
     test('the symbol leaves the decimal places alone', () {
@@ -353,6 +403,16 @@ void main() {
           'JP¥\u00a01,2\u00a0mi');
       expect(formatMoneyCompact(1200000, currency: 'JPY', locale: 'ja'),
           '￥120万');
+    });
+
+    test('a figure too small to abbreviate keeps its decimal places', () {
+      expect(formatMoneyCompact(5.5, currency: 'USD', locale: 'en'), r'$5.50');
+      for (final code in ['PKR', 'RSD']) {
+        expect(
+          formatMoneyCompact(5.5, currency: code, locale: 'en'),
+          '$code\u00a05.50',
+        );
+      }
     });
 
     test('abbreviates with no symbol when the currency is unproven', () {

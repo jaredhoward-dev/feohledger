@@ -45,7 +45,9 @@ void main() {
 
     test('two for every other, the zero-decimal ones included', () {
       // The server takes 100.50 JPY as it always has, so the field does too.
-      for (final code in ['USD', 'EUR', 'GBP', 'ZAR', 'JPY', 'KRW']) {
+      for (final code in [
+        'USD', 'EUR', 'GBP', 'ZAR', 'JPY', 'KRW', 'PKR', 'RSD', //
+      ]) {
         expect(moneyInputPlaces(code), 2, reason: code);
       }
     });

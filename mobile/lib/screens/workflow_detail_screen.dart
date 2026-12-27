@@ -6,6 +6,7 @@ import 'package:feohledger_mobile/l10n/load_error_messages.dart';
 import 'package:feohledger_mobile/models/workflow.dart';
 import 'package:feohledger_mobile/screens/workflows_screen.dart' show WorkflowStatusBadge;
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
+import 'package:feohledger_mobile/widgets/status_pill.dart';
 
 /// Read-only detail for one workflow definition — its configured steps (type,
 /// name, enabled flag) and a brief per-step config summary. No editing: the
@@ -161,6 +162,7 @@ class _StepTile extends StatelessWidget {
       step.enabled
           ? l.workflowDetailStepEnabled
           : l.workflowDetailStepDisabled,
+      if (step.notRun) l.workflowDetailStepNotRun,
       ?summary,
     ].join(', ');
 
@@ -183,11 +185,27 @@ class _StepTile extends StatelessWidget {
           ),
         ),
         title: Text(step.name.isEmpty ? step.typeLabel : step.name),
-        subtitle: Text(
-          [
-            step.typeLabel,
-            ?summary,
-          ].join(' · '),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              [
+                step.typeLabel,
+                ?summary,
+              ].join(' · '),
+            ),
+            // As on the web's canvas (decisions §990): the row would otherwise
+            // read as something the workflow does.
+            if (step.notRun)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: StatusPill(
+                  label: l.workflowDetailStepNotRun,
+                  tone: StatusTone.warning,
+                  semanticsLabel: l.workflowDetailStepNotRun,
+                ),
+              ),
+          ],
         ),
         trailing: step.enabled
             ? null
@@ -219,16 +237,6 @@ class _StepTile extends StatelessWidget {
               : strategy;
         }
         return null;
-      case 'delay':
-        final hours = cfg['delay_hours'] ?? cfg['hours'];
-        return hours != null
-            ? l.workflowDetailDelaySummary(hours.toString())
-            : null;
-      case 'condition':
-        final field = cfg['field'];
-        return field is String && field.isNotEmpty
-            ? l.workflowDetailConditionSummary(field)
-            : null;
       default:
         return null;
     }

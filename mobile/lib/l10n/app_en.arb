@@ -1480,21 +1480,9 @@
       }
     }
   },
-  "workflowDetailDelaySummary": "Delay {hours} h",
-  "@workflowDetailDelaySummary": {
-    "placeholders": {
-      "hours": {
-        "type": "String"
-      }
-    }
-  },
-  "workflowDetailConditionSummary": "On {field}",
-  "@workflowDetailConditionSummary": {
-    "placeholders": {
-      "field": {
-        "type": "String"
-      }
-    }
+  "workflowDetailStepNotRun": "Not run on invoices",
+  "@workflowDetailStepNotRun": {
+    "description": "Marks a stored step of a kind nothing runs (a condition, webhook, email or delay). The web's words: workflows.builder.notRun.badge."
   },
   "cashFlowTitle": "Cash Flow Forecast",
   "cashFlowErrorPrefix": "Error: {error}",

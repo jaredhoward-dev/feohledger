@@ -515,7 +515,8 @@ code.
 
 The symbol names the currency as the web does (`CA$`, `$CA`, `SEK`), from
 `lib/utils/currency_symbols.dart`; never `NumberFormat.simpleCurrency`, which
-writes `$` for every dollar (decisions §989).
+writes `$` for every dollar (decisions §989). Decimal places are `intl`'s,
+corrected where the web's differ (`_decimalDigits`, decisions §1000).
 
 Where a call site gets the currency, in order — **take the most specific one
 that exists and never reach past it**:

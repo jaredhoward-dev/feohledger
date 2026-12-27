@@ -1860,14 +1860,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return '遅延 $hours 時間';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return '$field で';
-  }
+  String get workflowDetailStepNotRun => '請求書では実行されません';
 
   @override
   String get cashFlowTitle => 'キャッシュフロー予測';

@@ -454,7 +454,9 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   `GET /api/workflows` list a tenant's workflow definitions (name, active/default
   status badges, step count); tapping a row opens `WorkflowDetailScreen`
   (`GET /api/workflows/{id}`) with the configured steps (number, type, name,
-  enabled flag, a short PII-free per-step config summary). Reached from More →
+  enabled flag, a short PII-free config summary for an approval step). A stored
+  condition, webhook, email or delay step is marked "Not run on invoices", as
+  on the web (decisions §990, §1000). Reached from More →
   Set up this workspace → Approval workflows, admin-gated (`AuthStore.canViewWorkflows`, mirroring the web
   nav `roles: ['admin']`). The no-code builder — create / edit / versions /
   simulate / import-export — stays on the web; mobile is a viewer. Not

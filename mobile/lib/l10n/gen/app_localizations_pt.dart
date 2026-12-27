@@ -1999,14 +1999,7 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return 'Atraso $hours h';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return 'Em $field';
-  }
+  String get workflowDetailStepNotRun => 'Não é executada nas faturas';
 
   @override
   String get cashFlowTitle => 'Previsão de Fluxo de Caixa';
@@ -8554,14 +8547,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return 'Atraso $hours h';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return 'Em $field';
-  }
+  String get workflowDetailStepNotRun => 'Não é executada nas faturas';
 
   @override
   String get cashFlowTitle => 'Previsão de Fluxo de Caixa';

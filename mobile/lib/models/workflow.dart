@@ -53,6 +53,11 @@ class WorkflowDefinition {
   }
 }
 
+/// The kinds of step nothing runs on an invoice: the backend's
+/// `UNRUN_STEP_TYPES` (`services/workflow_step_types.py`, decisions §990). A
+/// stored workflow may still hold one.
+const Set<String> unrunStepTypes = {'condition', 'webhook', 'email', 'delay'};
+
 /// One configured step in a workflow definition. `config` is left as the raw
 /// JSON map — the detail view summarizes the common keys (approver strategy,
 /// thresholds) without modelling every builder step type.
@@ -81,6 +86,9 @@ class WorkflowStepConfig {
       config: cfg is Map<String, dynamic> ? cfg : const {},
     );
   }
+
+  /// Whether this step does nothing on an invoice.
+  bool get notRun => unrunStepTypes.contains(type);
 
   /// Human-readable label for the step type (extraction, approval, …).
   String get typeLabel {
