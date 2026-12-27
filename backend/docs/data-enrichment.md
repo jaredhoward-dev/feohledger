@@ -491,7 +491,10 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   `active` / `unverified`.)
 - **Row-locks** the canonical + every duplicate (`SELECT … FOR UPDATE`, id order)
   so two concurrent merges can't interleave, and an ERP sync beside it locks in the same
-  order (`vendor-management.md` § Vendor lock order).
+  order (`vendor-management.md` § Vendor lock order). It then locks every row it
+  will write, **without waiting while it holds a vendor**: if one is busy (its
+  payment is being voided, say) it lets everything go, waits for that row, and
+  starts again, reading and judging everything afresh (decisions §1005).
 - **Idempotent** — a re-run with the FKs already moved and the duplicates already
   inactive reassigns zero rows and re-deactivates nothing (200, empty counts).
 - **Audited** — a PII-free `vendor.merged` audit row on the canonical vendor
@@ -528,6 +531,9 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   A **duplicate whose own sanctions screen is an unresolved `match` or
   `review`** → 409 `vendor_merge_unresolved_screen` (decisions §946): its
   invoices would leave that hold unjudged.
+  A **row that stayed busy** for the whole of
+  `FEOH_PAYMENT_INVOICE_LOCK_TIMEOUT_MS` → 409 `vendor_merge_busy` (decisions
+  §1005): nothing was written; send it again.
   Each is a coded refusal (`{code, message, params}`,
   `api/refusals.py::coded_refusal`) so the web app states it in the reader's
   language: `vendor_merge_self`, `vendor_merge_no_duplicates`,

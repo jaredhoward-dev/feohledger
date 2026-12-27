@@ -117,7 +117,9 @@ What happens per card, each with its own audit row on the card
   `card.cancel_deferred_to_void`, reported as `requires_payment_void`. Closing
   it without the void would leave the books saying paid while the vendor can
   never be paid; the void (`POST /api/payments/{id}/void`, `payment.void`)
-  closes the card and reopens the invoice in one step.
+  closes the card and reopens the invoice in one step. Such a card is reported
+  without being locked, so a void of it that is already running is not waited
+  for (§ Vendors and money rows, decisions §1005).
 - **Provider did not confirm** (refused, outage, cards switched off,
   unregistered provider) → **left live**, `card.cancel_failed` with the outcome
   tag, reported as `not_closed`. The vendor write still commits — refusing to
@@ -520,7 +522,8 @@ requests by id. Never take an earlier one while holding a later one.
 
 | Path | Vendors it locks |
 |------|------------------|
-| Vendor merge | canonical and duplicates, one statement ordered by id |
+| Vendor merge | canonical and duplicates, one statement ordered by id; let go and taken again if a row it must move is busy |
+| Payment void | the invoice's, shared, after the payment, invoice and card |
 | Bulk status | the whole selection, one statement ordered by id |
 | Card issuance | the invoices' vendors, shared, ordered by id |
 | ERP vendor sync | every vendor the run will touch and the vendors those were merged into, by id, after the link lock |
@@ -541,6 +544,37 @@ the next.
 
 `POST /api/vendors/bulk/screen` is not in this order yet: it writes vendors in
 the order the request lists them (`docs/followups.md`).
+
+#### Vendors and money rows
+
+Which comes first, a vendor or the payment, invoice and card? **The vendor comes
+last: payment, invoice, card, vendor** (decisions §1005). The void needs it that
+way: it can only name the vendor once it holds the invoice, and it asks the
+processor and the card issuer before it reads the vendor, so no provider call is
+made with the vendor held.
+
+A path that has to start from the vendor therefore **never waits for a payment,
+an invoice or a booked card while it holds a vendor against others**. It takes
+them without waiting, or lets the vendor go first.
+
+| Path | Money rows | Vendor |
+|------|------------|--------|
+| Payment void | payment, invoice, card, then the processor and the issuer | the invoice's, `FOR SHARE`, last |
+| Settled-void and in-flight-void holds (`settled_void_hold`, `flag_in_flight_void`) | in the void's transaction | none of their own |
+| Void's card-close retry | payment, card | none |
+| Run dispatch, resume, retry, NACHA export, paid outside | payment, invoice, and the card on a card leg | read, never locked (a new card or screening row checks its foreign key, and only a vendor's holder can make that wait) |
+| Payment webhook (settlement, return), reconciler, settlement acceptance, ERP payment sync | payment, or payment then invoice | none |
+| Card webhook | payment, invoice, card | none |
+| Direct card mint (`POST /api/cards/generate`) | the invoice, after the vendor, bounded wait | `FOR SHARE`, first. Safe: whoever holds the invoice wants the vendor `FOR SHARE` at most, and the two are granted together |
+| Vendor merge | every row it writes, `SKIP LOCKED`; if one is busy it lets the vendors go and waits holding nothing | canonical and duplicates, first |
+| Closing a vendor's cards (block, reject, deactivate, sanctions match, merge) | unbooked cards only. A card behind a live payment is reported, not locked | held by the caller |
+| Bank-change approval | none; it adds exceptions, whose foreign key does not wait for the void's or the dispatch's invoice lock | the vendor and those it was merged into |
+
+So a merge that meets a void waits for it, then finds the invoice approved and
+unpaid and refuses (`vendor_merge_approved_unpaid`). A void that meets a merge
+waits for the invoice, reads it again, and compares the payee with the vendor the
+invoice moved to. Pinned by `tests/test_void_vendor_lock_order.py`, with real
+concurrent requests.
 
 #### Duplicate ERP links
 

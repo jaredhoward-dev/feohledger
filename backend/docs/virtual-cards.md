@@ -892,9 +892,11 @@ The endpoint now handles **one invoice at a time**, in id order: lock, check,
 mint, commit. `card_issuance.lock_invoices_for_mint` takes the locks, and the
 per-invoice commit releases them.
 
-- **The vendor `FOR SHARE`, then the invoice `FOR NO KEY UPDATE`.** The vendor
-  comes first because that is the order `vendor_merge` uses, so the two cannot
-  deadlock. `FOR SHARE` lets two mints for the same vendor run
+- **The vendor `FOR SHARE`, then the invoice `FOR NO KEY UPDATE`.** The payment
+  void takes the two the other way round, also `FOR SHARE`, so neither waits for
+  the other's vendor lock; a merge never waits for an invoice while it holds a
+  vendor (`vendor-management.md` § Vendors and money rows, decisions §1005).
+  `FOR SHARE` lets two mints for the same vendor run
   side by side, but a status change (deactivate, reject, block) waits until the
   card is committed. Whatever that change does about the vendor's live cards
   then sees this card. `FOR NO KEY UPDATE` is the lock dispatch takes, so a mint

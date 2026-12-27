@@ -134,9 +134,14 @@ async def revoke_vendor_cards(
     ``vendor.sanctions_match``, ``vendor.merged``, ``vendor.cancel_cards_retry``)
     and rides every audit row this writes.
 
-    Idempotent: each card row is taken ``FOR UPDATE`` and re-read, so two
-    concurrent callers serialize and the second sees ``cancelled`` and skips
+    Idempotent: each card this may close is taken ``FOR UPDATE`` and re-read, so
+    two concurrent callers serialize and the second sees ``cancelled`` and skips
     it; the provider leg is itself idempotent on an already-closed card.
+
+    A card behind a live payment is reported WITHOUT being locked. The caller
+    holds the vendor, and the void of that payment holds the card while it waits
+    for the vendor, so waiting for the card would be a deadlock (decisions
+    §1005). Nothing here changes such a card anyway: it is the void's to close.
     """
     if vendor_is_card_eligible(vendor):
         return None
@@ -150,33 +155,37 @@ async def revoke_vendor_cards(
     )
 
     result = VendorCardRevocation(vendor_id=vendor.id)
-    cards = (
-        (
-            await db.execute(
-                select(VirtualCard)
-                .where(
-                    VirtualCard.vendor_id == vendor.id,
-                    VirtualCard.status.not_in(_CARD_DEAD_STATUSES | CARD_SPENT_STATUSES),
-                )
-                .order_by(VirtualCard.created_at.asc(), VirtualCard.id.asc())
-                .with_for_update()
-            )
+    live_cards = (
+        select(VirtualCard, Payment.status)
+        .outerjoin(Payment, Payment.id == VirtualCard.payment_id)
+        .where(
+            VirtualCard.vendor_id == vendor.id,
+            VirtualCard.status.not_in(_CARD_DEAD_STATUSES | CARD_SPENT_STATUSES),
         )
-        .scalars()
-        .all()
+        .order_by(VirtualCard.created_at.asc(), VirtualCard.id.asc())
+        .execution_options(populate_existing=True)
     )
-    if not cards:
-        return result
 
-    payment_ids = {c.payment_id for c in cards if c.payment_id is not None}
-    payment_status: dict[uuid.UUID, str] = {}
-    if payment_ids:
-        rows = await db.execute(
-            select(Payment.id, Payment.status).where(Payment.id.in_(payment_ids))
+    def booked(card: VirtualCard, payment_status: str | None) -> bool:
+        return card.payment_id is not None and payment_status not in _PAYMENT_NOT_LIVE_STATUSES
+
+    found = (await db.execute(live_cards)).all()
+    deferred = {card.id for card, status in found if booked(card, status)}
+    if len(deferred) < len(found):
+        await db.execute(
+            select(VirtualCard.id)
+            .where(VirtualCard.id.in_([c.id for c, _ in found if c.id not in deferred]))
+            .order_by(VirtualCard.created_at.asc(), VirtualCard.id.asc())
+            .with_for_update()
         )
-        payment_status = {pid: status for pid, status in rows.all()}
+        # Read again under the locks: a card may have been closed, spent, or
+        # linked to a payment while this waited.
+        # One minted since the first read is in neither set and is left alone.
+        seen = {card.id for card, _ in found}
+        again = (await db.execute(live_cards)).all()
+        found = [(card, status) for card, status in again if card.id in seen]
 
-    for card in cards:
+    for card, payment_status in found:
         base_details = {
             "last_four": card.last_four,
             "vendor_id": str(vendor.id),
@@ -185,11 +194,9 @@ async def revoke_vendor_cards(
         }
         correlation_id = card.correlation_id or uuid.uuid4()
 
-        live_payment = (
-            card.payment_id is not None
-            and payment_status.get(card.payment_id) not in _PAYMENT_NOT_LIVE_STATUSES
-        )
-        if live_payment:
+        # `deferred` first: its payment may have been voided since the first read,
+        # and then the card was never locked here.
+        if card.id in deferred or booked(card, payment_status):
             result.cards.append(
                 CardRevocationOutcome(
                     card_id=card.id,
