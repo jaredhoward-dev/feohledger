@@ -78,7 +78,7 @@ MockClientHandler _homeHandler({bool Function()? legalRequired}) =>
       }
       if (path == '/api/dashboard') return _json(_dashboardBody());
       if (path == '/api/invoices') {
-        return _json({'invoices': <Map<String, dynamic>>[]});
+        return _json({'items': <Map<String, dynamic>>[], 'total': 0});
       }
       if (path == '/api/contracts') {
         return _json({'items': <Map<String, dynamic>>[]});

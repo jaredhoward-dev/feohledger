@@ -207,7 +207,7 @@ MockClient _detailClient(
     }
     // InvoiceStore.approve/reject/update refetch the list after the write.
     if (req.method == 'GET' && path == '/api/invoices') {
-      return _json({'invoices': <Map<String, dynamic>>[]});
+      return _json({'items': <Map<String, dynamic>>[], 'total': 0});
     }
     if (req.method == 'GET' && path.startsWith('/api/invoices/')) {
       return onGet?.call() ?? _json(invoice);
@@ -576,7 +576,7 @@ void main() {
         return _json({'approve': null, 'reject': null});
       }
       if (req.method == 'GET' && path == '/api/invoices') {
-        return _json({'invoices': <Map<String, dynamic>>[]});
+        return _json({'items': <Map<String, dynamic>>[], 'total': 0});
       }
       if (req.method == 'GET' && path.startsWith('/api/invoices/')) {
         return _json(

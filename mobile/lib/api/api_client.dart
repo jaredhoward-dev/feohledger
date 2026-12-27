@@ -1024,13 +1024,17 @@ class ApiClient {
     final decoded = jsonDecode(response.body);
     if (decoded is List) return PagedResult(decoded, decoded.length);
     // Backend wraps lists in { "items": [...], "total": N } (the canonical
-    // envelope, `app/api/pagination.py`). One route this parser reads still
-    // names its list otherwise: `GET /api/adaptive/suggestions` answers
-    // { "suggestions": [...] }, which the first-list fallback below reads.
-    if (decoded is Map<String, dynamic>) {
-      final items = decoded['items'] is List
-          ? decoded['items'] as List<dynamic>
-          : decoded.values.whereType<List<dynamic>>().firstOrNull ?? const [];
+    // envelope, `app/api/pagination.py`). A list under any other name is not
+    // read: it is an error, never an empty list, which would tell the reader
+    // there is nothing here (decisions §989). A route that names its list
+    // otherwise is read with [get], by its own key.
+    if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+      final items = decoded['items'];
+      if (items is! List) {
+        throw FormatException(
+          'list reply without `items`: ${response.request?.url.path}',
+        );
+      }
       final total = decoded['total'];
       // No total (an unpaginated route) means this is the whole list.
       return PagedResult(
