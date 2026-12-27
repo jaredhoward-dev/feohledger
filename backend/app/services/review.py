@@ -1539,12 +1539,13 @@ async def approve_invoice(
     had_instance = instance is not None
     if instance is None:
         instance = await ensure_workflow_instance(db, invoice)
-    from app.services.approval_steps_repair import restore_replaced_steps
+    from app.services.approval_steps_repair import audit_restored_steps, put_back_replaced_steps
 
-    # For a change that reached the figures by no edit door (a re-read).
-    await restore_replaced_steps(
-        db, invoice, instance, actor_id=actor_id, org_settings=org_settings
-    )
+    # For a change that reached the figures by no edit door (a re-read). Put
+    # back before the gates, which read the steps, and audited after the last of
+    # them: in `lambda` audit mode a row is out of a rollback's reach at once
+    # (decisions §1008).
+    restored = await put_back_replaced_steps(db, invoice, instance, org_settings=org_settings)
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
 
     # Segregation of duties + the single-level named-approver gate, before any
@@ -1684,9 +1685,11 @@ async def approve_invoice(
 
         # The correction can take the invoice back under the steps an admin
         # replaced (decisions §945): their approvers decide it then.
-        if await restore_replaced_steps(
-            db, invoice, instance, actor_id=actor_id, org_settings=org_settings
-        ):
+        restored_now = await put_back_replaced_steps(
+            db, invoice, instance, org_settings=org_settings
+        )
+        if restored_now is not None:
+            restored = restored_now  # at most one: the first leaves none to put back
             approval_config = await resolve_approval_config(db, invoice, instance)
             await _identity_gates(
                 invoice,
@@ -1811,6 +1814,8 @@ async def approve_invoice(
             ),
             seat_signers=seat_signers,
         )
+        if restored is not None:
+            await audit_restored_steps(db, invoice, restored, actor_id=actor_id)
         # The level approver is now an approver of the invoice: a receipt or
         # inspection hold they cleared before signing is raised again
         # (decisions §422).
@@ -1857,9 +1862,12 @@ async def approve_invoice(
             )
             from app.services.approval_chain import chain_state_of
 
-            if chain_state_of(instance.state_data).get("current_level", 0) != approved_level:
+            moved_on = chain_state_of(instance.state_data).get("current_level", 0) != approved_level
+            if moved_on or restored is not None:
                 # The level cleared and the chain moved on: tell the next
-                # level it is their turn (decisions §667).
+                # level it is their turn (decisions §667). Or the steps were
+                # just put back, and whoever else this level names was never
+                # asked (decisions §1008).
                 from app.services.review_notifications import notify_awaiting_approvers
 
                 await notify_awaiting_approvers(
@@ -1872,6 +1880,8 @@ async def approve_invoice(
                 )
             await db.flush()
             return invoice
+    elif restored is not None:
+        await audit_restored_steps(db, invoice, restored, actor_id=actor_id)
 
     # All approvals satisfied (or single-level) — finalize
     from app.services.approval_chain import record_final_approval

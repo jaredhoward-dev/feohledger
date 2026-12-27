@@ -54,8 +54,9 @@ from app.schemas.workflow import (
 from app.services import paid_invoice_freeze
 from app.services import review as review_svc
 from app.services.approval_steps_repair import (
+    audit_restored_steps,
+    put_back_replaced_steps,
     replace_steps_verdicts,
-    restore_replaced_steps,
     steps_were_replaced,
 )
 from app.services.erp_send import schedule_auto_send, start_erp_send
@@ -1601,13 +1602,10 @@ async def _complete_invoice_locked(
     # push or a close.
     seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
     # A re-read in draft can take the invoice back under the steps an admin
-    # replaced (decisions §945); an edit already has (`PATCH`).
-    await restore_replaced_steps(
-        db,
-        invoice,
-        await get_workflow_instance(db, invoice.id),
-        actor_id=user.id,
-        org_settings=org.settings,
+    # replaced (decisions §945); an edit already has (`PATCH`). Before the gates,
+    # which read the steps; audited below, once they have passed.
+    restored = await put_back_replaced_steps(
+        db, invoice, await get_workflow_instance(db, invoice.id), org_settings=org.settings
     )
     # Read before anything below stamps the row: the floor sets `approved_by`
     # ahead of its transition. A once-approved invoice goes to a person
@@ -1661,6 +1659,11 @@ async def _complete_invoice_locked(
         match_po_on_new=invoice.status == InvoiceStatus.new and approval_enabled,
         ahead=ahead,
     )
+    # Steps are put back on a draft only, and nothing below refuses one. Sent
+    # any earlier, `lambda` audit mode would keep the row of a restore that a
+    # gate, or a stop to ask, had rolled back (decisions §1008).
+    if restored is not None:
+        await audit_restored_steps(db, invoice, restored, actor_id=user.id)
 
     if invoice.status == InvoiceStatus.new and approval_enabled:
         # Check auto_approve_below — skip review for small invoices
