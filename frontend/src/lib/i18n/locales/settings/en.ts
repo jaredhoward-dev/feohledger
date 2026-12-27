@@ -256,6 +256,18 @@ export const enSettings = {
 		'This stack declares a region that is not one of the supported values, so whether the pin is honoured cannot be confirmed.',
 	'org.residency.alignment.advisory':
 		'Advisory only — nothing is blocked by this check.',
+	'org.residency.ai.title':
+		'AI processing location',
+	'org.residency.ai.pinned':
+		'Every request to Claude is limited to the United States. If you use your own Anthropic key, Anthropic charges you a higher rate for this.',
+	'org.residency.ai.noRegionChosen':
+		'No region has been saved, so Claude may process requests outside the United States. Save United States to limit them to it.',
+	'org.residency.ai.regionNotOffered':
+		'Claude cannot be limited to {region}. Requests may be processed elsewhere.',
+	'org.residency.ai.modelUnsupported':
+		'United States is saved, but an AI model in use here cannot be limited to a region. Requests may be processed elsewhere.',
+	'org.residency.ai.scope':
+		'This covers Claude only, not another AI provider you connect.',
 	'org.residency.save': 'Save Region',
 	'org.residency.toast.saved': 'Data residency region updated',
 	'org.residency.toast.loadFailed': 'Failed to load data residency',
