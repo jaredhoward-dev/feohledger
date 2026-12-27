@@ -194,6 +194,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/services/email_change.py": {
         "confirm": (1, LOCK, "the account whose own session is changing its address"),
+        "end_links_on_reactivation": (
+            1,
+            SELF,
+            "whether the reactivated account's address ever changed; no name is read",
+        ),
     },
     "app/services/erasure_deferral_notices.py": {
         "email_erasure_extended": (
