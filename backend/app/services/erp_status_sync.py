@@ -2750,7 +2750,8 @@ async def record_direct_mark(org_id: uuid.UUID, realm: str | None, now: datetime
 
 async def run_status_sync_once(*, now: datetime | None = None) -> StatusSyncResult:
     """One pass over every tenant connected to an ERP whose bills sync back
-    (QuickBooks Online, Xero, NetSuite — ``status_sync_adapter_keys``; an
+    (QuickBooks Online, Xero, NetSuite, Business Central —
+    ``status_sync_adapter_keys``; an
     OAuth ERP found by its connection block, one reached with stored
     credentials by its ``settings.erp.type``, §536): ask its company
     for the bills and bill payments changed since its last complete pass (at

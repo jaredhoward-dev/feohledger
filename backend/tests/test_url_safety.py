@@ -557,10 +557,11 @@ _PLAIN_CLIENT_ALLOWED: dict[str, tuple[int, str]] = {
         "callable: no socket, no DNS, no outbound host (decisions §541)",
     ),
     "services/erp_adapters/dynamics_365_bc.py": (
-        11,
+        12,
         "base_url is allowlisted to api.businesscentral.dynamics.com and the token "
         "host is Microsoft's, so a rebind needs control of Microsoft's DNS; the "
-        "listing page reader follows @odata.nextLink only on that same origin (§865)",
+        "listing page reader follows @odata.nextLink only on that same origin (§865); "
+        "the status read (§1027) builds its URL from that same base",
     ),
     "services/erp_adapters/sage_accounting_za.py": (
         1,
