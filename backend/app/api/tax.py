@@ -54,6 +54,7 @@ from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
 from app.services.currency_conversion import payment_reporting_amount_sql
+from app.services.merged_vendor_screen import lock_vendor_for_edit
 from app.services.payment_usd_figure import tax_year_lock_sql
 from app.services.storage import (
     ALLOWED_CONTENT_TYPES,
@@ -459,7 +460,11 @@ async def update_vendor_w9_fields(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    vendor = await _get_vendor_or_404(db, vendor_id)
+    # Locked before anything on it changes, with the vendors it was merged into:
+    # the re-screen may have to hold those (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
 
     data = body.model_dump(exclude_unset=True)
     if "tax_id" in data:
@@ -578,7 +583,8 @@ async def upload_vendor_w9(
         {
             400: "The vendor has no TIN on file.",
             404: "No such vendor.",
-            409: "The configured TIN-validation provider is not supported.",
+            409: "The configured TIN-validation provider is not supported, or the TIN on "
+            "file changed while it was being verified.",
         }
     ),
 )
@@ -616,13 +622,24 @@ async def verify_vendor_tin(
     tin = submitted if submitted is not None else vendor.tax_id
     if not tin:
         raise HTTPException(status_code=400, detail="Vendor has no TIN on file")
-    tax_id_changed = rekey_tax_id(vendor, tin)
     result = await adapter.validate(
         tin=tin,
         legal_name=vendor.name,
         tin_type_hint=_tin_type_hint(vendor.tax_classification),
     )
 
+    # Locked once the TIN provider has answered and before anything on the row
+    # changes, with the vendors it was merged into: the re-screen may have to
+    # hold those (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    if submitted is None and vendor.tax_id != tin:
+        raise HTTPException(
+            status_code=409,
+            detail="The vendor's TIN changed while it was being verified. Verify it again.",
+        )
+    tax_id_changed = rekey_tax_id(vendor, tin)
     if result.is_valid:
         vendor.tin_verified_at = datetime.now(UTC)
     else:

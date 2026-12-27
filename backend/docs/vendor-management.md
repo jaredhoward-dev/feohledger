@@ -56,7 +56,7 @@ another). Any other move by an edit — notably `rejected` or a merged-away
 `inactive` straight back to `active` — is refused 409
 `vendor_status_not_allowed` before the edit applies anything; echoing the
 current status back is no move. Every one of these doors reads the vendor
-`FOR UPDATE`, as the merge does, so a status gate judges the committed row;
+under a row lock that excludes the merge's, so a status gate judges the committed row;
 and a vendor merged into another (`merged_into_vendor_id` set) is refused by
 `/verify`, `/reject` and `/bulk/status` whatever its status reads
 (`api/vendors.vendor_status_refusal`).

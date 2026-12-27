@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sanctions_check import SanctionsCheck
@@ -78,6 +79,19 @@ logger = logging.getLogger(__name__)
 
 # Adapter `result` → denormalised `vendors.screening_status`.
 _STATUS_MAP = {"clear": "clear", "review_required": "review", "match": "match"}
+
+
+class ScreenNotRecordedError(HTTPException):
+    """The provider answered and its answer could not be stored. Never treated
+    like a provider that is down: the answer may be a hit, so the request fails
+    and nothing it wrote is kept (decisions §988)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The sanctions screening result could not be saved, so this was not "
+            "completed. Try again.",
+        )
 
 
 @dataclass
@@ -282,7 +296,40 @@ async def record_screen(
 ) -> ScreenOutcome:
     """Record a provider result for `vendor` (steps 2-6 of the module
     docstring). The caller must hold the vendor as it was when `screening`
-    was requested — same screened inputs."""
+    was requested — same screened inputs. Raises :class:`ScreenNotRecordedError`
+    when it cannot, and the caller must not commit."""
+    try:
+        return await _record_screen(
+            db,
+            vendor=vendor,
+            screening=screening,
+            organization_id=organization_id,
+            org_settings=org_settings,
+            check_type=check_type,
+            actor_id=actor_id,
+            correlation_id=correlation_id,
+        )
+    except Exception as exc:
+        # Class only: a database error quotes the row, provider payload included.
+        logger.error(
+            "[vendor-screening] a %s result could not be recorded: %s",
+            check_type,
+            exc.__class__.__name__,
+        )
+        raise ScreenNotRecordedError() from None
+
+
+async def _record_screen(
+    db: AsyncSession,
+    *,
+    vendor: Vendor,
+    screening: ScreeningResult,
+    organization_id: uuid.UUID,
+    org_settings: dict | None,
+    check_type: str,
+    actor_id: uuid.UUID | None,
+    correlation_id: uuid.UUID | None,
+) -> ScreenOutcome:
     corr = correlation_id or uuid.uuid4()
 
     # A merge may have committed while the provider was called, and one may be
@@ -444,8 +491,10 @@ async def screen_best_effort(
     """Run a sanctions screen for ``vendor`` without ever jeopardising the
     surrounding vendor write.
 
-    Screening is a best-effort side effect: if the configured provider is down
-    or raises, the vendor create/update must still succeed. The screen runs
+    Best effort covers the PROVIDER: if it is down or raises, the vendor
+    create/update must still succeed. An answer that cannot be stored is not
+    covered: it may be a hit, so :class:`ScreenNotRecordedError` propagates and
+    the caller's request fails (decisions §988). The screen runs
     inside a SAVEPOINT (``begin_nested``) so a mid-screen failure rolls back
     only the screen's partial mutations, leaving the vendor row intact, and the
     exception is logged + swallowed.
@@ -453,7 +502,10 @@ async def screen_best_effort(
     It is also the material-edit door: it first clears the vendor's
     false-positive adjudication pointer
     (``sanctions_adjudication.uncover_for_material_edit``), so every caller
-    must be a write that changed a screened input.
+    must be a write that changed a screened input. One that edits an existing
+    vendor locks it first with ``merged_vendor_screen.lock_vendor_for_edit``
+    (or, the ERP sync, in its own up-front lock), so the locks taken here are
+    already held.
 
     Lives here rather than in ``api/vendors.py`` because it has two callers:
     the vendor router's create/update/bank-change paths, and the enrichment
@@ -497,6 +549,8 @@ async def screen_best_effort(
                 check_type=check_type,
                 actor_id=actor_id,
             )
+    except ScreenNotRecordedError:
+        raise
     except Exception as exc:  # noqa: BLE001
         # Log the exception type, never the message/traceback. A sanctions
         # adapter's error string could embed a vendor identifier; interpolating

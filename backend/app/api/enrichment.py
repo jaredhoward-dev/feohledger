@@ -69,6 +69,7 @@ from app.services.enrichment_adapters import (
 )
 from app.services.gl_chart import load_invoice_chart
 from app.services.invoice_warning_catalog import ANOMALY_CHECK_UNFINISHED
+from app.services.merged_vendor_screen import lock_vendor_for_edit
 from app.services.payment_runs import payable_currency_code, payable_currency_matches
 from app.services.vendor_card_revocation import revoke_vendor_cards
 from app.services.vendor_consolidation import (
@@ -973,6 +974,11 @@ async def apply_vendor_enrichment(
     an unknown one.
     """
     vendor = (await db.execute(_vendor_in_scope(vendor_id, entity_id))).scalar_one_or_none()
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    # Before anything on it changes, with the vendors it was merged into: a name
+    # change re-screens it, which may have to hold those (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
