@@ -28,6 +28,7 @@ def _card_row():
     return SimpleNamespace(
         id=uuid.uuid4(),
         provider_card_id="card_tok",
+        card_provider="lithic",
         status="created",
         correlation_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
@@ -81,7 +82,7 @@ async def _call_cancel(adapter, card, db):
 async def test_provider_raises_leaves_card_uncancelled_and_502():
     card = _card_row()
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(side_effect=RuntimeError("connect timeout"))
 
     with pytest.raises(HTTPException) as exc:
@@ -96,7 +97,7 @@ async def test_provider_raises_leaves_card_uncancelled_and_502():
 async def test_provider_returns_false_leaves_card_uncancelled_and_502():
     card = _card_row()
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=False)
 
     with pytest.raises(HTTPException) as exc:
@@ -111,7 +112,7 @@ async def test_provider_returns_false_leaves_card_uncancelled_and_502():
 async def test_provider_confirms_close_marks_cancelled_and_commits():
     card = _card_row()
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
 
     out = await _call_cancel(adapter, card, db)
@@ -132,7 +133,7 @@ async def test_cancel_reads_the_card_under_a_row_lock():
 
     card = _card_row()
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
 
     await _call_cancel(adapter, card, db)
@@ -154,7 +155,7 @@ async def test_card_charged_under_the_lock_is_refused_before_the_provider():
     card = _card_row()
     card.status = "charged"
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
 
     with pytest.raises(HTTPException) as exc:
@@ -194,7 +195,7 @@ async def test_card_behind_a_live_payment_is_refused_before_the_provider(payment
     card = _card_row()
     card.payment_id = uuid.uuid4()
     db = _fake_db_with_payment(card, payment_status)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
 
     with pytest.raises(HTTPException) as exc:
@@ -216,7 +217,7 @@ async def test_card_left_live_behind_a_finished_payment_can_be_cancelled(payment
     card = _card_row()
     card.payment_id = uuid.uuid4()
     db = _fake_db_with_payment(card, payment_status)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
 
     out = await _call_cancel(adapter, card, db)
@@ -239,7 +240,7 @@ async def test_status_refusals_are_coded(status, code):
     card = _card_row()
     card.status = status
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
 
     with pytest.raises(HTTPException) as exc:
@@ -254,7 +255,7 @@ async def test_status_refusals_are_coded(status, code):
 async def test_unconfirmed_close_is_coded():
     card = _card_row()
     db = _fake_db(card)
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=False)
 
     with pytest.raises(HTTPException) as exc:
@@ -273,7 +274,6 @@ def test_the_card_list_states_the_same_rule_as_the_endpoint():
         invoice_id=uuid.uuid4(),
         deleted_invoice_id=None,
         vendor_id=None,
-        card_provider="mock",
         amount_limit="10.00",
         amount_charged=None,
         currency="USD",
@@ -314,7 +314,7 @@ async def test_the_audit_row_names_the_door_and_the_payment():
     card = _card_row()
     card.payment_id = uuid.uuid4()
     db = _fake_db_with_payment(card, "voided")
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="lithic")
     adapter.cancel_card = AsyncMock(return_value=True)
     org = _org()
     audit = AsyncMock()

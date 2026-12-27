@@ -980,6 +980,7 @@ export const messages = {
 	'payments.void.card.outcome.rejected': "L'émetteur de la carte a refusé la clôture",
 	'payments.void.card.outcome.cardsOff': "L'émission de cartes est désactivée pour cette organisation",
 	'payments.void.card.outcome.providerUnknown': "L'émetteur de carte configuré n'est pas reconnu",
+	'payments.void.card.outcome.issuerChanged': 'Émise par un autre fournisseur de cartes que celui configuré',
 	'payments.void.card.outcome.error': "L'émetteur de la carte est injoignable",
 	'payments.usdFigure.title': "Montant en dollars US pour le 1099",
 	'payments.usdFigure.intro': "Ce paiement n’a pas été effectué en dollars US. Indiquez ce qu’il représente en dollars et le taux utilisé. Rien n’est converti pour vous.",

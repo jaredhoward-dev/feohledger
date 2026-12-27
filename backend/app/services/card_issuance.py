@@ -743,6 +743,40 @@ async def issue_card_for_invoice(
     return CardIssueResult(card=card, success=True)
 
 
+#: The card was made by another issuer than the one the workspace now names
+#: (decisions §1019). Both the void's outcome tag and the coded 409 that
+#: `POST /api/cards/{id}/cancel` and `GET /api/cards/{id}/details` answer.
+CARD_ISSUER_CHANGED = "card_issuer_changed"
+
+
+def card_issuer_matches(adapter, card: VirtualCard) -> bool:
+    """Is ``adapter`` the issuer that made ``card`` (decisions §1019)?
+
+    A provider card id means nothing to any other issuer: it answers 404, which
+    every adapter's ``cancel_card`` reads as "already closed", and the mock
+    confirms any id and reveals a fixture PAN. So no adapter is asked about a
+    card it did not make.
+    """
+    return adapter.provider_name == card.card_provider
+
+
+def adapter_to_close_card(adapter, card: VirtualCard):
+    """The adapter that may close ``card``, given the workspace's current one,
+    or ``None`` when the issuer that made it is not the one configured.
+
+    A ``mock`` card exists at no issuer, so it always closes through the mock:
+    a workspace that moves from the fixture provider to a real one must not
+    keep invoices held by cards nobody can spend.
+    """
+    if card_issuer_matches(adapter, card):
+        return adapter
+    if card.card_provider == "mock":
+        from app.services.card_adapters.mock_adapter import MockCardAdapter
+
+        return MockCardAdapter(adapter.config)
+    return None
+
+
 async def cancel_card_at_provider(
     *,
     card: VirtualCard,
@@ -757,7 +791,8 @@ async def cancel_card_at_provider(
     "cancelled in our DB but still chargeable at the provider" is not.
 
     Outcomes: ``cancelled`` | ``cards_not_configured`` |
-    ``card_provider_not_configured`` | ``card_cancel_rejected`` |
+    ``card_provider_not_configured`` | ``card_issuer_changed`` |
+    ``card_cancel_rejected`` |
     ``card_cancel_error:<ExceptionType>``.
     """
     config = _resolve_card_config(org_settings, app_settings)
@@ -783,6 +818,15 @@ async def cancel_card_at_provider(
             card.id,
         )
         return "card_provider_not_configured"
+    adapter = adapter_to_close_card(adapter, card)
+    if adapter is None:
+        # Another issuer's "closed" is no evidence about this card (§1019).
+        logger.warning(
+            "[card_issuance] card %s was issued by %s, not the configured provider — not cancelled",
+            card.id,
+            card.card_provider,
+        )
+        return CARD_ISSUER_CHANGED
 
     try:
         confirmed = await adapter.cancel_card(card.provider_card_id)
@@ -815,7 +859,8 @@ async def cancel_card_at_provider(
 #                          chargeback conversation, and `card_settlement_block`
 #                          is what stops a later run settling against it.
 #   not_closed_retryable   the provider leg did not confirm a close (outage,
-#                          refusal, cards switched off, unregistered provider).
+#                          refusal, cards switched off, unregistered provider,
+#                          another issuer configured than the card's own).
 #                          The card is LIVE and bearer-spendable; retrying the
 #                          close is the remedy, and it lives on the void
 #                          (`POST /api/payments/{id}/void/retry-card-cancel`).

@@ -59,6 +59,7 @@ def _card(**overrides) -> SimpleNamespace:
         currency="USD",
         expires_at=None,
         provider_card_id="mock_card_xyz",
+        card_provider="mock",
     )
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -102,7 +103,7 @@ def _patched(
             raise RuntimeError("provider down")
         return details
 
-    adapter = MagicMock()
+    adapter = MagicMock(provider_name="mock")
     adapter.get_card_details = AsyncMock(side_effect=_provider)
 
     consume = AsyncMock(side_effect=lambda *a, **kw: (calls.append("consume"), consume_return)[1])
@@ -272,3 +273,17 @@ async def test_reveal_suppresses_pan_on_adapter_outage():
     # here whether the provider had already emitted the PAN.
     assert h.calls == ["consume", "audit", "commit", "provider"]
     h.db.rollback.assert_not_awaited()
+
+
+async def test_reveal_never_asks_an_issuer_that_did_not_make_the_card():
+    """The workspace moved to another provider (decisions §1019): it does not
+    know this card, and the mock would answer the fixture PAN. Degraded body,
+    provider never called, the link stays spent."""
+    from app.api.portal import reveal_card
+
+    card = _card(card_provider="lithic")
+    details = SimpleNamespace(card_number="4242424242424242", cvv="123")
+    with _patched(consume_return=(card, None), config={"provider": "mock"}, details=details) as h:
+        body = await reveal_card(token="tok", response=Response(), db=h.db, tenant=h.tenant)
+    assert body["pan"] is None and body["cvv"] is None and body["warning"]
+    assert "provider" not in h.calls and "commit" in h.calls

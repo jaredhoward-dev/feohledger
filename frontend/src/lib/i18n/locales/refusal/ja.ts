@@ -492,6 +492,7 @@ export const messages = {
 	'refusal.cardCancelAlreadyCancelled': "このカードはすでに取り消されています。",
 	'refusal.cardCancelSettlementRefused': "このカードの決済は使用可能な金額が示されていなかったため拒否されました。資金が動いている可能性があります。取り消す前にカード発行会社と照合してください。",
 	'refusal.cardCancelUnconfirmed': "カード発行会社が取り消しを確認しなかったため、カードはまだ使える可能性があります。もう一度お試しください。",
+	'refusal.cardIssuerChanged': "このカードは {provider} が発行したもので、現在このワークスペースに設定されているカード発行会社とは異なります。管理者に組織設定で元の発行会社を設定し直してもらってから、もう一度お試しください。",
 	'refusal.statusSyncOff': "このサーバーでは支払いステータスの同期がオフになっているため、会計システムで行われた支払いはここから確認されません。",
 	'refusal.statusSyncUnsupported': "接続されている会計システムは、請求書の支払いをFeohLedgerに返しません。",
 	'refusal.statusSyncNeedsReconnect': "会計システムを再接続してから、もう一度支払いを確認してください。",

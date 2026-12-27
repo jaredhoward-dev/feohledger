@@ -2166,6 +2166,13 @@ const BUILDERS: Record<string, Builder> = {
 	card_cancel_already_cancelled: fixed('refusal.cardCancelAlreadyCancelled'),
 	card_cancel_settlement_refused: fixed('refusal.cardCancelSettlementRefused'),
 	card_cancel_unconfirmed: fixed('refusal.cardCancelUnconfirmed'),
+	// The cancel and the PAN read alike (`services/card_issuance.
+	// CARD_ISSUER_CHANGED`, decisions §1019). The name is shown as the Cards
+	// tab shows it.
+	card_issuer_changed: (p, t) => {
+		const provider = str(p, 'provider');
+		return provider === null ? null : t('refusal.cardIssuerChanged', { provider });
+	},
 	// `POST /organization/erp/oauth/status-sync` (`api/erp_oauth.py`, §386):
 	// why an on-request payment check cannot run.
 	status_sync_off: fixed('refusal.statusSyncOff'),

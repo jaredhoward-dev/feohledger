@@ -2778,7 +2778,7 @@ async def reveal_card(
     # module-level pool under async test loops (see the remittance handler's
     # note) — the injected `get_tenant` session rides the request's event loop.
     from app.config import settings as app_settings
-    from app.services.card_issuance import _resolve_card_config
+    from app.services.card_issuance import _resolve_card_config, card_issuer_matches
 
     # Fallback metadata shown on any degraded path (cards disabled / provider
     # outage). PII-free: last4 + limit only, never the PAN/CVV.
@@ -2829,6 +2829,10 @@ async def reveal_card(
         # vendor the fixture PAN. A misconfigured tenant degrades here exactly
         # like a provider outage — the token is already spent either way.
         adapter = get_card_adapter(config)
+        if not card_issuer_matches(adapter, card):
+            # Another issuer than the one that made this card (§1019): it does
+            # not know the card, and the mock would answer the fixture PAN.
+            return _fallback("Card details are temporarily unavailable. Please contact AP.")
         details = await adapter.get_card_details(card.provider_card_id)
     except Exception:  # noqa: BLE001
         # Provider outage. The token stays spent: we cannot tell from here

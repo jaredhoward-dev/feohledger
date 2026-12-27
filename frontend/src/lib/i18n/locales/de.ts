@@ -978,6 +978,7 @@ export const messages = {
 	'payments.void.card.outcome.rejected': 'Der Kartenanbieter hat das Schließen abgelehnt',
 	'payments.void.card.outcome.cardsOff': 'Die Kartenausgabe ist für diese Organisation deaktiviert',
 	'payments.void.card.outcome.providerUnknown': 'Der konfigurierte Kartenanbieter ist unbekannt',
+	'payments.void.card.outcome.issuerChanged': 'Von einem anderen Kartenanbieter ausgestellt als dem jetzt eingestellten',
 	'payments.void.card.outcome.error': 'Der Kartenanbieter war nicht erreichbar',
 	'payments.usdFigure.title': "US-Dollar-Betrag für das 1099",
 	'payments.usdFigure.intro': "Diese Zahlung erfolgte nicht in US-Dollar. Geben Sie an, wie viel sie in Dollar ausmachte und welchen Kurs Sie verwendet haben. Es wird nichts für Sie umgerechnet.",

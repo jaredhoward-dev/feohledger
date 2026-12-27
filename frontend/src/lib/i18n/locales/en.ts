@@ -1068,6 +1068,7 @@ export const en = {
 	'payments.void.card.outcome.rejected': 'The card provider refused the close',
 	'payments.void.card.outcome.cardsOff': 'Card issuing is switched off for this organization',
 	'payments.void.card.outcome.providerUnknown': 'The configured card provider is not recognised',
+	'payments.void.card.outcome.issuerChanged': 'Issued by another card provider than the one set now',
 	'payments.void.card.outcome.error': 'The card provider could not be reached',
 	'payments.usdFigure.title': "US-dollar figure for the 1099",
 	'payments.usdFigure.intro': "This payment was not made in US dollars. Enter what it came to in dollars and the rate you used. Nothing is converted for you.",

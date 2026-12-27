@@ -1280,7 +1280,7 @@ void. The outcome lands on the `payment.voided` audit row as `card_outcome`:
 | `card_cancelled` | closed at the provider and in our DB |
 | `card_already_charged` | already spent — the provider cannot un-spend it; AP must chase the refund. `card_settlement_block` is what then stops a later run settling against it |
 | `card_already_cancelled` / `no_card_linked` | nothing to do |
-| `cards_not_configured` / `card_provider_not_configured` / `card_cancel_rejected` / `card_cancel_error:<Type>` | the provider could not confirm; the card is left live (unverified cancels are never recorded) |
+| `cards_not_configured` / `card_provider_not_configured` / `card_issuer_changed` / `card_cancel_rejected` / `card_cancel_error:<Type>` | the provider could not confirm; the card is left live (unverified cancels are never recorded) |
 
 `virtual_cards.payment_id` is **not** unique — a cancel-then-reissue leaves the
 dead row pointing at the same payment — so the lookup orders live-first (at most
