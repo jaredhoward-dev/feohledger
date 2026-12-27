@@ -611,6 +611,7 @@ async def notify_event(
                     push_title = final_rendered.title
             await _send_push_best_effort(
                 membership_id=push_membership_id,
+                organization_id=organization_id,
                 platform=platform,
                 token=token,
                 title=push_title,
@@ -660,15 +661,30 @@ async def _send_email_best_effort(
         )
 
 
-def push_data(entity_type: str, entity_id: uuid.UUID | None, event_type: str) -> dict[str, str]:
+def push_data(
+    organization_id: uuid.UUID,
+    entity_type: str,
+    entity_id: uuid.UUID | None,
+    event_type: str,
+) -> dict[str, str]:
     """The ``data`` map a push carries: opaque ids only, never content.
 
     The mobile app's tap handler (``PushService.openFromNotification``) opens
     the screen ``entity_type`` / ``event_type`` / ``entity_id`` name, as the
     in-app row does (decisions §1001). ``invoice_id`` repeats the id for app
     builds that read only that key.
+
+    ``workspace_id`` is the organization's id, the one ``GET /api/auth/me``
+    answers as ``organization_id``. A push outlives its session in the phone's
+    tray, so the app opens the record only when the two match (decisions
+    §1029). The id, never the workspace's name or slug: the push service
+    reads this map.
     """
-    data = {"event_type": event_type, "entity_type": entity_type}
+    data = {
+        "event_type": event_type,
+        "entity_type": entity_type,
+        "workspace_id": str(organization_id),
+    }
     if entity_id is not None:
         data["entity_id"] = str(entity_id)
         if entity_type == "invoice":
@@ -679,6 +695,7 @@ def push_data(entity_type: str, entity_id: uuid.UUID | None, event_type: str) ->
 async def _send_push_best_effort(
     *,
     membership_id: uuid.UUID,
+    organization_id: uuid.UUID,
     platform: str,
     token: str,
     title: str,
@@ -702,7 +719,7 @@ async def _send_push_best_effort(
                 platform=platform,
                 event_type=event_type,
                 title=title,
-                data=push_data(entity_type, entity_id, event_type),
+                data=push_data(organization_id, entity_type, entity_id, event_type),
             )
         )
     except Exception as exc:  # noqa: BLE001

@@ -33,6 +33,7 @@ from app.services.push_adapters import PushMessage, get_push_adapter, mock_adapt
 from app.services.push_adapters import fcm_adapter as fcm
 
 FID = "fid-test-device-0001"
+ORG_ID = uuid.uuid4()
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +96,7 @@ async def _notify(
     await nd.notify_event(
         session,
         correlation_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+        organization_id=ORG_ID,
         event_type=EVENT_INVOICE_APPROVED,
         entity_id=invoice_id,
         recipient_user_ids=list(recipients),
@@ -113,7 +114,8 @@ async def _notify(
 
 async def test_a_registered_phone_gets_the_in_app_notice_as_a_push(monkeypatch):
     """Each registered device gets one push: the bell's title, no body, and
-    the invoice id the app's tap handler opens. Nothing else rides along."""
+    the invoice id the app's tap handler opens, and the workspace's id it
+    compares with its session's (decisions §1029). Nothing else rides along."""
     u = _user(
         tokens={
             "ios": {"token": FID, "updated_at": "2026-12-01T00:00:00+00:00"},
@@ -132,8 +134,19 @@ async def test_a_registered_phone_gets_the_in_app_notice_as_a_push(monkeypatch):
     assert msg.data == {
         "event_type": EVENT_INVOICE_APPROVED,
         "entity_type": "invoice",
+        "workspace_id": str(ORG_ID),
         "entity_id": str(invoice_id),
         "invoice_id": str(invoice_id),
+    }
+
+
+def test_a_push_about_no_one_record_still_names_its_workspace():
+    """Workflows and Cash flow open without a record id, so nothing but the
+    workspace's id could tell the app the notice is another workspace's."""
+    assert nd.push_data(ORG_ID, "workflow_definition", None, "approvals_handed_over") == {
+        "event_type": "approvals_handed_over",
+        "entity_type": "workflow_definition",
+        "workspace_id": str(ORG_ID),
     }
 
 

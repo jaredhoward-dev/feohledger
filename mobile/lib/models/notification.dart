@@ -97,11 +97,24 @@ class NotificationLink {
   final String eventType;
   final String? entityId;
 
+  /// The workspace a push was sent for (its organization's id), or null when
+  /// the push named none. Always null on an in-app row's link: the row was
+  /// read from the workspace that is signed in.
+  final String? workspaceId;
+
   const NotificationLink({
     required this.entityType,
     this.eventType = '',
     this.entityId,
+    this.workspaceId,
   });
+
+  /// Whether a push with this link was sent for the workspace whose
+  /// organization is [organizationId]. A push outlives its session in the
+  /// phone's tray, so its record may be opened only when this holds
+  /// (backend decisions §1029). One that names no workspace is nobody's.
+  bool isForWorkspace(String? organizationId) =>
+      workspaceId != null && workspaceId == organizationId;
 
   /// The link a push carries (`notification_dispatch.push_data`), or null when
   /// it names nothing. An `invoice_id` alone still names an invoice.
@@ -120,6 +133,7 @@ class NotificationLink {
       eventType: text('event_type') ?? '',
       entityId: text('entity_id') ??
           (entityType == 'invoice' ? invoiceId : null),
+      workspaceId: text('workspace_id'),
     );
   }
 
