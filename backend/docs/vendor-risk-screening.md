@@ -169,7 +169,11 @@ Call sites:
 - **Other tax-ID writers** — `PATCH /api/tax/vendors/{id}/w9`, the
   `POST /api/tax/vendors/{id}/tin-verify` override, and ERP vendor sync
   (`services/vendor_sync.py`, for an existing row whose `name` or `tax_id` the
-  ERP changed) — `check_type="initial"`, best-effort. Every `tax_id` write goes
+  ERP changed) — `check_type="initial"`, best-effort. The sync is stricter in
+  two cases (`vendor_sync._rescreen`, decisions §987). A result the provider
+  returned and we could not store fails the run. So does a provider failure
+  that would leave a hit undecided on a vendor merged into another, whose hold
+  the invoices would not see. Every `tax_id` write goes
   through `services/vendor_tax_id.rekey_tax_id`, which reports whether the
   number actually changed; that, not the field's presence in the request, is
   what triggers the screen. ERP-*created* rows are not screened inline: they

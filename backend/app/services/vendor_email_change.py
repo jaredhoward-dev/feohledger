@@ -96,13 +96,15 @@ async def stage_erp_email_change(
         return ERP_EMAIL_INVALID
     # The vendor row lock `PATCH /api/vendors/{id}` stages under, taken before
     # the pending check: without it a PATCH and this sync could each find none
-    # pending and each stage one. Lock order cannot deadlock: PATCH takes only
-    # this row lock; the sync (and the manual link) take the org `link_lock`
-    # first and vendor rows after; nothing takes a vendor row, then `link_lock`.
-    # The locked read is the committed address, which an approval may have
-    # moved since this run loaded the vendor.
+    # pending and each stage one. The sync already holds it: it locked every
+    # vendor it touches up front, in id order (`services/vendor_row_locks`,
+    # decisions §987). `key_share`, that lock's own strength: a plain `FOR
+    # UPDATE` here would be a second, stronger lock taken in the ERP's order,
+    # waiting on any invoice being added for this vendor.
     locked_email = (
-        await db.execute(select(Vendor.email).where(Vendor.id == vendor.id).with_for_update())
+        await db.execute(
+            select(Vendor.email).where(Vendor.id == vendor.id).with_for_update(key_share=True)
+        )
     ).scalar_one()
     current = normalize_email(locked_email) if locked_email else None
     if proposed == current:

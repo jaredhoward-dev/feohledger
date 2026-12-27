@@ -511,6 +511,37 @@ both find no holder and both create a vendor, and the second would fail the
 index at flush with a 500; with the lock the second waits, then finds the
 first one's vendor and leaves it unchanged (decisions §489).
 
+#### Vendor lock order
+
+A transaction that locks more than one vendor locks them all before it writes
+any, **in id order** (`services/vendor_row_locks`, decisions §987). The full
+order is: the link lock, vendor rows by id, kept ERP links by id, change
+requests by id. Never take an earlier one while holding a later one.
+
+| Path | Vendors it locks |
+|------|------------------|
+| Vendor merge | canonical and duplicates, one statement ordered by id |
+| Bulk status | the whole selection, one statement ordered by id |
+| Card issuance | the invoices' vendors, shared, ordered by id |
+| ERP vendor sync | every vendor the run will touch and the vendors those were merged into, by id, after the link lock |
+| One page of a streamed sync | the same for the vendors holding that page's ids, by id |
+| Edit, verify, reject, adjudicate, bank and email staging (AP and portal), change-request approval, unlink, re-screen sweep, vendor erasure | one |
+| Link by hand | one, after the link lock |
+| Change-request reject, erasure of a portal login | no vendor; the requests, by id |
+
+The sync works out which vendors it will touch before it holds them, and a
+merge can move a link while it waits. So it reads the set again under the locks
+and, if a vendor was added, lets go and takes them all again in order. A sync
+that waited for a merge therefore updates the vendor the link moved to, not the
+retired duplicate; a merge that waited for a sync moves the links the sync left.
+The locks are `FOR NO KEY UPDATE`, so adding an invoice for a vendor does not
+wait for a sync, nor a sync for it. No ERP call is made while they are held: the
+listing is read first, and a streamed walk commits each page before it asks for
+the next.
+
+`POST /api/vendors/bulk/screen` is not in this order yet: it writes vendors in
+the order the request lists them (`docs/followups.md`).
+
 #### Duplicate ERP links
 
 Migration 0141 **refuses** (`DuplicateErpVendorLink`, nothing changed) on a
