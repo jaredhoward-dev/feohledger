@@ -204,6 +204,7 @@ export const messages = {
 	'refusal.cardTxnNotMatched': "Cette transaction par carte n'est rapprochée d'aucune dépense.",
 	'refusal.cardTxnMatchedNotIgnorable': "Cette transaction par carte est rapprochée. Annulez le rapprochement avant de l'ignorer.",
 	'refusal.cardTxnAlreadyIgnored': "Cette transaction par carte est déjà ignorée.",
+	'refusal.cardTxnNotACharge': "Cette transaction par carte est un remboursement ou un montant nul : elle ne peut pas être une dépense. Ignorez-la plutôt.",
 	'refusal.intakeStatusRefused': "Impossible tant que cette réception est au statut {status}.",
 	'refusal.requisitionStatusRefused': "Impossible tant que cette demande d’achat est au statut {status}.",
 	'refusal.requisitionApprovalSegregation': "Séparation des tâches : un utilisateur ayant demandé ou modifié cette demande d’achat ne peut pas aussi l'approuver.",

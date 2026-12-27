@@ -204,6 +204,7 @@ export const messages = {
 	'refusal.cardTxnNotMatched': "このカード取引はどの経費とも照合されていません。",
 	'refusal.cardTxnMatchedNotIgnorable': "このカード取引は照合済みです。無視する前に照合を解除してください。",
 	'refusal.cardTxnAlreadyIgnored': "このカード取引はすでに無視されています。",
+	'refusal.cardTxnNotACharge': "このカード取引は返金またはゼロ金額のため、経費にできません。代わりに無視してください。",
 	'refusal.intakeStatusRefused': "この受付のステータスが「{status}」の間は実行できません。",
 	'refusal.requisitionStatusRefused': "この購買依頼のステータスが「{status}」の間は実行できません。",
 	'refusal.requisitionApprovalSegregation': "職務分掌：この購買依頼を申請または編集したユーザーは、承認することもできません。",

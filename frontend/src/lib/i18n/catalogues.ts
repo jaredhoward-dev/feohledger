@@ -49,7 +49,8 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              (`api/resolvedOnly.ts`), so the caller shows the server's
 //              sentence (or the stored `last_error`) instead. A `refusal.*`
 //              key a page renders through `m()` directly stays in the main
-//              catalogue (`refusal.expenseReportForeignLine`).
+//              catalogue (`refusal.expenseReportForeignLine`,
+//              `refusal.expenseCardMatchedField`).
 //   audit    — the /audit console's action labels (`audit.action.*`, one per
 //              AuditLog.action token, and `audit.actionPattern.*`). Loaded by
 //              /audit's `+layout.ts`, and by InvoiceModal itself for its

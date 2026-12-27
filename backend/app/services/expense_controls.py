@@ -18,6 +18,7 @@ fails two rules shows the refusal the endpoint would answer with first.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from types import SimpleNamespace
@@ -71,6 +72,9 @@ EXPENSE_FX_SOURCE_MISSING = "expense_fx_source_missing"
 EXPENSE_FX_RATE_UNAVAILABLE = "expense_fx_rate_unavailable"
 #: Deleting an expense a card transaction is reconciled to.
 EXPENSE_CARD_RECONCILED = "expense_card_reconciled"
+#: Changing the currency or payment method of an expense matched to a card
+#: transaction (`expense_matched_field_refusal`, decisions §1014).
+EXPENSE_CARD_MATCHED_FIELD = "expense_card_matched_field"
 #: Submit refused for BLOCKING policy violations. The 422's `detail` keeps its
 #: `violations` list beside the coded keys, each entry itself coded by the
 #: policy engine (`expense_policy.VIOLATION_PARAMS`; `docs/decisions.md` §378).
@@ -169,6 +173,34 @@ def expense_creator_refusal(expense: Expense, actor_id: uuid.UUID) -> ActionRefu
             coded=True,
         )
     return None
+
+
+#: What a match checked (`currency`) or stamped (`payment_method`) on the
+#: expense, so an edit may not change it while the match stands.
+CARD_MATCHED_FIELDS = frozenset({"currency", "payment_method"})
+
+
+def expense_matched_field_refusal(
+    card_transaction_id: uuid.UUID | None, changed: Iterable[str]
+) -> ActionRefusal | None:
+    """An expense matched to a card transaction keeps its currency and payment
+    method (409 ``expense_card_matched_field``, decisions §1014).
+
+    ``/match`` refuses a pair in two currencies and stamps the line as
+    card-funded. An edit could undo both and leave the match standing: a
+    company-card charge claimed back as out of pocket. Unmatch first, which
+    also restores the method the line had before. The amount stays editable:
+    ``/match`` does not compare it."""
+    if card_transaction_id is None or CARD_MATCHED_FIELDS.isdisjoint(changed):
+        return None
+    return ActionRefusal(
+        EXPENSE_CARD_MATCHED_FIELD,
+        f"Expense is matched to card transaction {card_transaction_id}; unmatch it "
+        "before changing its currency or payment method.",
+        status.HTTP_409_CONFLICT,
+        params={"card_transaction_id": str(card_transaction_id)},
+        coded=True,
+    )
 
 
 def report_line_creator_refusal(report: ExpenseReport, expense: Expense) -> ActionRefusal | None:
@@ -447,6 +479,8 @@ CARD_TXN_ALREADY_MATCHED = "card_txn_already_matched"
 CARD_TXN_NOT_MATCHED = "card_txn_not_matched"
 CARD_TXN_MATCHED_NOT_IGNORABLE = "card_txn_matched_not_ignorable"
 CARD_TXN_ALREADY_IGNORED = "card_txn_already_ignored"
+#: A refund or zero card line is not an expense (`card_txn_link_refusal`).
+CARD_TXN_NOT_A_CHARGE = "card_txn_not_a_charge"
 #: `/match`'s expense-side refusals — they depend on the expense chosen, so
 #: they are not in the row's verdict (§348).
 CARD_TXN_EXPENSE_ALREADY_MATCHED = "card_txn_expense_already_matched"
@@ -463,14 +497,27 @@ def _is_matched(txn: CorporateCardTransaction) -> bool:
 
 def card_txn_link_refusal(txn: CorporateCardTransaction) -> ActionRefusal | None:
     """Why ``POST /{id}/match`` or ``/create-expense`` would refuse on the
-    transaction's side: it is already matched (409). An ``ignored``
-    transaction may still be matched or turned into an expense — that is how
-    an ignore is undone. Match's expense-side refusals (that expense already
-    matched, a currency mismatch) depend on the expense chosen."""
+    transaction's side: it is already matched (409), or it is no charge (409).
+    An ``ignored`` charge may still be matched or turned into an expense —
+    that is how an ignore is undone. Match's expense-side refusals (that
+    expense already matched, a currency mismatch) depend on the expense chosen.
+
+    The feed keeps refunds as negative lines, and an expense is always positive
+    (``schemas/expense``): a negative one nets its report under the CFO
+    threshold (issue #156). ``/create-expense`` copies the line's amount past
+    that schema, so the rule is asked here; a refund is closed with
+    ``/ignore`` (decisions §1014)."""
     if _is_matched(txn):
         return ActionRefusal(
             CARD_TXN_ALREADY_MATCHED,
             "Transaction is already matched",
+            status.HTTP_409_CONFLICT,
+            coded=True,
+        )
+    if txn.amount <= 0:
+        return ActionRefusal(
+            CARD_TXN_NOT_A_CHARGE,
+            "Transaction is a refund or a zero amount, not a charge; ignore it instead.",
             status.HTTP_409_CONFLICT,
             coded=True,
         )

@@ -201,6 +201,7 @@ export const enRefusal = {
 	'refusal.cardTxnNotMatched': "This card transaction is not matched to an expense.",
 	'refusal.cardTxnMatchedNotIgnorable': "This card transaction is matched. Unmatch it before ignoring it.",
 	'refusal.cardTxnAlreadyIgnored': "This card transaction is already ignored.",
+	'refusal.cardTxnNotACharge': "This card transaction is a refund or a zero amount, so it can't be an expense. Ignore it instead.",
 	'refusal.intakeStatusRefused': "That can't be done while this intake request is {status}.",
 	'refusal.requisitionStatusRefused': "That can't be done while this requisition is {status}.",
 	'refusal.requisitionApprovalSegregation': "Segregation of duties: a user who requested or edited this requisition cannot also approve it.",

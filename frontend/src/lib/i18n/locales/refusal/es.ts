@@ -204,6 +204,7 @@ export const messages = {
 	'refusal.cardTxnNotMatched': "Esta transacción de tarjeta no está conciliada con ningún gasto.",
 	'refusal.cardTxnMatchedNotIgnorable': "Esta transacción de tarjeta está conciliada. Deshaga la conciliación antes de ignorarla.",
 	'refusal.cardTxnAlreadyIgnored': "Esta transacción de tarjeta ya está ignorada.",
+	'refusal.cardTxnNotACharge': "Esta transacción de tarjeta es un reembolso o un importe cero, por lo que no puede ser un gasto. Ignórela en su lugar.",
 	'refusal.intakeStatusRefused': "No es posible mientras esta recepción esté en estado {status}.",
 	'refusal.requisitionStatusRefused': "No es posible mientras esta solicitud de compra esté en estado {status}.",
 	'refusal.requisitionApprovalSegregation': "Segregación de funciones: un usuario que solicitó o editó esta solicitud de compra no puede también aprobarla.",
