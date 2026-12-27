@@ -4264,6 +4264,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelTooFewCfos(String levels) {
+    return 'Approval chain cannot clear at $levels: each approval this invoice needs there has to come from a different CFO, and too few people in this workspace have the CFO role. Give the CFO role to more people who were not involved in this invoice; once enough of them have approved, the invoice moves on.';
+  }
+
+  @override
   String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
     return 'Approval chain cannot clear at $levels: this invoice needs a CFO\'s approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.';
   }

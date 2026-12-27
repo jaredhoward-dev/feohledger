@@ -1366,7 +1366,18 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "can then approve it and the invoice moves on.",
         {"levels": "list"},
     ),
-    # ... then one whose CFOs cannot sign this invoice: segregation of duties
+    # ... then one with CFOs, but fewer than the signatures the level needs,
+    # whoever is involved in the invoice (decisions §997).
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_open_level_too_few_cfos",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: each approval this invoice needs there has "
+        "to come from a different CFO, and too few people in this workspace have the CFO role. "
+        "Give the CFO role to more people who were not involved in this invoice; once enough "
+        "of them have approved, the invoice moves on.",
+        {"levels": "list"},
+    ),
+    # ... and one whose CFOs cannot sign this invoice: segregation of duties
     # refuses them, or another level of its chain has or needs their signature.
     WarningSpec(
         EXCEPTION_PREFIX + "approval_chain_open_level_cfos_refused",

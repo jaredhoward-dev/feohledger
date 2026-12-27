@@ -4092,6 +4092,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelTooFewCfos(String levels) {
+    return '$levels で承認チェーンを完了できません。この請求書のこのレベルに必要な承認は、それぞれ別の CFO が行う必要がありますが、このワークスペースで CFO ロールを持つ人が足りません。この請求書に関与していない人に CFO ロールを追加で付与してください。必要な人数が承認すると、請求書が先へ進みます。';
+  }
+
+  @override
   String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
     return '$levels で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、承認できる CFO が足りません。この請求書に関与した CFO や、チェーンの別のレベルで署名する CFO は署名できません。承認できる別の人に CFO ロールを付与すると、請求書が先へ進みます。';
   }

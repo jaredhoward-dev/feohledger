@@ -132,8 +132,9 @@ reads the trail for all of them,
 invoices (decisions §955).
 
 **The escalation sweep creates it for an invoice in review** (decisions §941).
-Only under a workflow whose approval step is a chain: without one nothing can
-be passed on, and the invoice gets its instance from its first approval.
+Only under a workflow whose governing approval step, the first, is a chain
+(`_has_chain_step`, the reading the approval makes; decisions §997): otherwise
+nothing can be passed on, and the invoice gets its instance from its first approval.
 The sweep selects instances, so a chain level's waiting time was not counted on
 such an invoice until its first approval, and an overdue approval was not passed
 on. Each sweep now starts by reading the invoices at `ready_for_review` with no
@@ -612,8 +613,10 @@ an admin has: reject the invoice and have it entered again by someone with no
 seat on the level, and fix the level in the workflow definition for future
 invoices. One row per conflict set: it is not re-opened while a live one
 exists, nor after a person resolved or dismissed one recording the same
-stranded levels and seats (`description_params.conflict_set`, an opaque
-digest); a changed set opens a new row. The check and the insert run under the
+stranded levels and seats for the same reason (`description_params.conflict_set`,
+an opaque digest); a changed set, or another reason for it (decisions §997),
+opens a new row. A row stored before the reason was in the digest is matched by
+its old digest and its sentence. The check and the insert run under the
 invoice's row lock (decisions §806), so two callers at once (two sweep
 replicas, or the sweep beside an approval) open one row, with one audit row and
 one `exception.raised` webhook: the second waits for the first to commit, then
@@ -655,20 +658,28 @@ refuses on this invoice (`escalation_ineligible`: the uploader and
 signed, or been signed for, on a level of the chain, and not one a later level
 cannot do without (`later_level_needing`). With fewer of them than the
 signatures it still needs (one for an `all` level, `required` less the seats
-filled for an `any` level) it is reported, at the same moments and under the
-same exception type, with a sentence of its own, because no approver is named
-there to appoint a delegate:
+filled for an `any` level) it is short. A level with enough of them by itself is
+then counted together with the rest of the chain, since one person signs one
+level (`_open_levels_short_together`, decisions §997): the named levels are
+seated first, then the open ones in order, and one left without enough is short
+too. It is reported at the same moments and under the same exception type, with
+a sentence of its own, because no approver is named there to appoint a delegate:
 
 | Why it is short | `description_code` | Way out the sentence gives |
 |-----------------|--------------------|----------------------------|
 | Nobody active holds the CFO role (`open_level: "no_cfo"`) | `exception.approval_chain_open_level_no_cfo` | Give someone the CFO role; the invoice then moves |
-| CFOs exist and too few can sign this invoice's level (`open_level: "cfos_refused"`) | `exception.approval_chain_open_level_cfos_refused` | Give the CFO role to someone else who can |
+| Fewer people hold the CFO role than the level needs signatures, whoever is involved in the invoice (`open_level: "too_few_cfos"`) | `exception.approval_chain_open_level_too_few_cfos` | Give the CFO role to more people not involved in the invoice |
+| Enough CFOs exist and too few can sign this invoice's level (`open_level: "cfos_refused"`) | `exception.approval_chain_open_level_cfos_refused` | Give the CFO role to someone else who can |
 
 A level at or below the limit, or already signed, is not reported. Each sentence
 is a row of its own kind (`approval_chain_conflict.sentence_of`), deduplicated
 as the others are. Nothing is entered again and nobody's approval changes: the
-CFO who entered the invoice is refused as before. The report closes by a person,
-as every row of this type: once somebody free to sign holds the role, the level
+CFO who entered the invoice is refused as before. When the reason for an open
+level changes (nobody was a CFO, somebody is appointed, this invoice refuses
+them), the live row whose reason is gone is closed with its own audit row, whether
+or not a row opens for the present reason; a live row for that one takes over its
+escalation, assignee and deadline (`_close_answered`, decisions §997). Otherwise the report closes by a person, as
+every row of this type: once somebody free to sign holds the role, the level
 is open to them and the invoice moves with no further step.
 
 **A signature a later level needs is refused** (decisions §885). One person

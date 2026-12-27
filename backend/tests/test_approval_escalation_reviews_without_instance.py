@@ -13,16 +13,19 @@ latest entry and the time the row itself records (decisions §978).
 from __future__ import annotations
 
 import asyncio
+import copy
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import select, text
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services.approval_chain import get_chain_progress
-from app.services.approval_escalation import _escalate_tenant
+from app.services.approval_escalation import _escalate_tenant, _has_chain_step
 from app.services.workflow_engine import _latest_entry, created_late, ensure_workflow_instance
 from tests.test_approval_escalation import _chain_snapshot
 
@@ -498,3 +501,63 @@ async def test_a_sweep_beside_a_first_approval_leaves_one_instance(realdb):
     (instance,) = await _instances(realdb, invoice_id)
     assert instance.id == held.id
     assert len(await _open_approval_steps(realdb, instance.id)) == 1
+
+
+def _step(strategy: str, *, name: str = "approval") -> dict:
+    step = copy.deepcopy(_chain_snapshot(approver="a", target="b", hours=24)["steps"][0])
+    step["type"] = name
+    step["config"]["approver_strategy"] = strategy
+    return step
+
+
+@pytest.mark.parametrize(
+    "steps, chain",
+    [
+        ([_step("chain")], True),
+        ([_step("chain", name="review")], True),
+        ([_step("chain"), _step("manual")], True),
+        # The first approval step governs, and it is no chain.
+        ([_step("manual"), _step("chain")], False),
+        # Two names: no step may be picked over the other, so none is read.
+        ([_step("chain"), _step("chain", name="review")], False),
+        ([{"type": "approval", "config": None}, _step("chain")], False),
+        ([_step("manual")], False),
+        ([], False),
+    ],
+)
+def test_the_sweep_asks_the_step_that_governs(steps, chain):
+    """decisions §997: the step `resolve_approval_config` reads, so an instance
+    is created only where the sweep can pass something on."""
+    assert _has_chain_step(SimpleNamespace(steps_config={"steps": steps})) is chain
+
+
+def test_no_active_workflow_is_no_chain():
+    assert _has_chain_step(None) is False
+
+
+async def test_a_review_whose_governing_step_is_no_chain_keeps_reading_the_live_workflow(realdb):
+    """The workflow's second approval step is a chain; the first, which decides,
+    is not. The sweep would pass nothing on, so it freezes nothing, and a later
+    edit of the workflow still reaches the invoice."""
+    await _active_chain(realdb)
+    async with realdb.sessionmaker("a")() as s:
+        (definition,) = (
+            await s.execute(
+                select(WorkflowDefinition).where(WorkflowDefinition.name == "Governing")
+            )
+        ).scalars()
+        chain = definition.steps_config["steps"]
+        definition.steps_config = {"steps": [_step("manual"), *chain]}
+        await s.commit()
+    invoice_id, _ = await _stored_without_instance(realdb, entered_review_hours_ago=48)
+
+    assert await _sweep(realdb) == (0, 0)
+    assert await _instances(realdb, invoice_id) == []
+
+    # The workflow is corrected: the next sweep freezes and passes it on.
+    async with realdb.sessionmaker("a")() as s:
+        definition = await s.get(WorkflowDefinition, definition.id)
+        definition.steps_config = {"steps": chain}
+        await s.commit()
+    assert await _sweep(realdb) == (1, 0)
+    assert len(await _instances(realdb, invoice_id)) == 1

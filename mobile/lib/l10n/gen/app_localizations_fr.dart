@@ -4297,6 +4297,11 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelTooFewCfos(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : chaque approbation que cette facture exige à ce niveau doit venir d\'un CFO différent, et trop peu de personnes de cet espace de travail ont le rôle de CFO. Donnez le rôle de CFO à d\'autres personnes qui ne sont pas impliquées dans cette facture ; dès qu\'elles seront assez nombreuses à l\'avoir approuvée, la facture poursuivra son parcours.';
+  }
+
+  @override
   String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
     return 'La chaîne d\'approbation ne peut pas aboutir à $levels : cette facture exige l\'approbation d\'un CFO, et trop peu de CFO de cet espace de travail peuvent la donner. Un CFO impliqué dans cette facture, ou qui signe un autre niveau de sa chaîne, ne peut pas y signer. Donnez le rôle de CFO à une autre personne qui le peut ; elle pourra alors l\'approuver et la facture poursuivra son parcours.';
   }
