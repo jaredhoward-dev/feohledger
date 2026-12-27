@@ -4313,6 +4313,7 @@ export const messages = {
 	'invoices.modal.recall.open': "Retirar aprobación",
 	'invoices.modal.recall.title': "¿Retirar esta aprobación?",
 	'invoices.modal.recall.body': "La factura vuelve a revisión para que se puedan corregir sus importes y después necesita una nueva aprobación por toda la cadena de aprobación. La segregación de funciones le contará como implicado en esta factura, igual que a quien la cargó. La aprobación original se conserva en el registro de auditoría.",
+	'invoices.modal.recall.needsNewSteps': "Los pasos de aprobación propios de esta factura no se pueden leer. Una vez retirada la aprobación, nadie podrá aprobarla hasta que un administrador la abra y elija «{action}».",
 	'invoices.modal.recall.reasonLabel': "¿Por qué la retira?",
 	'invoices.modal.recall.reasonPlaceholder': "Por ejemplo: el importe se introdujo mal",
 	'invoices.modal.recall.confirm': "Retirar aprobación",

@@ -898,6 +898,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'A fatura volta para revisão para que os valores possam ser corrigidos e depois precisa de uma nova aprovação por toda a cadeia de aprovação. A segregação de funções passará a considerá-lo envolvido nesta fatura, tal como quem a carregou. A aprovação original mantém-se no registo de auditoria.';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'Os passos de aprovação próprios desta fatura não podem ser lidos. Depois de revogada a aprovação, ninguém a poderá aprovar até que um administrador a abra no site e escolha “Substituir etapas de aprovação”.';
+
+  @override
   String get invoiceDetailRecallReason => 'Porque está a revogá-la?';
 
   @override
@@ -7465,6 +7469,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get invoiceDetailRecallBody =>
       'A fatura volta para revisão para que seus valores possam ser corrigidos e depois precisa de uma nova aprovação por toda a cadeia de aprovação. A segregação de funções passará a considerar você envolvido nesta fatura, como quem a enviou. A aprovação original permanece na trilha de auditoria.';
+
+  @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'As etapas de aprovação próprias desta fatura não podem ser lidas. Depois da revogação, ninguém poderá aprová-la até que um administrador a abra no site e escolha “Substituir etapas de aprovação”.';
 
   @override
   String get invoiceDetailRecallReason => 'Por que você está revogando?';

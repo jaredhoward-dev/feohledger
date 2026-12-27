@@ -893,6 +893,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The invoice goes back to review so its figures can be corrected, then needs a fresh approval through the full approval chain. Segregation of duties will count you as involved in this invoice, as it does its uploader. The original approval stays in the audit trail.';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'This invoice\'s own approval steps can\'t be read. After the recall, nobody can approve it until an admin opens it on the website and chooses Replace Approval Steps.';
+
+  @override
   String get invoiceDetailRecallReason => 'Why are you recalling it?';
 
   @override

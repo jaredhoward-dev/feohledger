@@ -898,6 +898,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'La factura vuelve a revisión para que se puedan corregir sus importes y después necesita una nueva aprobación por toda la cadena de aprobación. La segregación de funciones le contará como implicado en esta factura, igual que a quien la cargó. La aprobación original se conserva en el registro de auditoría.';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'Los pasos de aprobación propios de esta factura no se pueden leer. Una vez retirada la aprobación, nadie podrá aprobarla hasta que un administrador la abra en el sitio web y elija «Reemplazar pasos de aprobación».';
+
+  @override
   String get invoiceDetailRecallReason => '¿Por qué la retira?';
 
   @override

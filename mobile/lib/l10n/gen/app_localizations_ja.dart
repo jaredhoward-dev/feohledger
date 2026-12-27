@@ -846,6 +846,10 @@ class AppLocalizationsJa extends AppLocalizations {
       '請求書はレビューに戻り、金額を修正できるようになった後、承認チェーン全体による新たな承認が必要になります。職務分掌上、あなたはアップロードした人と同様に、この請求書の関係者として扱われます。元の承認は監査証跡に残ります。';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'この請求書自身の承認ステップは読み取れません。取り消した後は、管理者がウェブサイトでこの請求書を開いて「承認ステップを置き換える」を選択するまで、誰も承認できません。';
+
+  @override
   String get invoiceDetailRecallReason => '取り消す理由';
 
   @override

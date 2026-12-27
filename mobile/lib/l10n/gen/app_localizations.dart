@@ -1411,6 +1411,12 @@ abstract class AppLocalizations {
   /// **'The invoice goes back to review so its figures can be corrected, then needs a fresh approval through the full approval chain. Segregation of duties will count you as involved in this invoice, as it does its uploader. The original approval stays in the audit trail.'**
   String get invoiceDetailRecallBody;
 
+  /// Added to the recall prompt when `recall_needs_new_steps` is true (backend decisions §1006): the approval steps this invoice keeps can't be read, so an admin must replace them after the recall, on the website only. The action's name is the web's `invoices.modal.replaceSteps.open`.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice's own approval steps can't be read. After the recall, nobody can approve it until an admin opens it on the website and chooses Replace Approval Steps.'**
+  String get invoiceDetailRecallNeedsNewSteps;
+
   /// Label of the reason field in the recall prompt.
   ///
   /// In en, this message translates to:

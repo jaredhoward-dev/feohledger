@@ -797,10 +797,16 @@ in those steps and that action is not open, as on an approved invoice whose
 recall is refused; the invoice is deleted and entered again. Null:
 the invoice has no steps of its own yet, so correcting the workflow is enough, or
 only the chain started from sound steps is unreadable, which a rejection clears.
-Because of the first case an approval is not recalled into it: `recall-approval`
-and its verdict answer the same 409 when an approval starting again from the
-steps would be refused for one of these values on the invoice as it stands
-(`approval_chain.refuse_unapprovable_step`).
+**An approval is recalled into such steps only when an admin could then replace
+them** (decisions §1006, `approval_steps_repair.recall_can_be_repaired`): the
+active workflow passes the checks below, and its approval can be completed by
+people other than the recaller and some admin of the workspace, who both join the
+segregation set (one person when an admin recalls it and replaces the steps
+themselves). Otherwise `recall-approval` and its verdict answer the same 409, as
+they do where the invoice has no steps of its own. An allowed one carries
+`recall_needs_new_steps: true` on `GET /review-actions`, and the recall dialog
+says that nobody can approve the invoice until an admin replaces its steps. The
+recall itself replaces nothing and approves nothing.
 
 **An admin can replace steps that cannot be read** (decisions §945,
 `POST /api/invoices/{id}/replace-approval-steps`,

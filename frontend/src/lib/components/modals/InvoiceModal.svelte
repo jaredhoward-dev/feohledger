@@ -3969,6 +3969,7 @@
 	     (the host refetches its list, as after every workflow action). -->
 	<RecallApprovalModal
 		invoiceId={invoice.id}
+		needsNewSteps={verdicts?.recall_needs_new_steps === true}
 		onclose={() => (showRecallDialog = false)}
 		onrecalled={() => {
 			showRecallDialog = false;

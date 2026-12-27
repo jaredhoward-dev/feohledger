@@ -4315,6 +4315,7 @@ export const messages = {
 	'invoices.modal.recall.open': "Revogar aprovação",
 	'invoices.modal.recall.title': "Revogar esta aprovação?",
 	'invoices.modal.recall.body': "A fatura volta para revisão para que seus valores possam ser corrigidos e depois precisa de uma nova aprovação por toda a cadeia de aprovação. A segregação de funções passará a considerar você envolvido nesta fatura, como quem a enviou. A aprovação original permanece na trilha de auditoria.",
+	'invoices.modal.recall.needsNewSteps': "As etapas de aprovação próprias desta fatura não podem ser lidas. Depois da revogação, ninguém poderá aprová-la até que um administrador a abra e escolha “{action}”.",
 	'invoices.modal.recall.reasonLabel': "Por que você está revogando?",
 	'invoices.modal.recall.reasonPlaceholder': "Por exemplo: o valor foi digitado errado",
 	'invoices.modal.recall.confirm': "Revogar aprovação",

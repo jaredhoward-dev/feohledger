@@ -57,6 +57,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   ActionVerdict _recall = ActionVerdict.unanswered;
   ActionVerdict _voidErp = ActionVerdict.unanswered;
 
+  // `recall_needs_new_steps` (backend decisions §1006): the recall is allowed,
+  // but an admin must replace the invoice's steps before anyone can approve it
+  // again. The recall prompt says so.
+  bool _recallNeedsNewSteps = false;
+
   // The server's `edit_financials` verdict on an invoice waiting for its AI
   // read (backend decisions §996), asked only while it is `pending`. Edit is
   // held until it is allowed: the read replaces the fields when it lands. The
@@ -196,6 +201,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         _approveVerdict = ActionVerdict.unanswered;
         _rejectVerdict = ActionVerdict.unanswered;
         _recall = ActionVerdict.unanswered;
+        _recallNeedsNewSteps = false;
         _voidErp = ActionVerdict.unanswered;
         _verdictRead = asks ? _VerdictRead.loading : _VerdictRead.idle;
       });
@@ -221,6 +227,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       _approveVerdict = ActionVerdict.fromVerdicts(verdicts, 'approve');
       _rejectVerdict = ActionVerdict.fromVerdicts(verdicts, 'reject');
       _recall = ActionVerdict.fromVerdicts(verdicts, 'recall_approval');
+      _recallNeedsNewSteps = verdicts['recall_needs_new_steps'] == true;
       _voidErp = ActionVerdict.fromVerdicts(verdicts, 'void_erp');
     });
   }
@@ -240,7 +247,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     final reason = await showRejectReasonDialog(
       context,
       title: l.invoiceDetailRecallTitle,
-      message: l.invoiceDetailRecallBody,
+      message: _recallNeedsNewSteps
+          ? '${l.invoiceDetailRecallBody}\n\n${l.invoiceDetailRecallNeedsNewSteps}'
+          : l.invoiceDetailRecallBody,
       reasonLabel: l.invoiceDetailRecallReason,
       confirmLabel: l.invoiceDetailRecall,
     );

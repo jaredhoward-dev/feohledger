@@ -666,6 +666,10 @@
   "@invoiceDetailRecallBody": {
     "description": "Explanation in the recall prompt: what a recall does and its segregation-of-duties consequence."
   },
+  "invoiceDetailRecallNeedsNewSteps": "This invoice's own approval steps can't be read. After the recall, nobody can approve it until an admin opens it on the website and chooses Replace Approval Steps.",
+  "@invoiceDetailRecallNeedsNewSteps": {
+    "description": "Added to the recall prompt when `recall_needs_new_steps` is true (backend decisions §1006): the approval steps this invoice keeps can't be read, so an admin must replace them after the recall, on the website only. The action's name is the web's `invoices.modal.replaceSteps.open`."
+  },
   "invoiceDetailRecallReason": "Why are you recalling it?",
   "@invoiceDetailRecallReason": {
     "description": "Label of the reason field in the recall prompt."

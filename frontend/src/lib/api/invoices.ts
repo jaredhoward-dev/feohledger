@@ -53,6 +53,11 @@ export type InvoiceActionVerdicts = {
 	 *  approval, no bill the ERP may hold, no live payment or virtual card
 	 *  (decisions §374). */
 	recall_approval: ActionRefusal;
+	/** Not a refusal: `true` only while the recall is allowed and the invoice's
+	 *  own approval steps can't be read, so an admin must replace them
+	 *  (`replace_steps`) before anyone can approve it again (decisions §1006).
+	 *  The recall dialog says so. */
+	recall_needs_new_steps?: true;
 	/** `GET /erp-orphan-bill` ("Find it in the ERP") — `erp_bill_void.
 	 *  orphan_lookup_verdict`: `payment.void`, then an adapter with a lookup.
 	 *  Present only on a failed push that may have left a bill in the ERP
