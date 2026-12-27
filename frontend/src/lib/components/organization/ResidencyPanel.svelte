@@ -129,6 +129,7 @@
 				class="residency-alignment"
 				class:ok={alignment.status === 'aligned'}
 				class:warn={alignment.status === 'misaligned'}
+				data-testid="residency-deployment"
 			>
 				<strong>{m('org.residency.alignment.title')}</strong>
 				<p>{alignmentMessage}</p>
