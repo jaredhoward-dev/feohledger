@@ -112,13 +112,17 @@ off by default) and the reporting amount, which needs an exchange rate when a
 foreign-currency invoice is not locked at one yet. A caller holding a row lock
 asks for both first and passes the answers in, as
 `refresh_warnings(ahead=OutsideAnswers(…))` (`services/outside_answers.py`,
-`docs/decisions.md` §886, §934). `refresh_warnings` then calls nothing outside:
+`docs/decisions.md` §886, §934, §975–§977). `refresh_warnings` then calls nothing outside:
 it uses an answer, or raises `OutsideAnswerOutdated` when one is missing or was
 given about other facts.
 
 | Door | How it asks |
 |---|---|
 | `PATCH /api/invoices/{id}`, `PUT /api/invoices/{id}/line-items` | `with_outside_answers` runs the edit. After every refusal and before anything is audited, the edit calls `settle` on the invoice as it will be saved. Nothing to ask: the save goes on. Otherwise the attempt is rolled back, the questions are asked with nothing open, and the edit runs again from the top. |
+| `POST /api/invoices`, `POST /api/invoices/{id}/link-contract`, `/unlink-contract` | The same (decisions §975). A create has no row to lock: the attempt that needed an answer is rolled back, invoice and vendor link included, and the create runs again. The two contract doors now lock the invoice row for the save, and ask only when the link changes. |
+| `POST /api/invoices/{id}/complete`, `/resubmit`, `/recall-approval` | The same, around the whole door (§977). `settle` is after the door's own gates (status, entry window, required fields, a live payment or card, the recall's refusals) and before the transition's audit row. A rerun that its gates let through, but in another status or review round than its first attempt, is a 409 `invoice_stale_edit`. A recall leaves its block to ask, which also releases the approver accounts it holds. On `/complete` the amount floor, the PO-match hold and the ERP gates (`exception_blocks_erp_export`, which reads the refresh, and the others asked with it) run after it, in the attempt that had its answers; steps restored on an attempt that then has to ask are audited before `settle` (`docs/followups.md`). |
+| Supplier portal: `POST /api/portal/invoices`, `/{id}/resubmit`, `/purchase-orders/{id}/flip` | The same, on the branch that runs the checks itself, with the extraction step off or a bill once approved (§976). `settle` is after the file's own 400 and before the file is stored, so an attempt that stops to ask leaves no object behind. |
+| `POST /api/invoices/upload` with no extraction step | Passes `NOTHING_ASKED`: a blank row has no vendor link and no currency, so there is nothing to ask. |
 | Recurring generation (sweep, `generate-now`, back-filling `resume`) | `recurring_invoices.ask_ahead` works the bill out from the template before locking it (`recurring-invoices.md`). |
 | Every other caller | Passes no `ahead`, so both are asked inline, inside its own transaction (`docs/followups.md`). |
 

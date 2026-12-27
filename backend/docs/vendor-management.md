@@ -292,6 +292,41 @@ duplicate whose stored screen is `match` or `review` with no adjudication
 covering it refuses the merge, 409 `vendor_merge_unresolved_screen`, whatever the
 canonical's state. Adjudicate it or re-screen it clear, then merge.
 
+#### Vendors merged with an unresolved screen
+
+Before §946 a duplicate with a `review`, or a `match` unblocked by hand, could be
+merged, and its invoices left that hold. A read-only script lists those retired
+vendors, each with the vendor its invoices are on now (decisions §979):
+
+```bash
+cd backend
+python scripts/list_merged_unresolved_screens.py                 # every tenant
+python scripts/list_merged_unresolved_screens.py --tenant acme   # one tenant
+python scripts/list_merged_unresolved_screens.py --json
+```
+
+It prints ids, the status and dates, never a name. Exit 0: none. 1: at least one
+listed. 2: bad arguments or no such tenant. 3: a database could not be read, so
+the list is incomplete.
+
+For each row:
+
+1. Re-screen the retired vendor (`retired_vendor`). A merge from before
+   migration 0202 took its screens to the canonical without recording whom they
+   judged, so until it is screened again the queue has no hit to show for it and
+   adjudicating answers `sanctions_adjudication_no_screen`. A clear result takes
+   the row off this list.
+2. Still a hit: re-screen `canonical` too, and compare it with the retired
+   vendor's hit in the screening review queue (`/vendors/screening`). If the hit
+   is the canonical's too, block its payments; the row stays listed. If it is
+   not, adjudicate the retired vendor's result with the reason, which takes the
+   row off the list.
+
+`canonical=unresolved` means the merge chain could not be followed: look the
+vendor up by id. `screened_after_merge=yes` means the stored screen is newer than
+the merge, as it is after step 1. It does not say whether an earlier hit held
+invoices before the merge.
+
 **A merge never leaves two pending change requests of one type on a vendor.**
 Pending `bank_details` / `tax_id` / `email` requests move with their vendor,
 and a vendor may hold one pending request per type (migration 0160's partial

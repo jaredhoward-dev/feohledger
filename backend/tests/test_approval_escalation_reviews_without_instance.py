@@ -6,7 +6,8 @@ state (decisions §891). The sweep selects instances, so it never saw one: its
 chain level's waiting time was not counted until a first approval created the
 instance, and an overdue approval was not passed on. The sweep now gives each
 such invoice its instance first, through ``workflow_engine.ensure_workflow_instance``,
-clocked from when the invoice entered review.
+clocked from when the invoice entered review: the later of the audit trail's
+latest entry and the time the row itself records (decisions §978).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.services.approval_chain import get_chain_progress
 from app.services.approval_escalation import _escalate_tenant
-from app.services.workflow_engine import created_late, ensure_workflow_instance
+from app.services.workflow_engine import _latest_entry, created_late, ensure_workflow_instance
 from tests.test_approval_escalation import _chain_snapshot
 
 
@@ -52,10 +53,14 @@ async def _stored_without_instance(
     *,
     status: InvoiceStatus = InvoiceStatus.ready_for_review,
     entered_review_hours_ago: int | None = None,
+    stamped_hours_ago: int | None = None,
 ) -> tuple[uuid.UUID, datetime | None]:
     """An invoice with no workflow instance, as one stored before §891 is.
     With ``entered_review_hours_ago``, its audit trail records the move into
-    review then; without, the trail holds nothing of it."""
+    review then; without, the trail holds nothing of it. Its own
+    ``entered_review_at`` is NULL, as on a row stored before that column
+    (decisions §978), unless ``stamped_hours_ago`` says the row recorded an
+    entry then."""
     info = realdb.info("a")
     entered = None
     async with realdb.sessionmaker("a")() as s:
@@ -68,6 +73,12 @@ async def _stored_without_instance(
             currency="USD",
             status=status,
             uploaded_by_id=None,  # stored by a path with no employee behind it
+        )
+        # The constructor stamped it now; put back what the case calls for.
+        invoice.entered_review_at = (
+            None
+            if stamped_hours_ago is None
+            else datetime.now(UTC) - timedelta(hours=stamped_hours_ago)
         )
         s.add(invoice)
         await s.flush()
@@ -207,6 +218,192 @@ async def test_with_no_recorded_entry_the_clock_is_the_rows_last_write(realdb):
     assert step.created_at == last_written
     assert not get_chain_progress(instance)
     assert await _sweep(realdb, now=last_written + timedelta(hours=25)) == (1, 0)
+
+
+async def _stamped(realdb, invoice_id) -> datetime | None:
+    async with realdb.sessionmaker("a")() as s:
+        return (await s.get(Invoice, invoice_id)).entered_review_at
+
+
+async def test_a_trail_missing_its_newest_entry_does_not_date_the_step_to_an_older_round(realdb):
+    """The trail's latest row is an earlier round of review, as where a queue
+    worker writes audit rows and the newest has not landed. The row itself
+    recorded the entry an hour ago, so the level is not passed on two days
+    early (decisions §978)."""
+    target = await _active_chain(realdb)
+    invoice_id, older_round = await _stored_without_instance(
+        realdb, entered_review_hours_ago=48, stamped_hours_ago=1
+    )
+    stamped = await _stamped(realdb, invoice_id)
+    assert stamped > older_round
+
+    assert await _sweep(realdb) == (0, 0)
+
+    (instance,) = await _instances(realdb, invoice_id)
+    (step,) = await _open_approval_steps(realdb, instance.id)
+    assert step.created_at == stamped
+    assert not get_chain_progress(instance)
+    # Creating the instance is not an entry into review: the row's record stays.
+    assert await _stamped(realdb, invoice_id) == stamped
+
+    # Passed on once the level's hours have run from the row's own record.
+    assert await _sweep(realdb, now=stamped + timedelta(hours=23)) == (0, 0)
+    assert await _sweep(realdb, now=stamped + timedelta(hours=25)) == (1, 0)
+    (escalated,) = await _instances(realdb, invoice_id)
+    assert target in get_chain_progress(escalated)["levels"][0]["approver_ids"]
+
+
+async def test_a_trail_entry_later_than_the_rows_record_is_the_one_read(realdb):
+    """The row's record can be the stale one: a release without the column
+    moved the invoice into review again and wrote only the trail. The later of
+    the two is read, whichever holds it."""
+    await _active_chain(realdb)
+    invoice_id, entered = await _stored_without_instance(
+        realdb, entered_review_hours_ago=1, stamped_hours_ago=48
+    )
+
+    assert await _sweep(realdb) == (0, 0)
+
+    (instance,) = await _instances(realdb, invoice_id)
+    (step,) = await _open_approval_steps(realdb, instance.id)
+    assert step.created_at == entered
+
+
+async def test_a_row_that_records_an_entry_is_not_dated_by_its_last_write(realdb):
+    """No trail at all, and the row recorded its entry two days ago: that is
+    read before the ``updated_at`` bound, so the overdue level is passed on."""
+    await _active_chain(realdb)
+    invoice_id, _ = await _stored_without_instance(realdb, stamped_hours_ago=48)
+    stamped = await _stamped(realdb, invoice_id)
+
+    assert await _sweep(realdb) == (1, 0)
+
+    (instance,) = await _instances(realdb, invoice_id)
+    (step,) = await _open_approval_steps(realdb, instance.id)
+    assert step.created_at == stamped
+
+
+async def test_every_transition_into_review_stamps_the_row(realdb):
+    """``transition_invoice`` is the one place a stored invoice's status moves,
+    and the stamp is the model's, so each entry into review overwrites the
+    row's record and nothing else moves it."""
+    from app.services.workflow_engine import transition_invoice
+
+    info = realdb.info("a")
+    async with realdb.sessionmaker("a")() as s:
+        invoice = Invoice(
+            organization_id=info.org_id,
+            correlation_id=uuid.uuid4(),
+            invoice_number=f"INV-STAMP-{uuid.uuid4().hex[:8]}",
+            vendor_name="Acme",
+            amount=Decimal("100.00"),
+            currency="USD",
+            status=InvoiceStatus.new,
+            uploaded_by_id=None,  # no employee behind this row
+        )
+        s.add(invoice)
+        await s.flush()
+        assert invoice.entered_review_at is None
+
+        before = datetime.now(UTC)
+        await transition_invoice(
+            s,
+            invoice,
+            InvoiceStatus.ready_for_review,
+            actor_id=None,
+            action_name="invoice.submitted_for_review",
+        )
+        first = invoice.entered_review_at
+        assert first >= before
+
+        await transition_invoice(
+            s, invoice, InvoiceStatus.rejected, actor_id=None, action_name="invoice.rejected"
+        )
+        assert invoice.entered_review_at == first
+
+        await transition_invoice(
+            s,
+            invoice,
+            InvoiceStatus.ready_for_review,
+            actor_id=None,
+            action_name="invoice.resubmitted",
+        )
+        second = invoice.entered_review_at
+        assert second > first
+        await s.commit()
+        invoice_id = invoice.id
+
+    assert await _stamped(realdb, invoice_id) == second
+
+
+def test_the_status_assignment_stamps_the_entry_into_review():
+    """Database-free: the model's validator is the stamp, so a constructor
+    straight into review (the recurring generator) is covered with every
+    transition, and an assignment that is not a move leaves the record."""
+    draft = Invoice(status=InvoiceStatus.new, currency="USD")
+    assert draft.entered_review_at is None
+    draft.status = InvoiceStatus.pending
+    assert draft.entered_review_at is None
+
+    before = datetime.now(UTC)
+    draft.status = InvoiceStatus.ready_for_review
+    first = draft.entered_review_at
+    assert first >= before
+    draft.status = InvoiceStatus.ready_for_review  # not a move
+    assert draft.entered_review_at == first
+    draft.status = InvoiceStatus.approved
+    assert draft.entered_review_at == first
+    draft.status = InvoiceStatus.ready_for_review  # a recall: a new entry
+    assert draft.entered_review_at >= first
+
+    born_in_review = Invoice(status=InvoiceStatus.ready_for_review, currency="USD")
+    assert born_in_review.entered_review_at >= before
+
+
+def test_the_later_of_the_recorded_entries_is_read():
+    older = datetime(2026, 12, 1, tzinfo=UTC)
+    newer = older + timedelta(days=3)
+    assert _latest_entry(older, newer) == newer
+    assert _latest_entry(newer, older) == newer
+    assert _latest_entry(older, None) == older
+    assert _latest_entry(None, newer) == newer
+    assert _latest_entry(None, None) is None
+
+
+def test_the_status_is_assigned_in_one_place_in_the_engine():
+    """Every transition into review passes the model's stamp because the
+    engine assigns ``invoice.status`` once, in ``transition_invoice``, and
+    nothing under ``app/`` writes the column around the ORM."""
+    import ast
+    import inspect
+    from pathlib import Path
+
+    from app.services import workflow_engine
+
+    tree = ast.parse(inspect.getsource(workflow_engine))
+    assigned_in = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Attribute) and t.attr == "status" for t in node.targets
+            ):
+                assigned_in.append(fn.name)
+    assert assigned_in == ["transition_invoice"]
+
+    app_root = Path(workflow_engine.__file__).resolve().parents[1]
+    around_the_orm = [
+        f"{module.relative_to(app_root)}:{node.lineno}"
+        for module in sorted(app_root.rglob("*.py"))
+        for node in ast.walk(ast.parse(module.read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "values"
+        and any(k.arg == "status" for k in node.keywords)
+        and "update(Invoice)" in ast.unparse(node.func)
+    ]
+    assert around_the_orm == []
 
 
 async def test_a_workspace_with_no_active_workflow_is_skipped(realdb):

@@ -51644,3 +51644,108 @@ Docs: `docs/authentication.md` § Changing the account's address, `docs/user-man
 **Cost.** A passkey-only second factor is discovered on the first send, which spends one ask. 26 strings in each of the six catalogues.
 
 **Where it is pinned.** `mobile/test/stores/account_email_store_test.dart` (the read, the request bodies, a lock becoming the status, cancel, reset), `mobile/test/widgets/email_address_card_test.dart` (each state of the section, the two-step ask, a refused address on its field, a wrong proof, a lock met on asking), `mobile/test/l10n/email_change_messages_test.dart` (every `email_change_*` code the backend module defines for these routes is stated, read from `backend/app/api/account_email.py`), and two cases in `mobile/test/screens/settings_screen_test.dart`.
+
+## 975. A manual create and a contract link ask for their exchange rate and anomaly answer with nothing held (part of the §934 follow-up)
+
+**Problem.** §934 moved the two outside calls `refresh_warnings` can make out of the row lock for the header and line-item saves. `POST /invoices` still made them inside the transaction that had inserted the invoice, and linking or unlinking a contract made them inside its own. The two contract doors also read the invoice without locking it, so an edit landing meanwhile could have its warnings overwritten with ones worked out from the row as it was.
+
+**Decision.**
+
+1. **All three run under `with_outside_answers`, with §934's rules unchanged.** `settle` is after the last refusal and before the first audit row.
+2. **A create that has to ask is rolled back, invoice and vendor link included, and made again.** The model's facts carry no invoice id, so the second attempt's compare equal although the invoice has a new one. A vendor the create itself makes has no approved history, so there is nothing to ask about it.
+3. **The contract doors share one attempt and lock the invoice's row.** They ask only when the link changes; a repeat writes and asks nothing, as before.
+4. **Both contract routes, `/complete` and the portal's submit, resubmit and flip declare their refusals.** The guard of §960 reads a handler's own body, so moving a body into an attempt function hid them. The staff `/resubmit` and `/recall-approval` were never counted by it (their status is in a variable) and still declare none.
+
+**Accepted costs.** §934's: a door that needs an answer runs twice, and a request can end in the coded 503 `invoice_checks_unsettled` with nothing saved.
+
+**Where it is pinned.** `backend/tests/test_invoice_save_outside_answers.py`, on real Postgres.
+
+Docs: `backend/docs/invoice-warnings.md`, `contracts.md`, `services-map.md`, `api-reference.md`.
+
+## 976. The supplier portal's submit, resubmit and PO flip ask for their exchange rate and anomaly answer with nothing written (part of the §934 follow-up)
+
+**Problem.** Where the extraction step is off, or a resubmitted bill was once approved, these doors run the invoice's checks themselves, and made the two outside calls of §934 inside their transaction. The resubmit held the invoice's row lock, and submit and resubmit had already stored the file.
+
+**Decision.**
+
+1. **The three run under `with_outside_answers`.** An attempt that stops to ask has stored no file and sent no audit row: neither is undone by a rollback. The workflow instance comes after `settle` too, because creating it audits the arm a running experiment gives the invoice.
+2. **The file's own refusal comes first.** `settle` is before the upload, which is what used to refuse a bad file, so the same two rules (size, type) are applied early. A file we would refuse costs no model call. The upload still applies its own.
+3. **The attempt never reads the `VendorUser` row.** A rollback expires it. The route pins the login's id and vendor id as plain values, and every query of the attempt is scoped by those.
+4. **The flip's checks now run under the workspace's settings.** It passed none, unlike the other two (§772), so the workspace's reporting currency, fraud rules and exception routing did not reach a flipped bill. This changes behaviour: such a bill can now be flagged by a rule the workspace turned on, and is no longer flagged by a default one it turned off.
+
+A submitted file has no currency until somebody reads it, so submit asks for no rate.
+
+**Rejected.**
+- *Ask after the upload, and delete the object if the attempt ends.* A failed delete leaves a supplier's document with no row pointing at it.
+
+**Where it is pinned.** `backend/tests/test_invoice_save_outside_answers.py`: the three doors with no bill, file or audit row written while the question is out; a refused file asking nothing; a replayed flip; giving up. `test_vendor_portal_isolation.py`: the attempts scope by the pinned vendor id.
+
+Docs: `backend/docs/supplier-portal.md`, `invoice-warnings.md`, `services-map.md`.
+
+## 977. `/complete`, the staff resubmit and the approval recall ask for their exchange rate and anomaly answer with the invoice unlocked (part of the §934 follow-up)
+
+**Problem.** §934 moved the two outside calls `refresh_warnings` can make (the workspace's FX provider, and the opt-in anomaly model, up to 30 seconds) out of the row lock for the header and line-item saves. `POST /invoices/{id}/complete`, `POST /invoices/{id}/resubmit` and `POST /invoices/{id}/recall-approval` still ran the refresh holding the invoice's row lock; the recall also held read locks on the approver accounts its steps name, in the control plane.
+
+**Decision.**
+
+1. **The three doors run under `with_outside_answers`, with §934's rules unchanged.** Each handler's body became one attempt (`_complete_invoice_locked`, `_resubmit_invoice_locked`, `_recall_approval_locked`) that re-reads everything from the top: the entity scope, the row lock, every gate. `settle` compares the answers in hand with the locked row; with nothing to ask the door goes on in the same transaction, as before. Otherwise the attempt is rolled back, the questions are asked with no lock and no tenant transaction, and the door runs again. Three asks, then the coded 503 `invoice_checks_unsettled` with nothing changed.
+2. **`settle` is before the transition's audit row, and after the door's own gates.** On `/complete`: the status gate, the entry window, the required fields and the live-payment / live-card close gate. On the resubmit: both of `resubmit_refusal`'s. On the recall: all of `review.recall_refusal`, and before the workflow instance is ensured. None of the three changes a field the rate or the anomaly rule reads (currency, amount, vendor, number, dates, description, PO number) between `settle` and the refresh, so the answer `settle` accepted is the one the refresh applies.
+3. **On `/complete` everything that decides runs after the refresh, in the attempt that had its answers.** The amount floor, the segregation, receiver and inspector checks, the PO-match hold and the ERP gates (409 `exception_blocks_erp_export`, `payment_blocks_erp_export`, §286, §309) read the row as locked on that attempt and the findings the refresh just wrote. An attempt that stops to ask has made no transition, approved nothing and queued no ERP send. Who may approve, the idempotency of the transition (the status gate on the re-locked row) and the audit rows are unchanged.
+4. **A recall that stops to ask leaves `naming_approvers`,** so the account locks are released with the invoice's. The next attempt reads the steps and takes those locks again, accounts before the invoice, the order a leave takes them in.
+5. **A rerun must find the status and review round its first attempt read,** or nothing is done. Where the door's own refusals still let the invoice through, that is a 409 `invoice_stale_edit` (`api/invoice_version.ReviewStateSeen`); where they do not, theirs is the answer (`invoice_not_resubmittable`, or a recall's `invoice_recall_peppol_transmitted` when it was sent meanwhile). These doors choose what they do from the status. Someone else's submit can be approved while this one's question is out, and carrying on would push that bill to the ERP, or close it unpaid, on a click that meant "submit for review". The round catches a bill resubmitted and rejected again, or recalled and approved again.
+6. **`POST /invoices/upload` with no extraction step passes `NOTHING_ASKED`.** The row it just built has no vendor link and no currency, so neither check has anything to ask; saying so keeps a later change from bringing a call in under its transaction unnoticed.
+
+**Accepted costs.** As in §934: a door that needs an answer runs twice and holds its locks for two short spells; the request's control-plane session stays open while the questions are asked, holding no row lock; two people acting on one invoice may each pay for a call. A `/complete` that an ERP gate then refuses may already have asked. The duplicate and fraud hold reads the refresh's own findings, so it cannot come first; the others (the plan, a void in progress, a live payment or card, the currency) are asked with it, in `start_erp_send`, which every ERP door shares.
+
+**Rejected.**
+- *`settle` before `restore_replaced_steps` on `/complete`, so nothing at all is audited first.* The entry-window gate reads `approval_applies`, which reads the steps the restore puts back, so `settle` would come before that refusal and a refused clerk could cost a model call. §934 point 2 (every refusal first) was kept; see "Still open".
+- *Ask once and carry on without re-running the gates.* The row was unlocked while the answer was awaited; a status, a payment or an edit can have landed. `with_outside_answers` re-runs the door, and the comparison in `settle` is the one rule for "the row changed".
+- *Convert `POST /bulk/status` by asking for every row ahead.* `settle` and `with_outside_answers` take one invoice; a set needs a design of its own, and that route lives in another module.
+
+**Where it is pinned.** `backend/tests/test_invoice_save_outside_answers.py`, on real Postgres, the three doors: the row taken `NOWAIT` from inside the provider and the model call with no other transaction open on the tenant database and the status still where it started; one transition audit; a currency change during the ask; giving up with the status unchanged, and the entry window's 403 asking nothing (`/complete` and the resubmit; the recall's invoice there has no vendor, so it asks for its rate only); a 409 asking nothing; the recall's approver accounts free during the ask; an invoice someone else moved meanwhile; one lock when nothing is needed; `/complete` leaving draft with the finding asked ahead on the row.
+
+Docs: `backend/docs/invoice-warnings.md` § Outside calls and row locks, `services-map.md`, `api-reference.md`.
+
+**Still open.** The other `refresh_warnings` callers in the narrowed follow-up. On `/complete`, steps an admin replaced can be restored (`restore_replaced_steps`, §945) before the gates that depend on them; in `lambda` audit mode that row is sent at once, so an attempt that then has to ask sends it for a restore that is rolled back and repeated, as a 403 or 422 after a restore already did before this change (follow-up).
+
+## 978. An invoice's own row records when it entered review, and a late-opened approval step is dated from the later of that and the audit trail (closes the §941 follow-up)
+
+**Problem.** §941 dates an approval step opened late to the audit trail's newest move into review. Where a queue worker writes audit rows (`FEOH_AUDIT_MODE=lambda`) the newest can be missing. The one before it is an earlier round, so the step was dated too early and the first sweep could pass the approval on before its time. Found by reading, not seen.
+
+**Decision.**
+
+1. **`invoices.entered_review_at` (migration 0209), stamped by the model's status validator,** the one `pending_since` uses. Every assignment into `ready_for_review` passes it, a constructor's included, in the transition's own transaction. Each new entry overwrites it.
+2. **The later of the two records is read.** Each is a real entry into review, so neither is later than the newest one. The column can be the stale one: the previous release moves an invoice without stamping it while both serve.
+3. **`updated_at` stands in only when both are empty,** as in §941.
+4. **No backfill.** The trail is the record this stops depending on, and nothing else says when a stored row entered review. NULL reads the trail alone, as before.
+
+**Rejected.**
+- *Stamping it in `transition_invoice`.* The recurring generator creates invoices straight into review.
+- *Reading the column alone.* Rows that entered review before 0209 have none.
+
+**Where it is pinned.** `backend/tests/test_approval_escalation_reviews_without_instance.py`, `test_migration_0209_invoice_entered_review_at.py`.
+
+Docs: `backend/docs/workflow-design.md`. No API returns the column.
+
+## 979. A read-only script lists the vendors merged with an undecided sanctions hit (closes the code half of the §946 follow-up)
+
+**Problem.** Before §946 a merge let through a duplicate with a `review`, or a `match` unblocked by hand. Its invoices moved to the canonical vendor and left that hold. The retired vendor is still in the screening queue, with nothing to say its invoices moved.
+
+**Decision.**
+
+1. **`scripts/list_merged_unresolved_screens.py` lists them,** over every tenant or one. A row is a vendor with `merged_into_vendor_id` set, a stored `match` or `review`, and no adjudication covering it: what the merge itself refuses since §946.
+2. **It names the vendor that holds the invoices today,** following a chain of merges with the walk the vendor import uses. A chain that cannot be followed is still listed, as `unresolved`.
+3. **It writes nothing.** Each tenant is read in a `READ ONLY` transaction, so the database refuses a write.
+4. **Ids, a status and dates only.** No name, tax id, address or bank detail.
+5. **An incomplete list never reads as a clean one.** Exit 0 none, 1 some, 2 bad arguments, 3 a database could not be read.
+6. **A retired vendor last screened after its merge is listed and marked.** A re-screen replaces the stored date, so the mark does not say whether an earlier hit held invoices before the merge.
+
+**Rejected.**
+- *Re-applying the hold to the canonical.* §946's reason: the hit is about another name, and would freeze unrelated invoices. A person decides.
+- *A screen in the app.* It answers a question about past merges once; §946 stops new ones.
+
+**Where it is pinned.** `backend/tests/test_merged_screening_holds.py`, `test_operator_script_exit_codes.py`.
+
+Docs: `backend/docs/vendor-management.md` § Vendors merged with an unresolved screen, `services-map.md`.
+
+**Not run** against production: that is the operator step in `docs/followups.md`.

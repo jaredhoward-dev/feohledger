@@ -204,6 +204,14 @@ and cannot say "unknown" — PO matching reads the PO's NULL, not that
 placeholder, so the pair is reported as unverified rather than proven
 (`docs/decisions.md` §197).
 
+**An answer the checks need from outside is asked with nothing written**
+(decisions §976). With the extraction step off, submit, resubmit and the flip run
+the invoice's checks themselves. An exchange rate or anomaly-model answer those
+need ends the attempt before a file is stored, a row kept or an audit row sent;
+the door then runs again with the answer. When what it depends on changed after
+each of three answers it is a 503 `invoice_checks_unsettled` with nothing saved.
+The flip's checks run under the workspace's own settings, as the other two do.
+
 **What the flip refuses, and how the page knows.** One gate,
 `api/portal.po_flip_refusal`, answers both the flip and the per-row
 `flip_verdict` the list and detail carry (`null` = the flip would mint an

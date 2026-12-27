@@ -593,7 +593,10 @@ def test_every_unattended_approval_asks_the_po_match_first():
     from pathlib import Path
 
     app_root = Path(__file__).resolve().parents[1] / "app"
-    sites = {("api/workflow.py", "complete_invoice"), ("services/extraction.py", "run_extraction")}
+    sites = {
+        ("api/workflow.py", "_complete_invoice_locked"),
+        ("services/extraction.py", "run_extraction"),
+    }
     found = set()
     for rel, fn_name in sites:
         tree = ast.parse((app_root / rel).read_text())
