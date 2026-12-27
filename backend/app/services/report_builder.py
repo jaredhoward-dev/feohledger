@@ -34,6 +34,7 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment
 from app.models.vendor import Vendor
 from app.schemas.report import ReportSpec
+from app.services.report_export import money_text
 from app.tenant import apply_entity_scope
 from app.utils.search import ilike_contains
 
@@ -672,7 +673,9 @@ def _serialize_dimension(dim: _PlannedDimension, value: Any) -> Any:
     return str(value)
 
 
-def _serialize_measure(measure: _PlannedMeasure, value: Any) -> Any:
+def _serialize_measure(measure: _PlannedMeasure, value: Any, currency: str | None = None) -> Any:
+    """``currency`` is the row's own (``currency_key``), whose grid a money
+    figure is rounded to: a dinar keeps its fils (decisions §1022)."""
     if measure.type == "money":
         if value is None:
             # SQL returns NULL when a group has nothing to aggregate — every
@@ -684,8 +687,8 @@ def _serialize_measure(measure: _PlannedMeasure, value: Any) -> Any:
             if measure.agg != "sum":
                 return None
             value = 0
-        # Exact decimal string, 2 dp — never a float.
-        return str(Decimal(str(value)).quantize(Decimal("0.01")))
+        # Exact decimal string on its currency's grid — never a float.
+        return money_text(value, currency)
     # number
     if value is None:
         return 0 if measure.agg == "count" else None
@@ -782,7 +785,9 @@ async def run_report(
             for d in plan.dimensions:
                 out[d.key] = _serialize_dimension(d, row.get(d.key))
             for m in plan.measures:
-                out[m.out_key] = _serialize_measure(m, row.get(m.out_key))
+                out[m.out_key] = _serialize_measure(
+                    m, row.get(m.out_key), out.get(m.currency_key) if m.currency_key else None
+                )
             rows.append(out)
 
     return {

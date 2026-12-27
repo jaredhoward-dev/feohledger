@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice
 from app.services.analytics import OPEN_AP_STATUSES
+from app.services.applied_credit_integrity import applied_credit_sum_sql
 from app.services.currency_conversion import (
     invoice_reporting_amount_sql,
     reporting_amount_for_row,
@@ -100,6 +101,13 @@ async def commitment_rows(
     A foreign invoice with no usable lock is counted at its face value and
     flagged, so "we could not convert this" is visible rather than silent.
 
+    **Every `amount` is net of the credit memos applied to the invoice**, as
+    the payment run that pays it is (`payment_runs.net_payable_amounts`;
+    decisions §1022). A locked reporting amount prices the whole invoice, so
+    the same share of it is left. An invoice credited in full stays in the
+    rows at zero: it takes no cash, and the overdue count still counts it as
+    the dashboard does.
+
     Scoped to ``entity_id`` (the invoice's subsidiary) when set; ``None`` is
     the consolidated view (multi-entity Phase 2b)."""
     statuses = list(COMMITTED_STATUSES)
@@ -132,6 +140,7 @@ async def commitment_rows(
                 Invoice.reporting_amount,
                 Invoice.reporting_currency,
                 is_overdue(effective_due, today).label("overdue"),
+                applied_credit_sum_sql().label("credited"),
             )
             .join(population, population.c.invoice_id == Invoice.id)
             .where(effective_due <= horizon_end),
@@ -155,6 +164,7 @@ async def commitment_rows(
         rep_amount,
         rep_currency,
         overdue,
+        credited,
     ) in result.all():
         # The SQL bound above already excludes these; kept so the loop's own
         # contract does not depend on the query's (a NULL due date cannot be
@@ -162,12 +172,18 @@ async def commitment_rows(
         if due is None or due > horizon_end:
             continue
         status_value = status.value if hasattr(status, "value") else status
+        face = Decimal(str(amount or 0))
+        # Never below zero: a re-read can leave credits above the amount
+        # (`applied_credit_integrity`), and that is not cash coming in.
+        net = max(face - Decimal(str(credited)), Decimal("0")) if credited else face
+        if net != face and rep_amount is not None:
+            rep_amount = Decimal(str(rep_amount)) * net / face
         # Same helper every sibling rollup in `api/analytics` uses, so a cash
         # projection and a spend report can't disagree about what an invoice
         # is worth. No FX call on a read: the rate was locked when the invoice
         # was booked, which is also what keeps the curve deterministic.
         converted, unconverted = reporting_amount_for_row(
-            amount=Decimal(str(amount or 0)),
+            amount=net,
             currency=inv_currency,
             reporting_currency=target_currency,
             persisted_reporting_currency=rep_currency,
