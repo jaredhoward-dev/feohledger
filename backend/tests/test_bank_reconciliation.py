@@ -904,6 +904,78 @@ async def test_match_does_not_reclaim_a_payment_already_matched_by_a_prior_state
     assert tx.matched_payment_id is None
 
 
+@pytest.mark.asyncio
+async def test_match_gives_a_payment_to_the_line_that_names_it_not_the_one_before_it():
+    """An unreferenced debit of the same amount comes first on the statement.
+    Matched line by line it took the payment by amount + date, and the line
+    carrying that payment's own trace number read unmatched."""
+    payment = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        provider_payment_id="trace-1",
+    )
+    stray = _tx(amount=Decimal("100"), date_=date(2026, 5, 2))
+    named = _tx(amount=Decimal("100"), date_=date(2026, 5, 3), reference="trace-1")
+    db = _mock_db(payments=[payment], by_provider_id={"trace-1": payment})
+
+    counts = await match_statement_transactions(db, [stray, named])
+
+    assert named.matched_payment_id == payment.id
+    assert named.match_method == "provider_id"
+    assert stray.matched_payment_id is None
+    assert (counts["matched"], counts["unmatched"]) == (1, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claimed_by_a_prior_statement", [False, True])
+async def test_a_second_debit_for_one_payment_never_clears_another(claimed_by_a_prior_statement):
+    """The bank took one payment twice, under one trace number. The second
+    debit names a payment that already has its line, so it stays unmatched; it
+    used to fall through to amount + date and clear a different payment of the
+    same amount, which hid the double debit."""
+    paid = _payment(
+        amount=Decimal("100"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        provider_payment_id="trace-1",
+    )
+    other = _payment(amount=Decimal("100"), submitted_at=datetime(2026, 5, 1, tzinfo=UTC))
+    first = _tx(amount=Decimal("100"), date_=date(2026, 5, 2), reference="trace-1")
+    second = _tx(amount=Decimal("100"), date_=date(2026, 5, 3), reference="trace-1")
+    db = _mock_db(
+        payments=[paid, other],
+        by_provider_id={"trace-1": paid},
+        already_claimed=[paid.id] if claimed_by_a_prior_statement else [],
+    )
+
+    batch = [second] if claimed_by_a_prior_statement else [first, second]
+    counts = await match_statement_transactions(db, batch)
+
+    assert second.matched_payment_id is None
+    assert counts["unmatched"] == 1
+    assert counts["matched"] == len(batch) - 1
+
+
+@pytest.mark.asyncio
+async def test_of_two_lines_naming_one_payment_the_one_that_clears_it_wins():
+    """A wire fee printed above its wire, under one trace number: the wire is
+    the payment's line, whatever the order."""
+    payment = _payment(
+        amount=Decimal("1000"),
+        submitted_at=datetime(2026, 5, 1, tzinfo=UTC),
+        provider_payment_id="trace-1",
+    )
+    fee = _tx(amount=Decimal("25"), date_=date(2026, 5, 2), reference="trace-1")
+    wire = _tx(amount=Decimal("1000"), date_=date(2026, 5, 2), reference="trace-1")
+    db = _mock_db(payments=[payment], by_provider_id={"trace-1": payment})
+
+    counts = await match_statement_transactions(db, [fee, wire])
+
+    assert wire.matched_payment_id == payment.id
+    assert wire.match_method == "provider_id"
+    assert fee.matched_payment_id is None
+    assert counts["amount_mismatch"] == 0
+
+
 # ---------------------------------------------------------------------------
 # Amount variance — identity is not reconciliation.
 # ---------------------------------------------------------------------------
