@@ -768,3 +768,24 @@ async def test_the_same_ubl_under_two_message_ids_is_stamped_and_flagged(realdb)
             .all()
         )
         assert [r.invoice_id for r in open_rows] == [second.id]
+
+
+@pytest.mark.asyncio
+async def test_a_credit_note_is_never_booked_as_a_bill(realdb, caplog):
+    mk = realdb.sessionmaker("a")
+    ref = realdb.info("a").org_id
+    invoice = _ubl_bytes()
+    credit = invoice.replace(b"InvoiceTypeCode>380<", b"InvoiceTypeCode>381<")
+    assert credit != invoice
+    body = _envelope(message_id=f"as4-{uuid.uuid4().hex}", payload=credit)
+
+    async with realdb.client(key="a", role=None) as c:
+        resp = await c.post(
+            f"/api/peppol/inbound/{ref}",
+            content=body,
+            headers={"X-Peppol-Signature": _sign(body)},
+        )
+
+    assert resp.status_code == 204
+    assert await _count(mk, Invoice) == 0
+    assert "not an invoice (invoice_type_code: unsupported)" in caplog.text

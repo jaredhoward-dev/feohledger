@@ -474,6 +474,7 @@ export const messages = {
 	'audit.extractionReason.fileMissing': "O arquivo enviado não foi encontrado. Envie a fatura novamente.",
 	'audit.extractionReason.fileTooLarge': "O arquivo é grande demais para a IA ler. Envie um arquivo menor ou com menos páginas.",
 	'audit.extractionReason.unreadableFile': "Não foi possível ler o arquivo como fatura. Verifique se ele abre ou insira os dados manualmente.",
+	'audit.extractionReason.notAnInvoice': "O arquivo é uma nota de crédito ou outro documento que não é uma fatura. Não o insira como fatura: registre o crédito em Notas de crédito.",
 	'audit.extractionReason.aiUnavailable': "Não foi possível acessar o serviço de IA. Tente novamente em alguns minutos.",
 	'audit.extractionReason.timedOut': "A leitura do arquivo demorou demais e foi interrompida. Tente novamente em alguns minutos.",
 	'audit.extractionReason.aiUnusableAnswer': "A IA não conseguiu uma leitura utilizável deste arquivo. Tente novamente ou insira os dados manualmente.",

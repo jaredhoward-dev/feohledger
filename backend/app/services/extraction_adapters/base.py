@@ -41,6 +41,8 @@ INVOICE_REASON_EMPTY_FILE = "empty_file"
 INVOICE_REASON_FILE_MISSING = "file_missing"
 INVOICE_REASON_FILE_TOO_LARGE = "file_too_large"
 INVOICE_REASON_UNREADABLE_FILE = "unreadable_file"
+# A credit note, or an e-invoice whose type we cannot place: not to be keyed as a bill.
+INVOICE_REASON_NOT_AN_INVOICE = "not_an_invoice"
 INVOICE_REASON_AI_UNAVAILABLE = "ai_unavailable"
 INVOICE_REASON_TIMED_OUT = "timed_out"
 INVOICE_REASON_AI_UNUSABLE_ANSWER = "ai_unusable_answer"
@@ -54,6 +56,7 @@ INVOICE_FAILURE_REASONS: frozenset[str] = frozenset(
         INVOICE_REASON_FILE_MISSING,
         INVOICE_REASON_FILE_TOO_LARGE,
         INVOICE_REASON_UNREADABLE_FILE,
+        INVOICE_REASON_NOT_AN_INVOICE,
         INVOICE_REASON_AI_UNAVAILABLE,
         INVOICE_REASON_TIMED_OUT,
         INVOICE_REASON_AI_UNUSABLE_ANSWER,

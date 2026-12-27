@@ -724,6 +724,7 @@ row's `details` carries two things:
 | `file_missing` | The uploaded file could not be found. Upload the invoice again. | object storage `NoSuchKey` |
 | `file_too_large` | The file is too large for the AI to read. … | HTTP 413; Textract `DocumentTooLargeException` |
 | `unreadable_file` | The file could not be read as an invoice. … | a PDF with no pages to read; a malformed e-invoice; Textract `BadDocument` / `UnsupportedDocument` |
+| `not_an_invoice` | The file is a credit note or another document that is not an invoice. Do not enter it as a bill … | a structured e-invoice of a credit-note type, or of a type on neither published list |
 | `ai_unavailable` | The AI service could not be reached. … | connection errors; HTTP 429 / 5xx; Textract throttling |
 | `timed_out` | Reading the file took too long and was stopped. … | a timeout (SDK, HTTP 408 / 504, the read budget); the reaper |
 | `ai_unusable_answer` | The AI could not give a usable reading of this file. … | a refusal, a `max_tokens` cut-off, an answer that breaks the schema or is not JSON |

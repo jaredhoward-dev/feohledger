@@ -64,18 +64,18 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.e_invoice.codelists import (
-    ISO_3166_ALPHA2,
     ZERO_RATE_VAT_CATEGORIES,
     is_valid_country,
     is_valid_currency,
-    is_valid_document_type,
     is_valid_eas_scheme,
+    is_valid_invoice_type,
     is_valid_payment_means,
     is_valid_unit_code,
     is_valid_vat_category,
     vat_category_rule,
 )
 from app.services.e_invoice.model import EInvoiceDocument, EInvoiceParty
+from app.services.e_invoice.official_code_lists import EN16931_COUNTRY_CODES
 from app.services.e_invoice.validate import EInvoiceValidationError, FieldError
 
 _CENTS = Decimal("0.01")
@@ -147,7 +147,10 @@ def _party_code_list_errors(prefix: str, party: EInvoiceParty) -> list[FieldErro
     # prefix (a US EIN, an AU ABN) genuinely cannot claim the profile.
     if party.tax_id:
         prefix_letters = party.tax_id.strip().upper().replace(" ", "")[:2]
-        if prefix_letters not in ISO_3166_ALPHA2 and prefix_letters not in _VAT_PREFIX_EXCEPTIONS:
+        if (
+            prefix_letters not in EN16931_COUNTRY_CODES
+            and prefix_letters not in _VAT_PREFIX_EXCEPTIONS
+        ):
             errors.append(
                 _err(
                     f"{prefix}.tax_id",
@@ -175,12 +178,12 @@ def code_list_errors(doc: EInvoiceDocument) -> list[FieldError]:
                 "Document currency must be a member of ISO 4217 (alphabetic)",
             )
         )
-    if not is_valid_document_type(doc.invoice_type_code):
+    if not is_valid_invoice_type(doc.invoice_type_code):
         errors.append(
             _err(
                 "invoice_type_code",
                 "BR-CL-01",
-                "Invoice type code must be a member of UNTDID 1001",
+                "Invoice type code must be an invoice type of UNTDID 1001",
             )
         )
     if not is_valid_payment_means(doc.payment_means_code):

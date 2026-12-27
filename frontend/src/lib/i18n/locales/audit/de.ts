@@ -474,6 +474,7 @@ export const messages = {
 	'audit.extractionReason.fileMissing': "Die hochgeladene Datei wurde nicht gefunden. Laden Sie die Rechnung erneut hoch.",
 	'audit.extractionReason.fileTooLarge': "Die Datei ist zu groß für die KI. Laden Sie eine kleinere Datei oder weniger Seiten hoch.",
 	'audit.extractionReason.unreadableFile': "Die Datei konnte nicht als Rechnung gelesen werden. Prüfen Sie, ob sie sich öffnen lässt, oder geben Sie die Angaben manuell ein.",
+	'audit.extractionReason.notAnInvoice': "Die Datei ist eine Gutschrift oder ein anderes Dokument, das keine Rechnung ist. Erfassen Sie sie nicht als Rechnung, sondern eine Gutschrift unter „Gutschriften“.",
 	'audit.extractionReason.aiUnavailable': "Der KI-Dienst war nicht erreichbar. Versuchen Sie es in einigen Minuten erneut.",
 	'audit.extractionReason.timedOut': "Das Lesen der Datei dauerte zu lange und wurde abgebrochen. Versuchen Sie es in einigen Minuten erneut.",
 	'audit.extractionReason.aiUnusableAnswer': "Die KI konnte diese Datei nicht verwertbar lesen. Versuchen Sie es erneut, oder geben Sie die Angaben manuell ein.",
