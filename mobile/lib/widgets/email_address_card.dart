@@ -3,9 +3,8 @@ import 'package:flutter/services.dart';
 
 import 'package:feohledger_mobile/l10n/email_change_messages.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
-import 'package:feohledger_mobile/models/email_change.dart';
+import 'package:feohledger_mobile/models/account_step_up.dart';
 import 'package:feohledger_mobile/stores/account_email_store.dart';
-import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/widgets/step_up_dialog.dart';
 
@@ -147,11 +146,9 @@ class _EmailAddressCardState extends State<EmailAddressCard> {
   }
 }
 
-/// The ask: the new address and the account step-up (the password, plus an
-/// authenticator code when the account has a second factor). Which proof
-/// fields show is read off the account first and then off the server, whose
-/// `403 account_step_up_required` names exactly the ones it wants. Stays open
-/// on every refusal so it can be corrected; closes once the link is sent.
+/// The ask: the new address, above the account step-up
+/// ([StepUpDialog.account], which owns the proofs and every refusal but one
+/// of the typed address).
 class _ChangeAddressDialog extends StatefulWidget {
   const _ChangeAddressDialog();
 
@@ -161,90 +158,48 @@ class _ChangeAddressDialog extends StatefulWidget {
 
 class _ChangeAddressDialogState extends State<_ChangeAddressDialog> {
   final _address = TextEditingController();
-  final _password = TextEditingController();
-  final _code = TextEditingController();
   final _addressFocus = FocusNode();
-
-  late List<AccountProof> _needs;
   String? _addressError;
-  String? _error;
-  bool _working = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final user = AuthStore.instance.user;
-    _needs = initialAccountProofs(
-      passwordUsable: user?.passwordUsable ?? true,
-      mfaEnabled: user?.mfaEnabled ?? false,
-    );
-  }
 
   @override
   void dispose() {
     _address.dispose();
-    _password.dispose();
-    _code.dispose();
     _addressFocus.dispose();
     super.dispose();
   }
 
-  bool get _wantsPassword => _needs.contains(AccountProof.password);
-  bool get _wantsCode => _needs.contains(AccountProof.secondFactor);
-
-  bool get _ready =>
-      _address.text.trim().isNotEmpty &&
-      (!_wantsPassword || _password.text.isNotEmpty) &&
-      (!_wantsCode || isCompleteStepUpCode(_code.text.trim()));
-
-  Future<void> _send() async {
-    if (_working || !_ready) return;
-    setState(() {
-      _working = true;
-      _error = null;
-      _addressError = null;
-    });
+  Future<StepUpRefusal?> _send(StepUpProof proof) async {
+    setState(() => _addressError = null);
     final refusal = await AccountEmailStore.instance.ask(
       _address.text.trim(),
-      password: _wantsPassword ? _password.text : null,
-      code: _wantsCode ? _code.text.trim() : null,
+      password: proof.password,
+      code: proof.code,
     );
-    if (!mounted) return;
-    if (refusal == null) {
-      Navigator.pop(context);
-      return;
-    }
-    final l = AppLocalizations.of(context);
+    if (refusal == null || !mounted) return null;
     final message =
-        emailChangeRefusalMessage(l, refusal.detail) ?? refusal.message;
-    final onAddress = isAddressRefusal(refusal.detail);
-    final asked = accountProofsFromRefusal(refusal.detail);
-    setState(() {
-      _working = false;
-      _needs = asked ?? _needs;
-      // A code is single-use on the server: a refused one is stale.
-      _code.clear();
-      if (onAddress) {
-        _addressError = message;
-      } else if (asked == null) {
-        _error = message;
-      }
-      // Otherwise the server named the proofs it wants: the fields and the
-      // hint above them now say so, and repeating it as an error adds nothing.
-    });
-    // Refused before the proof is read, so what was typed there stands.
-    if (onAddress) _addressFocus.requestFocus();
+        emailChangeRefusalMessage(
+          AppLocalizations.of(context),
+          refusal.detail,
+        ) ??
+        refusal.message;
+    if (isAddressRefusal(refusal.detail)) {
+      setState(() => _addressError = message);
+      return StepUpRefusal.onField(_addressFocus);
+    }
+    return StepUpRefusal(detail: refusal.detail, message: message);
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final error = _error;
-    return AlertDialog(
-      // The fields plus the keyboard can outgrow a small screen.
-      scrollable: true,
-      title: Text(l.accountEmailDialogTitle),
-      content: Column(
+    return StepUpDialog.account(
+      title: l.accountEmailDialogTitle,
+      confirmLabel: l.accountEmailSend,
+      busyLabel: l.accountEmailSending,
+      actionReady: _address.text.trim().isNotEmpty,
+      autofocusProof: false,
+      submit: _send,
+      action: (context, working) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -255,7 +210,7 @@ class _ChangeAddressDialogState extends State<_ChangeAddressDialog> {
             controller: _address,
             focusNode: _addressFocus,
             autofocus: true,
-            enabled: !_working,
+            enabled: !working,
             keyboardType: TextInputType.emailAddress,
             autocorrect: false,
             autofillHints: const [AutofillHints.email],
@@ -269,68 +224,8 @@ class _ChangeAddressDialogState extends State<_ChangeAddressDialog> {
             ),
             onChanged: (_) => setState(() => _addressError = null),
           ),
-          const SizedBox(height: 16),
-          Text(accountStepUpHint(l, _needs)),
-          if (_wantsPassword) ...[
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('email-address-password'),
-              controller: _password,
-              enabled: !_working,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              autofillHints: const [AutofillHints.password],
-              decoration: InputDecoration(
-                labelText: l.loginPassword,
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-          ],
-          if (_wantsCode) ...[
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('email-address-code'),
-              controller: _code,
-              enabled: !_working,
-              keyboardType: TextInputType.number,
-              autocorrect: false,
-              autofillHints: const [AutofillHints.oneTimeCode],
-              maxLength: 8,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(
-                labelText: l.stepUpCodeLabel,
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _send(),
-            ),
-          ],
-          if (error != null) ...[
-            const SizedBox(height: 12),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error,
-                key: const Key('email-address-error'),
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          ],
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _working ? null : () => Navigator.pop(context),
-          child: Text(l.commonCancel),
-        ),
-        FilledButton(
-          key: const Key('email-address-send'),
-          onPressed: _working || !_ready ? null : _send,
-          child: Text(_working ? l.accountEmailSending : l.accountEmailSend),
-        ),
-      ],
     );
   }
 }

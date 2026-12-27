@@ -6532,27 +6532,27 @@ class AppLocalizationsPt extends AppLocalizations {
       'Não foi possível alterar seu endereço agora, então nada mudou. Tente novamente.';
 
   @override
-  String get accountEmailStepUpPassword =>
+  String get accountStepUpPassword =>
       'Para confirmar que é você, digite sua senha.';
 
   @override
-  String get accountEmailStepUpBoth =>
-      'Para confirmar que é você, digite sua senha e um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+  String get accountStepUpBoth =>
+      'Para confirmar que é você, digite sua senha e um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, faça isso no aplicativo web.';
 
   @override
-  String get accountEmailStepUpCode =>
-      'Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+  String get accountStepUpCode =>
+      'Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, faça isso no aplicativo web.';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'Essa senha ou esse código não foi aceito. Confira e tente novamente.';
 
   @override
-  String get accountEmailRateLimited =>
+  String get accountStepUpRateLimited =>
       'Muitas tentativas. Aguarde um pouco e tente novamente.';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,
@@ -13087,27 +13087,27 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'Não foi possível alterar seu endereço agora, então nada mudou. Tente novamente.';
 
   @override
-  String get accountEmailStepUpPassword =>
+  String get accountStepUpPassword =>
       'Para confirmar que é você, digite sua senha.';
 
   @override
-  String get accountEmailStepUpBoth =>
-      'Para confirmar que é você, digite sua senha e um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+  String get accountStepUpBoth =>
+      'Para confirmar que é você, digite sua senha e um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, faça isso no aplicativo web.';
 
   @override
-  String get accountEmailStepUpCode =>
-      'Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, altere seu endereço no aplicativo web.';
+  String get accountStepUpCode =>
+      'Para confirmar que é você, digite um código atual do seu aplicativo autenticador. Se o seu único segundo fator for uma chave de acesso, faça isso no aplicativo web.';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'Essa senha ou esse código não foi aceito. Confira e tente novamente.';
 
   @override
-  String get accountEmailRateLimited =>
+  String get accountStepUpRateLimited =>
       'Muitas tentativas. Aguarde um pouco e tente novamente.';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,

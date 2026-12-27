@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:feohledger_mobile/l10n/email_change_messages.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations_de.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations_en.dart';
-import 'package:feohledger_mobile/models/email_change.dart';
+import 'package:feohledger_mobile/models/account_step_up.dart';
 
 void main() {
   final en = AppLocalizationsEn();
@@ -67,15 +67,15 @@ void main() {
     };
     expect(
       emailChangeRefusalMessage(en, needs(['password'])),
-      en.accountEmailStepUpPassword,
+      en.accountStepUpPassword,
     );
     expect(
       emailChangeRefusalMessage(en, needs(['password', 'second_factor'])),
-      en.accountEmailStepUpBoth,
+      en.accountStepUpBoth,
     );
     expect(
       emailChangeRefusalMessage(de, needs(['second_factor'])),
-      de.accountEmailStepUpCode,
+      de.accountStepUpCode,
     );
     expect(emailChangeRefusalMessage(en, needs(['retina'])), isNull);
   });
@@ -88,7 +88,7 @@ void main() {
     ]) {
       expect(
         emailChangeRefusalMessage(de, refusal(code)),
-        de.accountEmailStepUpFailed,
+        de.accountStepUpFailed,
       );
     }
   });
@@ -101,8 +101,8 @@ void main() {
     expect(wait(1), contains('1 minute '));
     expect(wait(61), contains('2 minutes'));
     expect(wait(3600), contains('60 minutes'));
-    expect(wait(null), en.accountEmailRateLimited);
-    expect(wait('soon'), en.accountEmailRateLimited);
+    expect(wait(null), en.accountStepUpRateLimited);
+    expect(wait('soon'), en.accountStepUpRateLimited);
   });
 
   test('an unknown code or a bare detail is left to the caller', () {

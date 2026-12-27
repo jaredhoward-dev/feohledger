@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
-import 'package:feohledger_mobile/models/email_change.dart';
+import 'package:feohledger_mobile/models/account_step_up.dart';
 import 'package:feohledger_mobile/stores/account_email_store.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response(

@@ -46,36 +46,3 @@ class EmailChangeStatus {
     );
   }
 }
-
-/// One proof of the ACCOUNT step-up (`api/auth.require_account_step_up`): the
-/// account's password, plus its second factor when it has one.
-enum AccountProof { password, secondFactor }
-
-const kAccountStepUpRequired = 'account_step_up_required';
-
-/// What to ask for before the server has said, read off `/api/auth/me`: the
-/// password when the account has one that signs in here, and a code when it
-/// has an authenticator app or no usable password. A passkey-only second
-/// factor is not on `/me`; the server's `needs` adds it on the first try.
-List<AccountProof> initialAccountProofs({
-  required bool passwordUsable,
-  required bool mfaEnabled,
-}) => [
-  if (passwordUsable) AccountProof.password,
-  if (mfaEnabled || !passwordUsable) AccountProof.secondFactor,
-];
-
-/// The proofs a `403 account_step_up_required` lists in `needs`, or null for
-/// any other refusal or one naming no proof this build knows.
-List<AccountProof>? accountProofsFromRefusal(Object? detail) {
-  if (detail is! Map || detail['code'] != kAccountStepUpRequired) return null;
-  Object? needs = detail['needs'];
-  final params = detail['params'];
-  if (needs is! List && params is Map) needs = params['needs'];
-  if (needs is! List) return null;
-  final out = <AccountProof>[
-    if (needs.contains('password')) AccountProof.password,
-    if (needs.contains('second_factor')) AccountProof.secondFactor,
-  ];
-  return out.isEmpty ? null : out;
-}

@@ -1,6 +1,7 @@
 // Settings → Email address (`lib/widgets/email_address_card.dart`): the
 // person changing their own account's address over
 // `/api/auth/account/email` (backend decisions §952; decisions §974).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -21,10 +22,18 @@ http.Response _json(Object body, [int status = 200]) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
-http.Response _refused(int status, String code, [Map<String, dynamic>? extra]) =>
-    _json({
-      'detail': {'code': code, 'message': 'server english', 'params': {}, ...?extra},
-    }, status);
+http.Response _refused(
+  int status,
+  String code, [
+  Map<String, dynamic>? extra,
+]) => _json({
+  'detail': {
+    'code': code,
+    'message': 'server english',
+    'params': {},
+    ...?extra,
+  },
+}, status);
 
 const _pending = {
   'new_email': 'new@acme.com',
@@ -42,7 +51,7 @@ void main() {
   const status = Key('email-address-status');
   const open = Key('email-address-open');
   const cancel = Key('email-address-cancel');
-  const send = Key('email-address-send');
+  const send = Key('step-up-confirm');
 
   setUp(() {
     AccountEmailStore.instance.reset();
@@ -70,7 +79,10 @@ void main() {
 
     expect(find.text(en.accountEmailHeading), findsOneWidget);
     expect(statusText(tester), en.accountEmailHint);
-    expect(find.widgetWithText(OutlinedButton, 'Change address'), findsOneWidget);
+    expect(
+      find.widgetWithText(OutlinedButton, 'Change address'),
+      findsOneWidget,
+    );
     expect(find.byKey(cancel), findsNothing);
   });
 
@@ -103,7 +115,9 @@ void main() {
     expect(find.byKey(cancel), findsNothing);
   });
 
-  testWidgets('a refused cancel says so and leaves the request', (tester) async {
+  testWidgets('a refused cancel says so and leaves the request', (
+    tester,
+  ) async {
     serve((req) async {
       if (req.method == 'DELETE') return http.Response('boom', 500);
       return _json({'can_change': true, 'pending': _pending});
@@ -182,8 +196,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(en.accountEmailDialogBody), findsOneWidget);
-      expect(find.text(en.accountEmailStepUpPassword), findsOneWidget);
-      expect(find.byKey(const Key('email-address-code')), findsNothing);
+      expect(find.text(en.accountStepUpPassword), findsOneWidget);
+      expect(find.byKey(const Key('step-up-code')), findsNothing);
       // Nothing to send until the address and the password are typed.
       expect(sendButton(tester).onPressed, isNull);
 
@@ -191,24 +205,18 @@ void main() {
         find.byKey(const Key('email-address-new')),
         ' new@acme.com ',
       );
-      await tester.enterText(
-        find.byKey(const Key('email-address-password')),
-        'pw',
-      );
+      await tester.enterText(find.byKey(const Key('step-up-password')), 'pw');
       await tester.pump();
       await tester.tap(find.byKey(send));
       await tester.pumpAndSettle();
 
       // The server named both proofs: the code field appears, with why.
-      expect(find.byKey(const Key('email-address-code')), findsOneWidget);
-      expect(find.text(en.accountEmailStepUpBoth), findsOneWidget);
-      expect(find.byKey(const Key('email-address-error')), findsNothing);
+      expect(find.byKey(const Key('step-up-code')), findsOneWidget);
+      expect(find.text(en.accountStepUpBoth), findsOneWidget);
+      expect(find.byKey(const Key('step-up-error')), findsNothing);
       expect(sendButton(tester).onPressed, isNull);
 
-      await tester.enterText(
-        find.byKey(const Key('email-address-code')),
-        '123456',
-      );
+      await tester.enterText(find.byKey(const Key('step-up-code')), '123456');
       await tester.pump();
       await tester.tap(find.byKey(send));
       await tester.pumpAndSettle();
@@ -244,10 +252,7 @@ void main() {
       find.byKey(const Key('email-address-new')),
       'new@acme.com',
     );
-    await tester.enterText(
-      find.byKey(const Key('email-address-password')),
-      'pw',
-    );
+    await tester.enterText(find.byKey(const Key('step-up-password')), 'pw');
     await tester.pump();
     await tester.tap(find.byKey(send));
     await tester.pumpAndSettle();
@@ -260,9 +265,45 @@ void main() {
       find.byKey(const Key('email-address-new')),
     );
     expect(field.decoration!.errorText, en.accountEmailSameAddress);
-    expect(find.byKey(const Key('email-address-error')), findsNothing);
-    // What was typed for the proof stands.
+    expect(find.byKey(const Key('step-up-error')), findsNothing);
+    // Focus goes back to it, and the password was not judged, so it stands.
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('step-up-password')))
+          .controller!
+          .text,
+      'pw',
+    );
     expect(find.byKey(send), findsOneWidget);
+  });
+
+  testWidgets('focus goes back to a refused address once the field is enabled '
+      'again', (tester) async {
+    final answer = Completer<http.Response>();
+    serve((req) async {
+      if (req.method == 'GET') {
+        return _json({'can_change': true, 'pending': null});
+      }
+      return answer.future;
+    });
+    await tester.pumpWidget(_host());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(open));
+    await tester.pumpAndSettle();
+    final address = find.byKey(const Key('email-address-new'));
+    await tester.enterText(address, 'new@acme.com');
+    await tester.enterText(find.byKey(const Key('step-up-password')), 'pw');
+    await tester.pump();
+    await tester.tap(find.byKey(send));
+    // A frame with the request out: the fields are disabled, as on a phone.
+    await tester.pump();
+    expect(tester.widget<TextField>(address).enabled, isFalse);
+
+    answer.complete(_refused(422, 'email_change_same_address'));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(address).focusNode!.hasFocus, isTrue);
   });
 
   testWidgets('a wrong password is said in the dialog, which stays open', (
@@ -271,8 +312,11 @@ void main() {
     await askAndGet(tester, _refused(400, 'step_up_failed'));
 
     expect(
-      tester.widget<Text>(find.byKey(const Key('email-address-error'))).data,
-      en.accountEmailStepUpFailed,
+      tester
+          .widget<TextField>(find.byKey(const Key('step-up-password')))
+          .decoration!
+          .errorText,
+      en.accountStepUpFailed,
     );
     expect(find.text('server english'), findsNothing);
   });
@@ -283,7 +327,7 @@ void main() {
     await askAndGet(tester, _refused(409, 'email_change_ownership_open'));
 
     expect(
-      tester.widget<Text>(find.byKey(const Key('email-address-error'))).data,
+      tester.widget<Text>(find.byKey(const Key('step-up-error'))).data,
       en.accountEmailOwnershipOpen,
     );
     await tester.tap(find.text(en.commonCancel));
@@ -299,7 +343,7 @@ void main() {
     await askAndGet(tester, http.Response('boom', 500));
 
     final said = tester
-        .widget<Text>(find.byKey(const Key('email-address-error')))
+        .widget<Text>(find.byKey(const Key('step-up-error')))
         .data!;
     expect(said, isNot(contains('ApiException')));
     expect(said, isNotEmpty);

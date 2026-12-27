@@ -6198,25 +6198,25 @@ class AppLocalizationsJa extends AppLocalizations {
   String get accountEmailUnavailable => '現在アドレスを変更できず、何も変更されていません。もう一度お試しください。';
 
   @override
-  String get accountEmailStepUpPassword => '本人確認のため、パスワードを入力してください。';
+  String get accountStepUpPassword => '本人確認のため、パスワードを入力してください。';
 
   @override
-  String get accountEmailStepUpBoth =>
-      '本人確認のため、パスワードと認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリでアドレスを変更してください。';
+  String get accountStepUpBoth =>
+      '本人確認のため、パスワードと認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリで行ってください。';
 
   @override
-  String get accountEmailStepUpCode =>
-      '本人確認のため、認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリでアドレスを変更してください。';
+  String get accountStepUpCode =>
+      '本人確認のため、認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリで行ってください。';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'そのパスワードまたはコードは受け付けられませんでした。確認してもう一度お試しください。';
 
   @override
-  String get accountEmailRateLimited => '試行回数が多すぎます。しばらく待ってから、もう一度お試しください。';
+  String get accountStepUpRateLimited => '試行回数が多すぎます。しばらく待ってから、もう一度お試しください。';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,

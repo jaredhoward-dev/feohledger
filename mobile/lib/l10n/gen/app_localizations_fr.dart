@@ -6552,27 +6552,27 @@ class AppLocalizationsFr extends AppLocalizations {
       'Votre adresse n’a pas pu être changée pour le moment ; rien n’a été modifié. Réessayez.';
 
   @override
-  String get accountEmailStepUpPassword =>
+  String get accountStepUpPassword =>
       'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe.';
 
   @override
-  String get accountEmailStepUpBoth =>
-      'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe et un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, changez votre adresse dans l’application web.';
+  String get accountStepUpBoth =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe et un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, faites-le dans l’application web.';
 
   @override
-  String get accountEmailStepUpCode =>
-      'Pour confirmer qu’il s’agit bien de vous, saisissez un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, changez votre adresse dans l’application web.';
+  String get accountStepUpCode =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, faites-le dans l’application web.';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'Ce mot de passe ou ce code n’a pas été accepté. Vérifiez-le et réessayez.';
 
   @override
-  String get accountEmailRateLimited =>
+  String get accountStepUpRateLimited =>
       'Trop de tentatives. Patientez un moment avant de réessayer.';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,
