@@ -29,6 +29,7 @@
 		by_source: { vendor_prior: number; ai: number };
 		skipped: {
 			immutable_status: number;
+			still_extracting: number;
 			no_vendor: number;
 			no_change: number;
 			no_prior_no_ai: number;
@@ -163,6 +164,10 @@
 					<dd>{preview.skipped.no_change}</dd>
 					<dt>{m('invoices.bulkRecode.summary.skippedImmutable')}</dt>
 					<dd>{preview.skipped.immutable_status}</dd>
+					{#if preview.skipped.still_extracting > 0}
+						<dt>{m('invoices.bulkRecode.summary.skippedReading')}</dt>
+						<dd data-testid="recode-skipped-reading">{preview.skipped.still_extracting}</dd>
+					{/if}
 					<dt>{m('invoices.bulkRecode.summary.skippedNoPrior')}</dt>
 					<dd>{preview.skipped.no_prior_no_ai}</dd>
 				</dl>

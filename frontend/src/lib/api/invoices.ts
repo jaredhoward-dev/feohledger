@@ -34,7 +34,8 @@ export type InvoiceActionVerdicts = {
 	manage_file: ActionRefusal;
 	/** `PATCH` carrying a financial field (amount, payee, …) and
 	 *  `PUT /line-items` — `api/invoice_entry.edit_financials_refusal`: the
-	 *  entry roles, the entry window, and the financial lock (from `approved`
+	 *  entry roles, the entry window, no AI read under way ({@link
+	 *  INVOICE_STILL_EXTRACTING}), and the financial lock (from `approved`
 	 *  on, and at a failed ERP push after approval — decisions §370). The
 	 *  modal edits and sends the financial fields only while this is `null`. */
 	edit_financials: ActionRefusal;
@@ -94,6 +95,9 @@ export const INVOICE_DOCUMENT_LOCKED = 'invoice_document_locked';
  *  `PUT /line-items` on an approved invoice, or on one whose ERP push failed
  *  after approval (`models/invoice_status.financially_locked`, decisions §370). */
 export const INVOICE_FINANCIALLY_LOCKED = 'invoice_financially_locked';
+/** `invoice_still_extracting` — `PATCH` or `PUT /line-items` on an invoice an
+ *  AI read is under way for: the read would replace the edit (decisions §996). */
+export const INVOICE_STILL_EXTRACTING = 'invoice_still_extracting';
 /** `invoice_not_recallable` — `/recall-approval` on an invoice holding no
  *  approval to take back. Hidden, like {@link INVOICE_NOT_COMPLETABLE}. */
 export const INVOICE_NOT_RECALLABLE = 'invoice_not_recallable';

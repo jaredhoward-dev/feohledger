@@ -597,6 +597,7 @@ export const messages = {
 	'invoices.bulkRecode.summary.aiHint': '(seriam reextraídas ao aplicar)',
 	'invoices.bulkRecode.summary.skippedNoChange': 'Ignoradas (já codificadas)',
 	'invoices.bulkRecode.summary.skippedImmutable': 'Ignoradas (status imutável)',
+	'invoices.bulkRecode.summary.skippedReading': 'Ignoradas (ainda em leitura)',
 	'invoices.bulkRecode.summary.skippedNoPrior': 'Ignoradas (sem conta aprendida)',
 	'invoices.bulkRecode.changes': 'Alterações ({n})',
 	'invoices.bulkRecode.col.invoice': 'Fatura',
