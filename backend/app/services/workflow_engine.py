@@ -1284,13 +1284,26 @@ async def record_hand_keying(
     floor approve it for them. That is keyed on the bill, so the bulk move to
     draft, a second keyer and a line-only keyer all land here alike.
 
+    An edit the doors accept on a `pending` invoice is the same act: they refuse
+    one while a read is under way (`api/invoice_entry.refuse_edit_under_a_read`,
+    §996), so no read is coming and the editor is keying the document. It is
+    stamped at once, because the reaper later moves the bill to `failed` and a
+    bulk move to draft names nobody.
+
     Not stamped once it leaves draft: a manage-role edit at review is
     approve-with-corrections, as on any invoice (`api/invoice_entry.
     stamp_entry_editor`), and `/complete`'s floor never approves a bill keyed
     by hand in any case.
     """
     taken_over = await take_over_failed_read(db, invoice, actor_id=actor_id, via=via)
-    if actor_id is None or invoice.status is not InvoiceStatus.new:
+    if actor_id is None:
+        return
+    if invoice.status is InvoiceStatus.pending:
+        from app.services.approval_chain import add_implicated_actor
+
+        add_implicated_actor(invoice, actor_id)
+        return
+    if invoice.status is not InvoiceStatus.new:
         return
     # `taken_over` itself, not only the marker: with no active workflow there is
     # no instance to carry one, and the keyer is a preparer all the same.

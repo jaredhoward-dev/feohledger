@@ -25,6 +25,7 @@ from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
 from app.models.vendor import Vendor
 from app.models.vendor_priors import VendorExtractionPrior
 from app.services import extraction_dispatch, extraction_jobs
+from app.services.approval_chain import violates_segregation
 from app.services.extraction_adapters.base import ExtractedField, ExtractionResult
 
 pytestmark = pytest.mark.asyncio
@@ -284,6 +285,24 @@ async def test_a_pending_invoice_no_read_is_recorded_for_can_be_edited(realdb):
     assert await _edit_verdict(realdb, invoice_id) is None
     assert (await _patch(realdb, invoice_id, vendor="Hand Vendor")).status_code == 200
     assert (await _put_lines(realdb, invoice_id)).status_code == 200
+
+
+@pytest.mark.parametrize("door", ["edit", "line_items"])
+async def test_whoever_keys_a_stuck_invoice_is_one_of_its_preparers(realdb, door):
+    """They typed the figures, so they may not approve them (decisions §697), even
+    after the reaper fails the read and a bulk move takes the bill to draft."""
+    invoice_id = await _pending(realdb, queue=False)
+    assert not (await _invoice(realdb, invoice_id)).segregation_actor_ids
+    resp = (
+        await _patch(realdb, invoice_id, vendor="Hand Vendor", amount="77.00")
+        if door == "edit"
+        else await _put_lines(realdb, invoice_id)
+    )
+    assert resp.status_code == 200, resp.text
+    row = await _invoice(realdb, invoice_id)
+    assert row.uploaded_by_id is None
+    keyer = uuid.UUID(str(realdb.info("a").users["ap_manager"]))
+    assert violates_segregation(row, keyer, {})
 
 
 async def test_in_lambda_mode_the_read_has_the_reapers_limit(realdb, monkeypatch):
