@@ -4,6 +4,7 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { roleLabelKey } from '#lib/types/admin.ts';
@@ -186,7 +187,7 @@
 			{#each systemRoles as role (role.id)}
 				<tr>
 					<td>
-						<span class="role-badge system">{roleLabel(role.name)}</span>
+						<BadgeRow><span class="role-badge system">{roleLabel(role.name)}</span></BadgeRow>
 					</td>
 					<td class="muted-cell">{role.description ?? '—'}</td>
 				</tr>
@@ -221,16 +222,16 @@
 			{#each customRoles as role (role.id)}
 				<tr>
 					<td>
-						<span class="role-badge">{roleLabel(role.name)}</span>
+						<BadgeRow><span class="role-badge">{roleLabel(role.name)}</span></BadgeRow>
 					</td>
 					<td class="muted-cell">{role.description ?? '—'}</td>
 					<td>
 						{#if permLabels(role).length}
-							<div class="perm-chips">
+							<BadgeRow>
 								{#each permLabels(role) as label (label)}
 									<span class="perm-chip">{label}</span>
 								{/each}
-							</div>
+							</BadgeRow>
 						{:else}
 							<span class="muted-cell">{m('admin.roles.noPermissions')}</span>
 						{/if}
@@ -423,12 +424,6 @@
 	.role-badge.system {
 		background: var(--muted-tint);
 		color: var(--muted-on-tint);
-	}
-
-	.perm-chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
 	}
 
 	/* Not `<Badge>`: a permission TAG nested under a role, several to a cell.

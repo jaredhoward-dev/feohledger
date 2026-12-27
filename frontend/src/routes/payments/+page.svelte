@@ -31,6 +31,7 @@
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import DueDate from '#lib/components/ui/DueDate.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import FilterChips from '#lib/components/ui/FilterChips.svelte';
@@ -2680,37 +2681,39 @@
 						</td>
 						<td class="muted">{item.payment_terms ?? '—'}</td>
 						<td>
-							<StatusBadge status={item.status as import('#lib/types/invoice.ts').InvoiceStatus} />
-							{#if isBlocked(item)}
-								<span class="blocked-chip" data-testid="queue-blocked-chip">
-									{blockedReason(item)}
-								</span>
-								{#if item.blocking_exception}
-									<!-- Name the exception and lead to it: the banner
-									     alone told the operator to clear "the exception"
-									     without saying which, or where. -->
-									<a
-										class="blocked-link"
-										href="/exceptions?id={item.blocking_exception.id}"
-										data-testid="queue-blocked-exception-link"
-										aria-label={m('payments.queue.openExceptionAria', {
-											invoice: item.invoice_number
-										})}
-									>
-										{m('payments.queue.openException')}
-									</a>
-									{#if clearRefusalText(item)}
-										<span class="blocked-note" data-testid="queue-blocked-clear-refusal">
-											{clearRefusalText(item)}
-										</span>
+							<BadgeRow>
+								<StatusBadge status={item.status as import('#lib/types/invoice.ts').InvoiceStatus} />
+								{#if isBlocked(item)}
+									<span class="blocked-chip" data-testid="queue-blocked-chip">
+										{blockedReason(item)}
+									</span>
+									{#if item.blocking_exception}
+										<!-- Name the exception and lead to it: the banner
+										     alone told the operator to clear "the exception"
+										     without saying which, or where. -->
+										<a
+											class="blocked-link"
+											href="/exceptions?id={item.blocking_exception.id}"
+											data-testid="queue-blocked-exception-link"
+											aria-label={m('payments.queue.openExceptionAria', {
+												invoice: item.invoice_number
+											})}
+										>
+											{m('payments.queue.openException')}
+										</a>
 									{/if}
+								{:else if requiredMethod(item)}
+									<!-- Not blocked — payable, but only on one rail. Its own chip,
+									     because reusing the blocked one would read as "can't be
+									     paid" for a row whose checkbox works. -->
+									<span class="pinned-chip" data-testid="queue-pinned-chip">
+										{blockedReason(item)}
+									</span>
 								{/if}
-							{:else if requiredMethod(item)}
-								<!-- Not blocked — payable, but only on one rail. Its own chip,
-								     because reusing the blocked one would read as "can't be
-								     paid" for a row whose checkbox works. -->
-								<span class="pinned-chip" data-testid="queue-pinned-chip">
-									{blockedReason(item)}
+							</BadgeRow>
+							{#if isBlocked(item) && item.blocking_exception && clearRefusalText(item)}
+								<span class="blocked-note" data-testid="queue-blocked-clear-refusal">
+									{clearRefusalText(item)}
 								</span>
 							{/if}
 						</td>
@@ -3029,12 +3032,12 @@
 							</RowLink>
 						</td>
 						<td>
-							<div class="run-badges">
+							<BadgeRow>
 								<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
 								{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
 									<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
 								{/if}
-							</div>
+							</BadgeRow>
 							{#if runRecordedLabel(run)}
 								<span
 									class="settled-line"
@@ -3691,14 +3694,6 @@
 		color: var(--text-muted);
 	}
 
-	/* A draft that needs a CFO carries two badges, wider together than the
-	   fixed Status column in Spanish: they wrap, the column never grows. */
-	.run-badges {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
-
 	/* Why a payment failed or is held: a coded, localised line under its
 	   status badge — the same muted sub-line shape as `.settled-line`. */
 	.failure-reason {
@@ -3987,7 +3982,6 @@
 	   viewport (SC 1.4.10). It already spells the recipe with the tokens. */
 	.blocked-chip {
 		display: inline-block;
-		margin-left: 6px;
 		padding: 2px 8px;
 		border-radius: 10px;
 		background: var(--danger-tint);
@@ -4010,7 +4004,6 @@
 	/* The way to the exception behind a blocked chip, and who may clear it. */
 	.blocked-link {
 		display: inline-block;
-		margin-left: 6px;
 		font-size: 0.78rem;
 		color: var(--accent);
 	}
@@ -4029,7 +4022,6 @@
 	   rule, and the same `white-space: normal` for the same 1.4.10 reason. */
 	.pinned-chip {
 		display: inline-block;
-		margin-left: 6px;
 		padding: 2px 8px;
 		border-radius: 10px;
 		background: var(--accent-tint);

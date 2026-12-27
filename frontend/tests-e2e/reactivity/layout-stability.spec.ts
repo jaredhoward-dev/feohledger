@@ -679,22 +679,32 @@ test.describe('list pages stay within the layout-shift budget', () => {
  * on the cell: a badge is exactly as wide as its text, or as wide as the
  * longest word it could not break, so only the `<td>` holding it shows the
  * overflow — a badge that wrapped onto a second line is not overflow, and
- * `badgeLines` below is what caps that at two.
+ * `badgeLines` below is what caps that at two. A cell's `BadgeRow` (role
+ * names, screening verdicts, exception types) is read the same way.
+ *
+ * A fixed table also breaks a word inside its pill rather than let it leave
+ * the column, for a reader at a larger text size (decisions §1028). That
+ * would hide a column too narrow at the default size, so it is switched off
+ * while the cells are read: here every word has to fit whole.
  */
 async function overflowingCells(table: Locator): Promise<string[]> {
 	return table.evaluate((t) => {
 		const cells = new Set<Element>();
 		for (const el of t.querySelectorAll('th, td.actions')) cells.add(el);
-		for (const el of t.querySelectorAll('td .badge')) {
+		const pills = [...t.querySelectorAll<HTMLElement>('td .badge, td .badge-row')];
+		for (const el of pills) {
 			const td = el.closest('td');
 			if (td) cells.add(td);
+			el.style.overflowWrap = 'normal';
 		}
-		return [...cells]
+		const over = [...cells]
 			.filter((el) => el.scrollWidth > el.clientWidth)
 			.map(
 				(el) =>
 					`${el.tagName.toLowerCase()}.${[...el.classList].join('.')} "${(el.textContent ?? '').replace(/\s+/g, ' ').trim()}" ${el.scrollWidth}px in ${el.clientWidth}px`
 			);
+		for (const el of pills) el.style.removeProperty('overflow-wrap');
+		return over;
 	});
 }
 
