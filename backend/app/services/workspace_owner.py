@@ -514,14 +514,17 @@ async def handover_invitation_pending(db: AsyncSession, invitation) -> bool:
     so the handover cannot be lost."""
     if not getattr(invitation, "makes_owner", False):
         return False
-    email = (
-        await db.execute(
-            select(Organization.owner_handover_email).where(
-                Organization.id == invitation.organization_id
-            )
-        )
+    return await handover_waits_for(db, invitation.organization_id, invitation.email)
+
+
+async def handover_waits_for(db: AsyncSession, org_id: uuid.UUID, email: str) -> bool:
+    """:func:`handover_pending_for`, read from the database now: a new
+    invitation for this address would replace the owner's and carry
+    ``makes_owner`` with it (``membership_invitations.issue``)."""
+    waiting = (
+        await db.execute(select(Organization.owner_handover_email).where(Organization.id == org_id))
     ).scalar_one_or_none()
-    return bool(email) and normalize_email(email) == normalize_email(invitation.email)
+    return bool(waiting) and normalize_email(waiting) == normalize_email(email)
 
 
 def invitation_protected_detail() -> dict:

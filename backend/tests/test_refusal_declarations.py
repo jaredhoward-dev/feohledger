@@ -201,7 +201,6 @@ BASELINE: dict[str, str] = {
     "POST /api/invoices/{invoice_id}/void-erp-orphan-bill": "?",
     "POST /api/partner/children": "400 409",
     "POST /api/partner/children/provision": "409",
-    "POST /api/partner/children/{child_id}/members": "404 409",
     "POST /api/partner/children/{child_id}/owner": "404 409",
     "POST /api/workflows/{workflow_id}/versions": "404",
     "PUT /api/invoices/{invoice_id}/file": "400 404 409",
