@@ -9032,41 +9032,41 @@ abstract class AppLocalizations {
   /// **'Your address couldn’t be changed just now, so nothing changed. Try again.'**
   String get accountEmailUnavailable;
 
-  /// No description provided for @accountEmailStepUpPassword.
+  /// No description provided for @accountStepUpPassword.
   ///
   /// In en, this message translates to:
   /// **'To confirm it’s you, enter your password.'**
-  String get accountEmailStepUpPassword;
+  String get accountStepUpPassword;
 
   /// The account step-up on the phone: password and authenticator code. Passkeys are web-only.
   ///
   /// In en, this message translates to:
-  /// **'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.'**
-  String get accountEmailStepUpBoth;
+  /// **'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.'**
+  String get accountStepUpBoth;
 
   /// The account step-up on the phone for an account with no usable password: authenticator code only. Passkeys are web-only.
   ///
   /// In en, this message translates to:
-  /// **'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.'**
-  String get accountEmailStepUpCode;
+  /// **'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.'**
+  String get accountStepUpCode;
 
   /// A wrong password or code at the account step-up (`step_up_failed`).
   ///
   /// In en, this message translates to:
   /// **'That password or code wasn’t accepted. Check it and try again.'**
-  String get accountEmailStepUpFailed;
+  String get accountStepUpFailed;
 
-  /// No description provided for @accountEmailRateLimited.
+  /// No description provided for @accountStepUpRateLimited.
   ///
   /// In en, this message translates to:
   /// **'Too many attempts. Wait a while and try again.'**
-  String get accountEmailRateLimited;
+  String get accountStepUpRateLimited;
 
   /// The limiter's 429 (`rate_limited`), its wait rounded up to whole minutes.
   ///
   /// In en, this message translates to:
   /// **'Too many attempts. Wait {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} and try again.'**
-  String accountEmailRateLimitedMinutes(int minutes);
+  String accountStepUpRateLimitedMinutes(int minutes);
 }
 
 class _AppLocalizationsDelegate

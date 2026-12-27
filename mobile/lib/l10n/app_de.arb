@@ -1444,10 +1444,10 @@
   "accountEmailAddressInvalid": "Geben Sie eine gültige E-Mail-Adresse ein.",
   "accountEmailSameAddress": "Das ist bereits die Adresse Ihres Kontos.",
   "accountEmailUnavailable": "Ihre Adresse konnte gerade nicht geändert werden. Es wurde nichts geändert. Versuchen Sie es erneut.",
-  "accountEmailStepUpPassword": "Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort ein.",
-  "accountEmailStepUpBoth": "Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, ändern Sie Ihre Adresse in der Web-App.",
-  "accountEmailStepUpCode": "Bestätigen Sie, dass Sie es sind: Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, ändern Sie Ihre Adresse in der Web-App.",
-  "accountEmailStepUpFailed": "Dieses Passwort oder dieser Code wurde nicht akzeptiert. Prüfen Sie die Eingabe und versuchen Sie es erneut.",
-  "accountEmailRateLimited": "Zu viele Versuche. Warten Sie eine Weile und versuchen Sie es dann erneut.",
-  "accountEmailRateLimitedMinutes": "Zu viele Versuche. Warten Sie {minutes, plural, one {{minutes} Minute} other {{minutes} Minuten}} und versuchen Sie es dann erneut."
+  "accountStepUpPassword": "Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort ein.",
+  "accountStepUpBoth": "Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, führen Sie dies in der Web-App durch.",
+  "accountStepUpCode": "Bestätigen Sie, dass Sie es sind: Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, führen Sie dies in der Web-App durch.",
+  "accountStepUpFailed": "Dieses Passwort oder dieser Code wurde nicht akzeptiert. Prüfen Sie die Eingabe und versuchen Sie es erneut.",
+  "accountStepUpRateLimited": "Zu viele Versuche. Warten Sie eine Weile und versuchen Sie es dann erneut.",
+  "accountStepUpRateLimitedMinutes": "Zu viele Versuche. Warten Sie {minutes, plural, one {{minutes} Minute} other {{minutes} Minuten}} und versuchen Sie es dann erneut."
 }

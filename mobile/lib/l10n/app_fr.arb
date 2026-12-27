@@ -1444,10 +1444,10 @@
   "accountEmailAddressInvalid": "Saisissez une adresse e-mail valide.",
   "accountEmailSameAddress": "C’est déjà l’adresse de votre compte.",
   "accountEmailUnavailable": "Votre adresse n’a pas pu être changée pour le moment ; rien n’a été modifié. Réessayez.",
-  "accountEmailStepUpPassword": "Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe.",
-  "accountEmailStepUpBoth": "Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe et un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, changez votre adresse dans l’application web.",
-  "accountEmailStepUpCode": "Pour confirmer qu’il s’agit bien de vous, saisissez un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, changez votre adresse dans l’application web.",
-  "accountEmailStepUpFailed": "Ce mot de passe ou ce code n’a pas été accepté. Vérifiez-le et réessayez.",
-  "accountEmailRateLimited": "Trop de tentatives. Patientez un moment avant de réessayer.",
-  "accountEmailRateLimitedMinutes": "Trop de tentatives. Patientez {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} avant de réessayer."
+  "accountStepUpPassword": "Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe.",
+  "accountStepUpBoth": "Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe et un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, faites-le dans l’application web.",
+  "accountStepUpCode": "Pour confirmer qu’il s’agit bien de vous, saisissez un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, faites-le dans l’application web.",
+  "accountStepUpFailed": "Ce mot de passe ou ce code n’a pas été accepté. Vérifiez-le et réessayez.",
+  "accountStepUpRateLimited": "Trop de tentatives. Patientez un moment avant de réessayer.",
+  "accountStepUpRateLimitedMinutes": "Trop de tentatives. Patientez {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} avant de réessayer."
 }

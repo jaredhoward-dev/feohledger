@@ -6529,27 +6529,27 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudo cambiar su dirección en este momento, así que nada ha cambiado. Inténtelo de nuevo.';
 
   @override
-  String get accountEmailStepUpPassword =>
+  String get accountStepUpPassword =>
       'Para confirmar que es usted, introduzca su contraseña.';
 
   @override
-  String get accountEmailStepUpBoth =>
-      'Para confirmar que es usted, introduzca su contraseña y un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.';
+  String get accountStepUpBoth =>
+      'Para confirmar que es usted, introduzca su contraseña y un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, haga esto en la aplicación web.';
 
   @override
-  String get accountEmailStepUpCode =>
-      'Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.';
+  String get accountStepUpCode =>
+      'Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, haga esto en la aplicación web.';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'No se aceptó esa contraseña o ese código. Revíselo y vuelva a intentarlo.';
 
   @override
-  String get accountEmailRateLimited =>
+  String get accountStepUpRateLimited =>
       'Demasiados intentos. Espere un momento e inténtelo de nuevo.';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,

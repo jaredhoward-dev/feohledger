@@ -1444,10 +1444,10 @@
   "accountEmailAddressInvalid": "Introduzca una dirección de correo válida.",
   "accountEmailSameAddress": "Esa ya es la dirección de su cuenta.",
   "accountEmailUnavailable": "No se pudo cambiar su dirección en este momento, así que nada ha cambiado. Inténtelo de nuevo.",
-  "accountEmailStepUpPassword": "Para confirmar que es usted, introduzca su contraseña.",
-  "accountEmailStepUpBoth": "Para confirmar que es usted, introduzca su contraseña y un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.",
-  "accountEmailStepUpCode": "Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, cambie su dirección en la aplicación web.",
-  "accountEmailStepUpFailed": "No se aceptó esa contraseña o ese código. Revíselo y vuelva a intentarlo.",
-  "accountEmailRateLimited": "Demasiados intentos. Espere un momento e inténtelo de nuevo.",
-  "accountEmailRateLimitedMinutes": "Demasiados intentos. Espere {minutes, plural, one {{minutes} minuto} other {{minutes} minutos}} e inténtelo de nuevo."
+  "accountStepUpPassword": "Para confirmar que es usted, introduzca su contraseña.",
+  "accountStepUpBoth": "Para confirmar que es usted, introduzca su contraseña y un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, haga esto en la aplicación web.",
+  "accountStepUpCode": "Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación. Si su único segundo factor es una clave de acceso, haga esto en la aplicación web.",
+  "accountStepUpFailed": "No se aceptó esa contraseña o ese código. Revíselo y vuelva a intentarlo.",
+  "accountStepUpRateLimited": "Demasiados intentos. Espere un momento e inténtelo de nuevo.",
+  "accountStepUpRateLimitedMinutes": "Demasiados intentos. Espere {minutes, plural, one {{minutes} minuto} other {{minutes} minutos}} e inténtelo de nuevo."
 }

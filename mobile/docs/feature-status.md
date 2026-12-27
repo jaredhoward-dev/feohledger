@@ -306,13 +306,16 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   (`account_proof_required`, `email_change_managed`,
   `email_change_ownership_open`; an unknown reason reads as the managed one)
   instead of offering a button the server refuses. *Change address* opens the
-  ask: the new address and the account step-up, which on the phone is the
-  password plus an authenticator code when the account has a second factor
-  (first guess from `/me`, corrected by the server's `needs`; a passkey-only
-  second factor is sent to the web app). The waiting request shows the address
+  ask: the new address above the account step-up (`StepUpDialog.account`,
+  decisions §1013), which on the phone is the password plus an authenticator
+  code when the account has a second factor (first guess from `/me`, corrected
+  by the server's `needs`; a passkey-only second factor is sent to the web
+  app). The waiting request shows the address
   the link went to and when the link stops working, with *Use a different
-  address* and *Cancel the change*. Every coded refusal is stated from
-  `l10n/email_change_messages.dart`, a refused address on its own field. Not
+  address* and *Cancel the change*. Every coded refusal is stated: the
+  address change's from `l10n/email_change_messages.dart`, a refused address on
+  its own field, and the step-up's from `l10n/account_step_up_messages.dart`,
+  a wrong proof on its field when only one was asked for. Not
   offline-cached. **The confirmation is still the web's**: the mailed link
   opens `/profile/confirm-email` in the browser, which asks for a web sign-in
   as the same account; opening it in the app needs platform association files

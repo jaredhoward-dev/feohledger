@@ -6490,27 +6490,27 @@ class AppLocalizationsEn extends AppLocalizations {
       'Your address couldn’t be changed just now, so nothing changed. Try again.';
 
   @override
-  String get accountEmailStepUpPassword =>
+  String get accountStepUpPassword =>
       'To confirm it’s you, enter your password.';
 
   @override
-  String get accountEmailStepUpBoth =>
-      'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.';
+  String get accountStepUpBoth =>
+      'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.';
 
   @override
-  String get accountEmailStepUpCode =>
-      'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, change your address in the web app.';
+  String get accountStepUpCode =>
+      'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'That password or code wasn’t accepted. Check it and try again.';
 
   @override
-  String get accountEmailRateLimited =>
+  String get accountStepUpRateLimited =>
       'Too many attempts. Wait a while and try again.';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,

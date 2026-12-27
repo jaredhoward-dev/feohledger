@@ -6542,27 +6542,27 @@ class AppLocalizationsDe extends AppLocalizations {
       'Ihre Adresse konnte gerade nicht geändert werden. Es wurde nichts geändert. Versuchen Sie es erneut.';
 
   @override
-  String get accountEmailStepUpPassword =>
+  String get accountStepUpPassword =>
       'Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort ein.';
 
   @override
-  String get accountEmailStepUpBoth =>
-      'Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, ändern Sie Ihre Adresse in der Web-App.';
+  String get accountStepUpBoth =>
+      'Bestätigen Sie, dass Sie es sind: Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, führen Sie dies in der Web-App durch.';
 
   @override
-  String get accountEmailStepUpCode =>
-      'Bestätigen Sie, dass Sie es sind: Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, ändern Sie Ihre Adresse in der Web-App.';
+  String get accountStepUpCode =>
+      'Bestätigen Sie, dass Sie es sind: Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein. Ist ein Passkey Ihr einziger zweiter Faktor, führen Sie dies in der Web-App durch.';
 
   @override
-  String get accountEmailStepUpFailed =>
+  String get accountStepUpFailed =>
       'Dieses Passwort oder dieser Code wurde nicht akzeptiert. Prüfen Sie die Eingabe und versuchen Sie es erneut.';
 
   @override
-  String get accountEmailRateLimited =>
+  String get accountStepUpRateLimited =>
       'Zu viele Versuche. Warten Sie eine Weile und versuchen Sie es dann erneut.';
 
   @override
-  String accountEmailRateLimitedMinutes(int minutes) {
+  String accountStepUpRateLimitedMinutes(int minutes) {
     String _temp0 = intl.Intl.pluralLogic(
       minutes,
       locale: localeName,
