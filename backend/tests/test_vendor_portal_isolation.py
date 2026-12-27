@@ -426,6 +426,8 @@ async def test_chat_file_download_serves_own_invoice_key():
 
     with (
         patch.object(portal, "_portal_invoice_or_404", _own_invoice),
+        # Which messages the supplier may read is `test_supplier_chat.py`'s.
+        patch.object(portal, "_supplier_may_read_attachment", AsyncMock(return_value=True)),
         patch.object(portal, "get_file", AsyncMock(return_value=(b"MINE", "application/pdf"))),
     ):
         resp = await portal.get_portal_chat_file(

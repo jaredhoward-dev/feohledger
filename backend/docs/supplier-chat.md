@@ -181,9 +181,31 @@ two surfaces enforce it at different granularities:
   `tests/test_vendor_portal_isolation.py::test_chat_file_download_rejects_other_invoice_key_in_same_org`
   and `::test_chat_file_download_refuses_traversal_before_storage`.
 
+  The key must also hang off a message this supplier may read (§ A thread whose
+  invoice changed supplier).
+
 A wrong-org / wrong-invoice key and a missing file all return the **same 404**
 so the response can't enumerate prefixes — mirroring the invoice and contract
 file endpoints.
+
+## A thread whose invoice changed supplier
+
+AP can correct an invoice's vendor after chatting with the wrong one. The
+thread stays with the invoice and AP keeps reading all of it. The portal shows
+each supplier only its own part, attachments included
+(`supplier_chat.list_supplier_messages`, decisions §1024):
+
+- A supplier's message belongs to the vendor of the login that wrote it. A
+  vendor merge moves logins to the survivor, so a merged supplier reads the
+  whole conversation.
+- An AP message belongs to the vendor the invoice was linked to when it was
+  posted. No column records that: it is read from the invoice's audit trail
+  (`changes.vendor_id` on an edit; `vendor_id` on a portal submission or an AI
+  read) and from the supplier messages around it.
+- An AP message posted while no vendor was linked is shown to the supplier
+  linked later.
+
+The thread's `status` is the invoice's and is not split.
 
 ## Routes
 
@@ -409,7 +431,8 @@ mentions, templates, resolve/reopen — with no cloud credential.
 
 ## Tests
 
-- `backend/tests/test_supplier_chat.py` — lazy thread creation, audit rows
+- `backend/tests/test_supplier_chat.py` — an invoice moved to another supplier
+  (by an edit, by an AI read, by a merge), lazy thread creation, audit rows
   (body PII-free), mention notifications, role-gated resolve/reopen, attachment
   org-key + cross-tenant 404, the org flag blocking posts, the templates
   endpoint, portal vendor-scoping + AP-author-id masking, and the supplier

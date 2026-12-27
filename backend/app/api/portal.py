@@ -24,7 +24,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import array, distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -117,7 +117,7 @@ from app.services.supplier_chat import (
     chat_enabled,
     get_or_create_thread,
     get_thread,
-    list_messages,
+    list_supplier_messages,
     notify_supplier_post,
 )
 from app.services.vendor_notifications import (
@@ -1151,6 +1151,15 @@ PO_ALREADY_INVOICED = "po_already_invoiced"
 PO_TOTAL_UNVERIFIABLE = "po_total_unverifiable"
 
 
+_PO_ALREADY_INVOICED_REFUSAL = ActionRefusal(
+    code=PO_ALREADY_INVOICED,
+    message="You have already invoiced this purchase order. "
+    "Submit an invoice for any remaining amount instead.",
+    http_status=status.HTTP_409_CONFLICT,
+    coded=True,
+)
+
+
 def po_flip_refusal(po: PurchaseOrder, *, already_invoiced: bool) -> ActionRefusal | None:
     """Why the flip would refuse to mint a NEW invoice from ``po``, or ``None``.
 
@@ -1185,13 +1194,7 @@ def po_flip_refusal(po: PurchaseOrder, *, already_invoiced: bool) -> ActionRefus
             coded=True,
         )
     if already_invoiced:
-        return ActionRefusal(
-            code=PO_ALREADY_INVOICED,
-            message="You have already invoiced this purchase order. "
-            "Submit an invoice for any remaining amount instead.",
-            http_status=status.HTTP_409_CONFLICT,
-            coded=True,
-        )
+        return _PO_ALREADY_INVOICED_REFUSAL
     if po.total_unverifiable_reason:
         return ActionRefusal(
             code=PO_TOTAL_UNVERIFIABLE,
@@ -1227,8 +1230,11 @@ async def _pos_already_invoiced(
     double bill the moment it reopens. Offering "Create invoice" there would
     promise a creation the endpoint never performs.
 
-    Scoped to the caller's own vendor, so the verdict says nothing about any
-    other supplier's invoices.
+    The same holds when AP has since corrected that flipped invoice's vendor or
+    PO number (decisions §1024), so the marker alone decides it.
+
+    Otherwise scoped to the caller's own vendor, so the verdict says nothing
+    about any other supplier's invoices.
     """
     if not pos:
         return set()
@@ -1246,22 +1252,24 @@ async def _pos_already_invoiced(
                 Invoice.split_po_ids,
                 Invoice.status,
                 Invoice.reference_number,
+                Invoice.vendor_id,
             ).where(
-                Invoice.vendor_id == vendor_id,
                 or_(
-                    Invoice.status != InvoiceStatus.rejected,
+                    and_(Invoice.vendor_id == vendor_id, cites),
                     Invoice.reference_number.in_(own_flips),
-                ),
-                cites,
+                )
             )
         )
     ).all()
     invoiced: set[uuid.UUID] = set()
     for po in pos:
-        for number, entity_id, split, inv_status, reference in rows:
-            if inv_status == InvoiceStatus.rejected and reference != f"po-flip:{po.id}":
-                # A rejected flip counts for its OWN PO only, so a flip whose
-                # PO number was edited cannot mark another order invoiced.
+        for number, entity_id, split, inv_status, reference, billed_by in rows:
+            if reference == f"po-flip:{po.id}":
+                invoiced.add(po.id)
+                break
+            if billed_by != vendor_id or inv_status == InvoiceStatus.rejected:
+                # Another PO's flip, moved to another supplier or rejected,
+                # bills nothing here.
                 continue
             same_entity = entity_id is None or po.entity_id is None or entity_id == po.entity_id
             by_number = number == po.po_number and same_entity
@@ -1471,7 +1479,6 @@ async def _flip_purchase_order_once(
         await db.execute(
             select(Invoice).where(
                 Invoice.vendor_id == vendor_id_scope,
-                Invoice.po_number == po.po_number,
                 Invoice.reference_number == flip_marker,
             )
         )
@@ -1535,7 +1542,7 @@ async def _flip_purchase_order_once(
         # idempotency check above. Filtering on `reference_number` alone would
         # hand back a foreign invoice's id / correlation_id / status if a row
         # with a `po-flip:<uuid>` marker ever existed for another vendor — a
-        # cross-vendor disclosure. The vendor-scoped query 404s that case.
+        # cross-vendor disclosure.
         existing = (
             await db.execute(
                 select(Invoice).where(
@@ -1551,6 +1558,11 @@ async def _flip_purchase_order_once(
                 status=existing.status.value,
                 message="Invoice already created from this PO.",
             )
+        # The marker is spent on an invoice that is no longer this vendor's: AP
+        # corrected its vendor while this ran (decisions §1024).
+        spent = select(Invoice.id).where(Invoice.reference_number == flip_marker)
+        if await db.scalar(spent) is not None:
+            raise _PO_ALREADY_INVOICED_REFUSAL.http() from None
         raise
 
     for idx, li in enumerate(po_lines, start=1):
@@ -1640,7 +1652,10 @@ async def _flip_purchase_order_once(
 
 
 @router.get(
-    "/payments/{payment_id}/remittance", responses=refusal_responses({404: "No such payment."})
+    "/payments/{payment_id}/remittance",
+    responses=refusal_responses(
+        {404: "No such payment.", 409: "The payment has not completed, or was reversed."}
+    ),
 )
 async def get_my_payment_remittance(
     payment_id: uuid.UUID,
@@ -1650,7 +1665,11 @@ async def get_my_payment_remittance(
 ):
     """Vendor-scoped remittance-advice PDF. Ownership is enforced by the
     `Invoice.vendor_id == vu.vendor_id` join — a payment on another vendor's
-    invoice returns 404, never a foreign PDF."""
+    invoice returns 404, never a foreign PDF.
+
+    Only for a completed payment, where the page offers it: the document says an
+    amount was paid on a date, and a pending, failed, cancelled or voided
+    payment paid nobody (decisions §1024)."""
     from app.services.branding import get_brand_context
     from app.services.remittance_pdf import (
         RemittanceContext,
@@ -1668,6 +1687,11 @@ async def get_my_payment_remittance(
     if not row:
         raise HTTPException(status_code=404, detail="Payment not found")
     payment, invoice = row
+    if payment.status != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="Remittance advice is available once a payment has completed.",
+        )
 
     vendor = (
         await db.execute(select(Vendor).where(Vendor.id == vu.vendor_id))
@@ -2952,7 +2976,9 @@ async def get_portal_chat(
         return PortalChatThreadResponse(
             invoice_id=str(inv.id), status=ChatThreadStatus.open.value, messages=[]
         )
-    messages = await list_messages(db, thread.id)
+    # Not every message of the thread: an invoice AP re-linked keeps what was
+    # exchanged with its earlier supplier (decisions §1024).
+    messages = await list_supplier_messages(db, inv, thread, vu.vendor_id)
     return PortalChatThreadResponse(
         invoice_id=str(inv.id),
         status=str(thread.status),
@@ -3072,6 +3098,20 @@ async def post_portal_chat_attachment(
     )
 
 
+async def _supplier_may_read_attachment(
+    db: AsyncSession, inv: Invoice, vu: VendorUser, file_key: str
+) -> bool:
+    """Whether a message this supplier may read carries ``file_key``."""
+    thread = await get_thread(db, inv.id)
+    if thread is None:
+        return False
+    return any(
+        attachment.get("file_key") == file_key
+        for message in await list_supplier_messages(db, inv, thread, vu.vendor_id)
+        for attachment in message.attachments or []
+    )
+
+
 @router.get("/invoices/{invoice_id}/chat/file/{file_key:path}")
 async def get_portal_chat_file(
     invoice_id: uuid.UUID,
@@ -3089,13 +3129,17 @@ async def get_portal_chat_file(
     ``<invoice_id>`` segment to the ownership-checked invoice, a vendor could pass
     their OWN ``invoice_id`` in the path (ownership passes) but a ``file_key``
     pointing at another vendor's invoice in the same tenant — a cross-vendor
-    IDOR. Require the key to live under this exact invoice's prefix."""
+    IDOR. Require the key to live under this exact invoice's prefix, and to hang
+    off a message this supplier may read: an invoice AP re-linked keeps its
+    earlier supplier's attachments (decisions §1024)."""
     inv = await _portal_invoice_or_404(db, invoice_id, vu)
     # The employee chat route's key parser (`api/file_proxy`): an exact
     # `<org>/chat/<invoice>/<message>/<file>` shape, no empty / `.` / `..`
     # segment, under this invoice's org, owned by THIS invoice. A prefix test
     # alone would pass `<org>/chat/<mine>/../<theirs>/…` to the bucket.
     if owner_id_from_key(file_key, org_id=inv.organization_id, kind="chat") != inv.id:
+        raise HTTPException(status_code=404, detail=FILE_NOT_FOUND)
+    if not await _supplier_may_read_attachment(db, inv, vu, file_key):
         raise HTTPException(status_code=404, detail=FILE_NOT_FOUND)
     try:
         content, content_type = await get_file(file_key)
