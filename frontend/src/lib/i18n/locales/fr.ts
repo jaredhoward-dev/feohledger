@@ -882,6 +882,8 @@ export const messages = {
 	'exceptions.description.payeeUnrecordedAfterMerge': "Le fournisseur a été fusionné depuis le dernier paiement de cette facture, et ce paiement n'a enregistré aucun bénéficiaire ; vérifiez avant de payer à nouveau.",
 	'exceptions.description.approvalChainConflict': "La chaîne d'approbation ne peut pas aboutir à {levels} : au moins un approbateur désigné à ce niveau a participé à la création de cette facture ; la séparation des tâches refuse donc son approbation, il reste trop peu d'approbateurs pour signer et aucune escalade ne peut le remplacer. Rejetez-la, faites-la saisir à nouveau par une personne qui n'est pas approbatrice à ce niveau, et modifiez le niveau dans la définition du workflow pour les factures futures.",
 	'exceptions.description.approvalChainCfoShortfall': "La chaîne d'approbation ne peut pas aboutir à {levels} : cette facture exige l'approbation d'un CFO, et trop peu des approbateurs qui peuvent encore y signer sont CFO ou ont un CFO comme délégué en cas d'absence. Aucune escalade ne peut en ajouter assez. Un approbateur désigné à ce niveau peut choisir comme délégué en cas d'absence un CFO libre d'approuver cette facture. Sinon, rejetez-la, désignez un CFO à ce niveau dans la définition du workflow et faites-la saisir à nouveau.",
+	'exceptions.description.approvalChainOpenLevelNoCfo': "La chaîne d'approbation ne peut pas aboutir à {levels} : cette facture exige l'approbation d'un CFO, et aucune personne active de cet espace de travail n'a le rôle de CFO. Donnez le rôle de CFO à quelqu'un ; cette personne pourra alors l'approuver et la facture poursuivra son parcours.",
+	'exceptions.description.approvalChainOpenLevelCfosRefused': "La chaîne d'approbation ne peut pas aboutir à {levels} : cette facture exige l'approbation d'un CFO, et trop peu de CFO de cet espace de travail peuvent la donner. Un CFO impliqué dans cette facture, ou qui signe un autre niveau de sa chaîne, ne peut pas y signer. Donnez le rôle de CFO à une autre personne qui le peut ; elle pourra alors l'approuver et la facture poursuivra son parcours.",
 	'exceptions.description.complianceHoldFindings': "Paiement suspendu pour contrôle de conformité ({count, plural, one {# motif} other {# motifs}})",
 	'exceptions.description.complianceNoScreenableVendor': "Aucun fournisseur vérifiable sur la facture",
 	'exceptions.description.complianceProviderUnavailable': "Le contrôle des sanctions n’a pas pu s’exécuter : aucun adaptateur pour le fournisseur configuré « {provider} »",
@@ -2469,6 +2471,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'Impossible de démarrer le punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'Aucun panier renvoyé pour l’instant — terminez vos achats chez le fournisseur, puis actualisez.',
+	'catalogs.punchout.sessionClosed':
+		'Cette session est fermée ; un panier envoyé depuis celle-ci n’est pas accepté. Démarrez une nouvelle session pour refaire vos achats.',
 	'catalogs.punchout.cartNotArrived':
 		"Aucun panier n’est parvenu à cet espace de travail. Si vous avez déjà envoyé le panier depuis le site du fournisseur, il n’a pas été accepté comme provenant du fournisseur. Demandez à un administrateur de vérifier l’adresse de retour et le secret de signature convenus avec le fournisseur, puis renvoyez le panier.",
 	'catalogs.punchout.toast.refreshFailed': 'Impossible d’actualiser la session',
@@ -2483,6 +2487,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': 'Ouverture…',
 	'catalogs.punchout.resume.loadFailed': 'Impossible de charger les sessions restées ouvertes.',
 	'catalogs.punchout.toast.resumeFailed': 'Impossible d’ouvrir la session',
+	'catalogs.punchout.resume.discard': 'Abandonner',
+	'catalogs.punchout.resume.discardAria': 'Abandonner la session démarrée le {date}',
+	'catalogs.punchout.resume.discardConfirm': 'Abandonner cette session ?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Abandonner cette session et son panier ?',
+	'catalogs.punchout.resume.discardKeep': 'Conserver',
+	'catalogs.punchout.resume.discarding': 'Abandon…',
+	'catalogs.punchout.toast.discarded': 'Session abandonnée',
+	'catalogs.punchout.toast.discardFailed': 'Impossible d’abandonner la session',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

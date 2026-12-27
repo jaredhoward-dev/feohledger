@@ -251,6 +251,7 @@ async def test_catalog_item_and_punchout_by_id_routes_are_entity_scoped(realdb):
             ("DELETE", "/api/catalogs/items/{id}", itid, None),
             ("GET", "/api/catalogs/punchout/sessions/{id}", sid, None),
             ("POST", "/api/catalogs/punchout/sessions/{id}/convert", sid, None),
+            ("POST", "/api/catalogs/punchout/sessions/{id}/discard", sid, None),
             ("DELETE", "/api/catalogs/{id}", cid, None),
         ]:
             await assert_out_of_scope_404(c, method, path, row_id, entity_id=other_id, json=body)

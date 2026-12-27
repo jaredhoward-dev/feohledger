@@ -6,8 +6,10 @@ import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/locale_store.dart';
+import 'package:feohledger_mobile/widgets/email_address_card.dart';
 
-/// The signed-in user's own settings: who they are, the workspace and API
+/// The signed-in user's own settings: who they are, changing the account's
+/// address (`widgets/email_address_card.dart`), the workspace and API
 /// server this device talks to, push status, display language, biometric
 /// unlock, and sign out. Opened from More → You → Settings, so it is a pushed
 /// route with its own title and back arrow. The workspace surfaces that used
@@ -98,8 +100,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
+          // The account's address: change it, see the request that is
+          // waiting, cancel it (decisions §974).
+          if (user != null) ...[
+            const SizedBox(height: 8),
+            const EmailAddressCard(),
+            const Divider(height: 32),
+          ],
+
           // Connection
-          const SizedBox(height: 16),
           ListTile(
             leading: const Icon(Icons.business),
             title: Text(l.settingsWorkspace),

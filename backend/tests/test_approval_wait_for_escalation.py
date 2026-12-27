@@ -24,7 +24,7 @@ from sqlalchemy import select, update
 from app.config import settings
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
-from app.models.workflow import WorkflowInstance
+from app.models.workflow import WorkflowDefinition, WorkflowInstance
 from app.services import approval_chain
 from app.services.approval_chain import (
     APPROVAL_WAIT_FOR_ESCALATION,
@@ -231,20 +231,63 @@ def _walk(rng: random.Random, seen: Counter) -> None:
             state = rng.choice(nexts)
 
 
+_CHAIN_STEP = {"approver_strategy": "chain"}
+_CHAIN_STEPS = {"steps": [{"type": "approval", "config": _CHAIN_STEP}]}
+
+
+def _in(status: InvoiceStatus) -> SimpleNamespace:
+    return SimpleNamespace(status=status)
+
+
 def test_the_sweep_has_to_be_coming(monkeypatch):
-    steps = {"steps": [{"type": "approval", "config": {"approver_strategy": "chain"}}]}
-    instance = SimpleNamespace(state="active", steps_config_snapshot=steps)
+    instance = SimpleNamespace(state="active", steps_config_snapshot=_CHAIN_STEPS)
+    review = _in(InvoiceStatus.ready_for_review)
     monkeypatch.setattr(settings, "approval_escalation_enabled", False)
-    assert not _escalation_will_come(instance)
+    assert not _escalation_will_come(instance, review, _CHAIN_STEP)
     monkeypatch.setattr(settings, "approval_escalation_enabled", True)
-    assert _escalation_will_come(instance)
-    assert _escalation_will_come(instance, changed_fields=["description"])
+    assert _escalation_will_come(instance, review, _CHAIN_STEP)
+    assert _escalation_will_come(instance, review, _CHAIN_STEP, changed_fields=["description"])
     # The refusal takes the correction back, and the chain it routed with it.
-    assert not _escalation_will_come(instance, changed_fields=["amount"])
-    assert not _escalation_will_come(None)
-    assert not _escalation_will_come(SimpleNamespace(state="active", steps_config_snapshot=None))
+    assert not _escalation_will_come(instance, review, _CHAIN_STEP, changed_fields=["amount"])
+    assert not _escalation_will_come(
+        SimpleNamespace(state="active", steps_config_snapshot=None), review, _CHAIN_STEP
+    )
     instance.state = "completed"
-    assert not _escalation_will_come(instance)
+    assert not _escalation_will_come(instance, review, _CHAIN_STEP)
+
+
+def test_an_instance_answers_from_its_own_frozen_steps(monkeypatch):
+    """Never from the config the caller resolved, which for an instance with
+    nothing frozen is the live definition's."""
+    monkeypatch.setattr(settings, "approval_escalation_enabled", True)
+    review = _in(InvoiceStatus.ready_for_review)
+    single = {"steps": [{"type": "approval", "config": {"approver_strategy": "single"}}]}
+    frozen_single = SimpleNamespace(state="active", steps_config_snapshot=single)
+    assert not _escalation_will_come(frozen_single, review, _CHAIN_STEP)
+    frozen_chain = SimpleNamespace(state="active", steps_config_snapshot=_CHAIN_STEPS)
+    assert _escalation_will_come(frozen_chain, review, {"approver_strategy": "single"})
+    assert _escalation_will_come(frozen_chain, review, {})
+
+
+def test_without_an_instance_the_active_workflow_answers(monkeypatch):
+    """The sweep's next tick gives an invoice in review its instance from the
+    active workflow (decisions §941), so its steps say whether to wait
+    (decisions §972)."""
+    review = _in(InvoiceStatus.ready_for_review)
+    monkeypatch.setattr(settings, "approval_escalation_enabled", True)
+    assert _escalation_will_come(None, review, _CHAIN_STEP)
+    assert _escalation_will_come(None, review, _CHAIN_STEP, changed_fields=["description"])
+    assert not _escalation_will_come(None, review, _CHAIN_STEP, changed_fields=["amount"])
+    # No active workflow, or one whose approval step is no chain: the sweep
+    # gives such an invoice nothing.
+    assert not _escalation_will_come(None, review, {})
+    assert not _escalation_will_come(None, review, {"approver_strategy": "single"})
+    # Nor an invoice outside review.
+    for status in InvoiceStatus:
+        if status is not InvoiceStatus.ready_for_review:
+            assert not _escalation_will_come(None, _in(status), _CHAIN_STEP), status
+    monkeypatch.setattr(settings, "approval_escalation_enabled", False)
+    assert not _escalation_will_come(None, review, _CHAIN_STEP)
 
 
 # --- the refusal: the doors -------------------------------------------------
@@ -353,6 +396,106 @@ async def test_bulk_approve_and_the_email_link_say_so_too(
         resp = await c.post(f"/api/invoices/email-action/{token}/confirm")
     assert "has been approved" in resp.text
     assert (await _state(realdb, invoice_id))[0].status != InvoiceStatus.ready_for_review
+
+
+# --- the refusal: an invoice stored without its workflow ---------------------
+
+
+async def _instances(realdb, invoice_id: uuid.UUID) -> list[WorkflowInstance]:
+    async with realdb.sessionmaker("b")() as s:
+        return list(
+            (
+                await s.execute(
+                    select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+                )
+            ).scalars()
+        )
+
+
+async def _stored_without_instance(realdb, invoice_id: uuid.UUID) -> None:
+    """Leave ``invoice_id`` as an invoice stored before every path froze its
+    workflow is (decisions §891): no instance, and the steps it had are the
+    active workflow of the workspace."""
+    async with realdb.sessionmaker("b")() as s:
+        instance = await s.scalar(
+            select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+        definition = await s.get(WorkflowDefinition, instance.definition_id)
+        definition.steps_config = copy.deepcopy(instance.steps_config_snapshot)
+        definition.is_active = True
+        await s.delete(instance)
+        await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_without_an_instance_told_to_wait_then_approved_after_the_escalation(
+    realdb,
+    people,  # noqa: F811
+    sweep_on,
+):
+    """The sweep's next tick reaches such an invoice (decisions §941), so the
+    signature its escalation needs is refused before that tick too (decisions
+    §972). The refusal leaves no instance behind; the sweep creates it."""
+    invoice_id = await _short_level(realdb, people)
+    await _stored_without_instance(realdb, invoice_id)
+    c = realdb.client(key="b", role="ap_manager")
+    async with c:
+        verdict = (await c.get(f"/api/invoices/{invoice_id}/review-actions")).json()
+    assert await _instances(realdb, invoice_id) == []
+
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 403, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == APPROVAL_WAIT_FOR_ESCALATION
+    assert detail["params"] == {"level": "Directors"}
+    assert verdict["approve"] == detail
+    assert verdict["reject"] is None
+    assert await _instances(realdb, invoice_id) == []
+    async with realdb.sessionmaker("b")() as s:
+        assert (await s.get(Invoice, invoice_id)).status == InvoiceStatus.ready_for_review
+
+    b = realdb.info("b")
+    await _escalate_tenant(b.db_name, datetime.now(UTC) + OVERDUE, org_id=b.org_id)
+    assert len(await _instances(realdb, invoice_id)) == 1
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 200, resp.text
+    inv, approvals, _rows = await _state(realdb, invoice_id)
+    assert inv.status != InvoiceStatus.ready_for_review
+    assert len(approvals) == 1
+
+
+@pytest.mark.asyncio
+async def test_without_an_instance_and_no_escalating_level_nobody_is_told_to_wait(
+    realdb,
+    people,  # noqa: F811
+    sweep_on,
+):
+    """The same level with no escalation set on it: waiting would bring nobody,
+    so the signature is accepted as it is for an invoice with its instance."""
+    x = await people["make"]("xavier", **_away(people["d"]))
+    invoice_id = await _invoice_with_all_level(
+        realdb, [x["user_id"], uuid.uuid4()], uploaded_by=uuid.uuid4()
+    )
+    await _stored_without_instance(realdb, invoice_id)
+    async with realdb.client(key="b", role="ap_manager") as c:
+        verdict = (await c.get(f"/api/invoices/{invoice_id}/review-actions")).json()
+    assert verdict["approve"] is None
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 200, resp.text
+    assert len(await _instances(realdb, invoice_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_without_an_instance_and_the_sweep_off_nobody_is_told_to_wait(
+    realdb,
+    people,  # noqa: F811
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "approval_escalation_enabled", False)
+    invoice_id = await _short_level(realdb, people)
+    await _stored_without_instance(realdb, invoice_id)
+    resp = await _approve(realdb, people["d_token"], invoice_id)
+    assert resp.status_code == 200, resp.text
 
 
 # --- a level short of a CFO: the rule ---------------------------------------

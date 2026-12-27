@@ -965,6 +965,8 @@ export const en = {
 	'exceptions.description.payeeUnrecordedAfterMerge': "Vendor merged since this invoice was last paid, and that payment recorded no payee; verify before paying again.",
 	'exceptions.description.approvalChainConflict': "Approval chain cannot clear at {levels}: at least one named approver there is involved in creating this invoice, so segregation of duties refuses their approval, too few approvers are left to sign, and no escalation can substitute them. Reject it and have it entered again by someone who is not an approver there, and change the level in the workflow definition for future invoices.",
 	'exceptions.description.approvalChainCfoShortfall': "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.",
+	'exceptions.description.approvalChainOpenLevelNoCfo': "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.",
+	'exceptions.description.approvalChainOpenLevelCfosRefused': "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.",
 	'exceptions.description.complianceHoldFindings': "Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})",
 	'exceptions.description.complianceNoScreenableVendor': "No screenable vendor on the invoice",
 	'exceptions.description.complianceProviderUnavailable': "Sanctions screening could not run: no adapter for the configured provider “{provider}”",
@@ -2623,6 +2625,9 @@ export const en = {
 	'catalogs.punchout.toast.startFailed': 'Could not start punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'No cart returned yet — finish shopping at the supplier, then refresh.',
+	// A discarded or expired session (decisions §970).
+	'catalogs.punchout.sessionClosed':
+		'This session is closed, so a cart sent from it is not accepted. Start a new session to shop again.',
 	// A session that has waited with no cart: an unverified return writes nothing
 	// to it, so the panel says what to check (decisions §913).
 	'catalogs.punchout.cartNotArrived':
@@ -2639,6 +2644,14 @@ export const en = {
 	'catalogs.punchout.resume.opening': 'Opening…',
 	'catalogs.punchout.resume.loadFailed': 'Could not load the sessions you left open.',
 	'catalogs.punchout.toast.resumeFailed': 'Could not open the session',
+	'catalogs.punchout.resume.discard': 'Discard',
+	'catalogs.punchout.resume.discardAria': 'Discard the session started {date}',
+	'catalogs.punchout.resume.discardConfirm': 'Discard this session?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Discard this session and its cart?',
+	'catalogs.punchout.resume.discardKeep': 'Keep',
+	'catalogs.punchout.resume.discarding': 'Discarding…',
+	'catalogs.punchout.toast.discarded': 'Session discarded',
+	'catalogs.punchout.toast.discardFailed': 'Could not discard the session',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

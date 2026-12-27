@@ -1526,6 +1526,8 @@ const BUILDERS: Record<string, Builder> = {
 	email_change_address_invalid: fixed('refusal.emailChangeAddressInvalid'),
 	email_change_same_address: fixed('refusal.emailChangeSameAddress'),
 	email_change_managed: fixed('refusal.emailChangeManaged'),
+	// An administrator's own address, sent to the Users page's save (decisions §973).
+	own_email_change_elsewhere: fixed('refusal.ownEmailChangeElsewhere'),
 	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
 	email_change_invalid: fixed('refusal.emailChangeInvalid'),
 	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),
@@ -1968,6 +1970,8 @@ const BUILDERS: Record<string, Builder> = {
 	invalid_cart_line: fixed('refusal.punchoutCartLine'),
 	unreadable_cart: fixed('refusal.punchoutCartUnreadable'),
 	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
+	// A discard of a session already converted or expired (decisions §970).
+	punchout_session_not_open: fixed('refusal.punchoutSessionNotOpen'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once

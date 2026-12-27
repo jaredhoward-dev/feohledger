@@ -879,6 +879,8 @@ export const messages = {
 	'exceptions.description.payeeUnrecordedAfterMerge': "Lieferant seit der letzten Zahlung dieser Rechnung zusammengeführt, und diese Zahlung hat keinen Zahlungsempfänger erfasst; vor erneuter Zahlung prüfen.",
 	'exceptions.description.approvalChainConflict': "Die Freigabekette kann bei {levels} nicht abgeschlossen werden: Mindestens ein dort benannter Freigeber war an der Erstellung dieser Rechnung beteiligt, daher verweigert die Funktionstrennung seine Freigabe, es bleiben zu wenige Freigeber zum Zeichnen, und keine Eskalation kann ihn ersetzen. Lehnen Sie die Rechnung ab, lassen Sie sie von jemandem neu erfassen, der dort kein Freigeber ist, und ändern Sie die Stufe in der Workflow-Definition für künftige Rechnungen.",
 	'exceptions.description.approvalChainCfoShortfall': "Die Freigabekette kann bei {levels} nicht abgeschlossen werden: Diese Rechnung braucht die Freigabe eines CFO, und zu wenige der dort verbliebenen Freigeber sind CFO oder haben einen CFO als Abwesenheitsvertretung. Keine Eskalation kann genügend hinzuziehen. Ein dort benannter Freigeber kann einen CFO, der diese Rechnung freigeben darf, als Abwesenheitsvertretung einsetzen. Andernfalls lehnen Sie die Rechnung ab, benennen Sie auf dieser Stufe in der Workflow-Definition einen CFO und lassen Sie sie neu erfassen.",
+	'exceptions.description.approvalChainOpenLevelNoCfo': "Die Freigabekette kann bei {levels} nicht abgeschlossen werden: Diese Rechnung braucht die Freigabe eines CFO, und niemand Aktives in diesem Arbeitsbereich hat die CFO-Rolle. Geben Sie jemandem die CFO-Rolle; diese Person kann die Rechnung dann freigeben, und sie läuft weiter.",
+	'exceptions.description.approvalChainOpenLevelCfosRefused': "Die Freigabekette kann bei {levels} nicht abgeschlossen werden: Diese Rechnung braucht die Freigabe eines CFO, und zu wenige CFOs in diesem Arbeitsbereich können sie erteilen. Ein CFO, der an dieser Rechnung beteiligt ist oder eine andere Stufe ihrer Kette freigibt, kann dort nicht unterschreiben. Geben Sie die CFO-Rolle einer weiteren Person, die es kann; sie kann die Rechnung dann freigeben, und sie läuft weiter.",
 	'exceptions.description.complianceHoldFindings': "Zahlung zur Compliance-Prüfung angehalten ({count, plural, one {# Grund} other {# Gründe}})",
 	'exceptions.description.complianceNoScreenableVendor': "Kein prüfbarer Lieferant auf der Rechnung",
 	'exceptions.description.complianceProviderUnavailable': "Sanktionsprüfung konnte nicht ausgeführt werden: kein Adapter für den konfigurierten Anbieter „{provider}“",
@@ -2468,6 +2470,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'Punch-out konnte nicht gestartet werden',
 	'catalogs.punchout.toast.noCartYet':
 		'Noch kein Warenkorb zurückgekehrt — schließen Sie den Einkauf beim Lieferanten ab und aktualisieren Sie dann.',
+	'catalogs.punchout.sessionClosed':
+		'Diese Sitzung ist geschlossen; ein daraus gesendeter Warenkorb wird nicht angenommen. Starten Sie eine neue Sitzung, um erneut einzukaufen.',
 	'catalogs.punchout.cartNotArrived':
 		"In diesem Arbeitsbereich ist kein Warenkorb angekommen. Falls Sie den Warenkorb auf der Website des Lieferanten bereits gesendet haben, wurde er nicht als vom Lieferanten stammend anerkannt. Bitten Sie einen Administrator, die mit dem Lieferanten vereinbarte Rücksendeadresse und das Signaturgeheimnis zu prüfen, und senden Sie den Warenkorb dann erneut.",
 	'catalogs.punchout.toast.refreshFailed': 'Sitzung konnte nicht aktualisiert werden',
@@ -2482,6 +2486,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': 'Wird geöffnet…',
 	'catalogs.punchout.resume.loadFailed': 'Ihre offenen Sitzungen konnten nicht geladen werden.',
 	'catalogs.punchout.toast.resumeFailed': 'Die Sitzung konnte nicht geöffnet werden',
+	'catalogs.punchout.resume.discard': 'Verwerfen',
+	'catalogs.punchout.resume.discardAria': 'Die am {date} gestartete Sitzung verwerfen',
+	'catalogs.punchout.resume.discardConfirm': 'Diese Sitzung verwerfen?',
+	'catalogs.punchout.resume.discardConfirmCart': 'Diese Sitzung und ihren Warenkorb verwerfen?',
+	'catalogs.punchout.resume.discardKeep': 'Behalten',
+	'catalogs.punchout.resume.discarding': 'Wird verworfen…',
+	'catalogs.punchout.toast.discarded': 'Sitzung verworfen',
+	'catalogs.punchout.toast.discardFailed': 'Die Sitzung konnte nicht verworfen werden',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Budgets',

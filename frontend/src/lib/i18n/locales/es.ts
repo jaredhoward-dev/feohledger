@@ -881,6 +881,8 @@ export const messages = {
 	'exceptions.description.payeeUnrecordedAfterMerge': "El proveedor se fusionó desde el último pago de esta factura y ese pago no registró ningún beneficiario; verifíquelo antes de volver a pagar.",
 	'exceptions.description.approvalChainConflict': "La cadena de aprobación no puede completarse en {levels}: al menos un aprobador nombrado en ese nivel participó en la creación de esta factura, por lo que la segregación de funciones rechaza su aprobación, quedan muy pocos aprobadores para firmar y ninguna escalada puede sustituirlo. Rechácela, haga que la vuelva a registrar alguien que no sea aprobador en ese nivel y cambie el nivel en la definición del flujo de trabajo para futuras facturas.",
 	'exceptions.description.approvalChainCfoShortfall': "La cadena de aprobación no puede completarse en {levels}: esta factura necesita la aprobación de un CFO, y muy pocos de los aprobadores que aún pueden firmar ahí son CFO o tienen a un CFO como delegado por ausencia. Ninguna escalada puede incorporar a suficientes. Un aprobador nombrado en ese nivel puede designar como delegado por ausencia a un CFO que pueda aprobar esta factura. Si no, rechácela, nombre a un CFO en ese nivel en la definición del flujo de trabajo y haga que se vuelva a registrar.",
+	'exceptions.description.approvalChainOpenLevelNoCfo': "La cadena de aprobación no puede completarse en {levels}: esta factura necesita la aprobación de un CFO, y nadie activo en este espacio de trabajo tiene el rol de CFO. Asigne el rol de CFO a alguien; esa persona podrá aprobarla y la factura seguirá su curso.",
+	'exceptions.description.approvalChainOpenLevelCfosRefused': "La cadena de aprobación no puede completarse en {levels}: esta factura necesita la aprobación de un CFO, y muy pocos CFO de este espacio de trabajo pueden darla. Un CFO que participó en esta factura, o que firma otro nivel de su cadena, no puede firmar ahí. Asigne el rol de CFO a otra persona que sí pueda; esa persona podrá aprobarla y la factura seguirá su curso.",
 	'exceptions.description.complianceHoldFindings': "Pago retenido para revisión de cumplimiento ({count, plural, one {# motivo} other {# motivos}})",
 	'exceptions.description.complianceNoScreenableVendor': "La factura no tiene un proveedor que se pueda verificar",
 	'exceptions.description.complianceProviderUnavailable': "No se pudo ejecutar la verificación de sanciones: no hay adaptador para el proveedor configurado «{provider}»",
@@ -2468,6 +2470,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'No se pudo iniciar el punch-out',
 	'catalogs.punchout.toast.noCartYet':
 		'Aún no se ha devuelto ningún carrito: termine de comprar con el proveedor y luego actualice.',
+	'catalogs.punchout.sessionClosed':
+		'Esta sesión está cerrada, por lo que no se acepta un carrito enviado desde ella. Inicie una sesión nueva para volver a comprar.',
 	'catalogs.punchout.cartNotArrived':
 		"No ha llegado ningún carrito a este espacio de trabajo. Si ya envió el carrito desde el sitio del proveedor, no se aceptó como procedente del proveedor. Pida a un administrador que revise la dirección de retorno y el secreto de firma acordados con el proveedor, y vuelva a enviar el carrito.",
 	'catalogs.punchout.toast.refreshFailed': 'No se pudo actualizar la sesión',
@@ -2482,6 +2486,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': 'Abriendo…',
 	'catalogs.punchout.resume.loadFailed': 'No se pudieron cargar las sesiones que dejó abiertas.',
 	'catalogs.punchout.toast.resumeFailed': 'No se pudo abrir la sesión',
+	'catalogs.punchout.resume.discard': 'Descartar',
+	'catalogs.punchout.resume.discardAria': 'Descartar la sesión iniciada el {date}',
+	'catalogs.punchout.resume.discardConfirm': '¿Descartar esta sesión?',
+	'catalogs.punchout.resume.discardConfirmCart': '¿Descartar esta sesión y su carrito?',
+	'catalogs.punchout.resume.discardKeep': 'Conservar',
+	'catalogs.punchout.resume.discarding': 'Descartando…',
+	'catalogs.punchout.toast.discarded': 'Sesión descartada',
+	'catalogs.punchout.toast.discardFailed': 'No se pudo descartar la sesión',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': 'Presupuestos',

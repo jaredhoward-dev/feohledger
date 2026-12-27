@@ -264,8 +264,11 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   owner's email address, reset their password or end their sessions (`409
   workspace_owner_account_protected`; the roster shows the owner's email
   read-only to others and offers neither action). The owner changes their own
-  address in their row's edit dialog, with the account step-up. An identity
-  provider's rename of the owner is ignored.
+  address from their profile, confirmed from the new mailbox, like everyone
+  else: the Users page refuses a change of one's own address (`409
+  own_email_change_elsewhere`, decisions §973; `docs/authentication.md` §
+  Changing the account's address). An identity provider's rename of the owner
+  is ignored.
 * **Only the owner closes the workspace** (`403 workspace_owner_only`).
 
 * **Nothing removes the owner.** Another admin cannot deactivate or delete
@@ -506,6 +509,11 @@ name and password are theirs, and a workspace admin's change is refused
   person signs in, and a workspace that ended the person can reinstate them
   under the address it knows; the person changes these themselves (Forgot
   password for the password).
+- **A rename that goes through is stamped** (`users.email_changed_at`), which
+  ends the approve / reject links already mailed to the old address, as the
+  person's own change and a directory's rename do (decisions §973). **Nobody
+  renames themselves here:** an administrator's own address answers `409
+  own_email_change_elsewhere` and is changed from the profile.
 
 ### Independent admins and suspended settings
 

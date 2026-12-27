@@ -1341,6 +1341,29 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "it entered again.",
         {"levels": "list"},
     ),
+    # The same exception type again, for a level that names nobody (decisions
+    # §971). No approver is named there to appoint a delegate, so the way out
+    # is the CFO role: the level is open to whoever holds it, and nothing is
+    # entered again. First, a workspace where nobody active holds it (§940).
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_open_level_no_cfo",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and "
+        "nobody active in this workspace has the CFO role. Give someone the CFO role; they "
+        "can then approve it and the invoice moves on.",
+        {"levels": "list"},
+    ),
+    # ... then one whose CFOs cannot sign this invoice: segregation of duties
+    # refuses them, or another level of its chain has or needs their signature.
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_open_level_cfos_refused",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and "
+        "too few CFOs in this workspace can give it. A CFO involved in this invoice, or who "
+        "signs another level of its chain, cannot sign there. Give the CFO role to someone "
+        "else who can; they can then approve it and the invoice moves on.",
+        {"levels": "list"},
+    ),
     # `api/payments._open_compliance_hold_exception`: a FRAME over the hold's
     # reasons (`params.findings`), always — even one reason, because each
     # reason is a lower-case clause written to follow it.

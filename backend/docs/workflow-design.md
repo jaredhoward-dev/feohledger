@@ -636,18 +636,35 @@ invoice, and the segregation text otherwise. The two kinds are separate rows,
 each deduplicated against its own kind. It is reported with
 `require_segregation: false` as well. Who may approve does not change.
 
-**A level that names nobody is short of a CFO when the workspace has none**
-(decisions §940). Such a level is open to everyone who may approve, so past the
-limit it is open to the workspace's CFOs. `cfo_shortfalls` counts it as open to
-one, unless nobody active in the workspace holds the `cfo` role and may approve
-(`approval_chain.workspace_has_active_cfo`, the reading `active_cfos` makes of a
+**A level that names nobody is short of a CFO when too few of the workspace's
+CFOs can sign it** (decisions §940, §971). Such a level is open to everyone who
+may approve, so past the limit it is open to the workspace's active CFOs
+(`approval_chain.workspace_active_cfos`, the reading `active_cfos` makes of a
 named person, asked of every member: a CFO whose membership or account is
-switched off counts as none). The level is then reported at the same moments,
-under the same description code, while it still waits for a signature; a level
-at or below the limit, or already signed, is not. `find_conflicts` asks only
-when the gate applies and the chain has such a level. The report closes by a
-person, as every row of this type: once somebody active holds the role, the
-level is open to them and the invoice moves with no further step.
+switched off counts as none). `find_conflicts` reads them only when the gate
+applies and the chain has such a level, and hands them to `cfo_shortfalls`
+(`workspace_cfos`). While the level still waits for a signature it is counted
+against the CFOs the approval path would take there: not those segregation
+refuses on this invoice (`escalation_ineligible`: the uploader and
+`segregation_actor_ids`, receipt and inspection recorders), not anyone who has
+signed, or been signed for, on a level of the chain, and not one a later level
+cannot do without (`later_level_needing`). With fewer of them than the
+signatures it still needs (one for an `all` level, `required` less the seats
+filled for an `any` level) it is reported, at the same moments and under the
+same exception type, with a sentence of its own, because no approver is named
+there to appoint a delegate:
+
+| Why it is short | `description_code` | Way out the sentence gives |
+|-----------------|--------------------|----------------------------|
+| Nobody active holds the CFO role (`open_level: "no_cfo"`) | `exception.approval_chain_open_level_no_cfo` | Give someone the CFO role; the invoice then moves |
+| CFOs exist and too few can sign this invoice's level (`open_level: "cfos_refused"`) | `exception.approval_chain_open_level_cfos_refused` | Give the CFO role to someone else who can |
+
+A level at or below the limit, or already signed, is not reported. Each sentence
+is a row of its own kind (`approval_chain_conflict.sentence_of`), deduplicated
+as the others are. Nothing is entered again and nobody's approval changes: the
+CFO who entered the invoice is refused as before. The report closes by a person,
+as every row of this type: once somebody free to sign holds the role, the level
+is open to them and the invoice moves with no further step.
 
 **A signature a later level needs is refused** (decisions §885). One person
 signs one level of a chain, and only a recall takes a signature back. So
@@ -707,7 +724,13 @@ level has escalated, then approve. It refuses only when both halves are certain:
 - the sweep will reach the invoice (`review._escalation_will_come`): it is
   switched on (`FEOH_APPROVAL_ESCALATION_ENABLED`), the invoice is stored with an
   active workflow whose steps are a chain, and the approval carries no correction
-  to a figure or a routing input, which the refusal would take back.
+  to a figure or a routing input, which the refusal would take back. An invoice
+  with its workflow instance answers from its own frozen steps. One still
+  without an instance (§ Every invoice carries its workflow) answers from the
+  active workflow of its entity, as `review.resolve_approval_config` reads it,
+  while it is in review: the sweep's next tick freezes those steps onto it and
+  sweeps it (decisions §941), so the signature is refused before that tick too
+  (decisions §972). The refusal leaves no instance behind; the sweep creates it.
 
 Otherwise the signature is accepted as before, and the conflict report says so
 when the level is then stuck. The refusals of `advance_approval_chain` win over

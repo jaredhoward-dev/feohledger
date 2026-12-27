@@ -261,6 +261,7 @@ async def lifespan(app: FastAPI):
     from app.services.merge_readback_sweep import run_merge_readback_loop
     from app.services.owner_claims import run_claim_loop as run_owner_claims_loop
     from app.services.payment_reconciler import run_reconciler_loop
+    from app.services.punchout_session_expiry import run_punchout_session_expiry_loop
     from app.services.qms_sync import run_qms_sync_loop
     from app.services.recurring_invoices import run_recurring_invoices_loop
     from app.services.retention_sweep import run_retention_loop
@@ -482,6 +483,16 @@ async def lifespan(app: FastAPI):
             run_signup_verification_purge_loop(), name="signup-verification-purge"
         )
 
+    # Abandoned punch-out sessions (decisions §970): a `pending` session nobody
+    # sent a cart back for becomes `expired` after a day, so it leaves the
+    # buyer's list and the return route stops accepting a cart under its
+    # BuyerCookie. ON by default: our own databases only.
+    punchout_session_expiry_task: asyncio.Task | None = None
+    if settings.punchout_session_expiry_enabled:
+        punchout_session_expiry_task = start_sweep(
+            run_punchout_session_expiry_loop(), name="punchout-session-expiry"
+        )
+
     try:
         yield
     finally:
@@ -515,6 +526,7 @@ async def lifespan(app: FastAPI):
             owner_claims_task,
             erasure_deferral_task,
             signup_verification_task,
+            punchout_session_expiry_task,
         ):
             if task is not None:
                 task.cancel()

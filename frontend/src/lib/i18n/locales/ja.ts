@@ -874,6 +874,8 @@ export const messages = {
 	'exceptions.description.payeeUnrecordedAfterMerge': "前回の支払い以降に仕入先が統合されましたが、その支払いには支払先が記録されていません。再度支払う前に確認してください。",
 	'exceptions.description.approvalChainConflict': "{levels} で承認チェーンを完了できません。そのレベルで指名された承認者の少なくとも1人がこの請求書の作成に関与しているため、職務分掌によりその承認は拒否され、署名できる承認者が足りず、エスカレーションでも代替できません。請求書を却下してそのレベルの承認者ではない人に再入力してもらい、今後の請求書のためにワークフロー定義のレベルを変更してください。",
 	'exceptions.description.approvalChainCfoShortfall': "{levels} で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、そのレベルで署名できる残りの承認者のうち、CFO である人、または CFO を不在時の代理人にしている人が足りません。エスカレーションでも必要な人数を加えられません。そのレベルで指名された承認者は、この請求書を承認できる CFO を不在時の代理人に設定できます。それ以外の場合は、請求書を却下し、ワークフロー定義のそのレベルに CFO を指名してから再入力してもらってください。",
+	'exceptions.description.approvalChainOpenLevelNoCfo': "{levels} で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、このワークスペースに CFO ロールを持つ有効なメンバーがいません。誰かに CFO ロールを付与すると、その人が承認でき、請求書が先へ進みます。",
+	'exceptions.description.approvalChainOpenLevelCfosRefused': "{levels} で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、承認できる CFO が足りません。この請求書に関与した CFO や、チェーンの別のレベルで署名する CFO は署名できません。承認できる別の人に CFO ロールを付与すると、請求書が先へ進みます。",
 	'exceptions.description.complianceHoldFindings': "コンプライアンス審査のため支払いを保留中（{count, plural, other {#件の理由}}）",
 	'exceptions.description.complianceNoScreenableVendor': "請求書に審査可能な仕入先がありません",
 	'exceptions.description.complianceProviderUnavailable': "制裁スクリーニングを実行できませんでした: 設定されたプロバイダー「{provider}」のアダプターがありません",
@@ -2434,6 +2436,8 @@ export const messages = {
 	'catalogs.punchout.toast.startFailed': 'パンチアウトを開始できませんでした',
 	'catalogs.punchout.toast.noCartYet':
 		'カートはまだ返されていません — サプライヤーでの買い物を完了してから更新してください。',
+	'catalogs.punchout.sessionClosed':
+		'このセッションは終了しているため、ここから送信されたカートは受け付けられません。買い物をやり直すには新しいセッションを開始してください。',
 	'catalogs.punchout.cartNotArrived':
 		"このワークスペースにカートが届いていません。サプライヤーのサイトからすでにカートを送信した場合、サプライヤーからのものとして受け付けられませんでした。サプライヤーと取り決めた返送先アドレスと署名シークレットを管理者に確認してもらい、カートをもう一度送信してください。",
 	'catalogs.punchout.toast.refreshFailed': 'セッションを更新できませんでした',
@@ -2448,6 +2452,14 @@ export const messages = {
 	'catalogs.punchout.resume.opening': '開いています…',
 	'catalogs.punchout.resume.loadFailed': '開いたままのセッションを読み込めませんでした。',
 	'catalogs.punchout.toast.resumeFailed': 'セッションを開けませんでした',
+	'catalogs.punchout.resume.discard': '破棄',
+	'catalogs.punchout.resume.discardAria': '{date} に開始したセッションを破棄',
+	'catalogs.punchout.resume.discardConfirm': 'このセッションを破棄しますか?',
+	'catalogs.punchout.resume.discardConfirmCart': 'このセッションとカートを破棄しますか?',
+	'catalogs.punchout.resume.discardKeep': '残す',
+	'catalogs.punchout.resume.discarding': '破棄しています…',
+	'catalogs.punchout.toast.discarded': 'セッションを破棄しました',
+	'catalogs.punchout.toast.discardFailed': 'セッションを破棄できませんでした',
 
 	// Budgets (routes/budgets/+page.svelte)
 	'budgets.title': '予算',

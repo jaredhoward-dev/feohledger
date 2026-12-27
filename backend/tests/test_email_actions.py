@@ -23,7 +23,7 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config import settings
 from app.models.exception import Exception as APException
@@ -889,3 +889,64 @@ async def test_reviewer_owing_legal_acceptance_is_refused_without_spending_the_l
             resp = await c.post(f"/api/invoices/email-action/{token}/confirm")
     assert "approved" in resp.text.lower(), resp.text
     assert await _status(realdb, inv_id) == InvoiceStatus.approved
+
+
+# ---------------------------------------------------------------------------
+# A link mailed before an administrator moved the reviewer's address
+# (decisions §973, follows §952)
+# ---------------------------------------------------------------------------
+
+
+async def test_link_mailed_before_an_admin_changed_the_reviewers_address_is_refused(
+    realdb, signing_key
+):
+    """An administrator's rename stamps `users.email_changed_at` as the
+    person's own change does, so the approve link already sitting in the old
+    mailbox stops working, and nothing about the refusal spends it: with the
+    stamp put back before the link's mint time the same link approves."""
+    from datetime import timedelta
+
+    from app.models.user import User
+
+    info = realdb.info("a")
+    reviewer = info.users["ap_manager"]
+    inv_id = await _make_invoice(realdb, uploaded_by_id=info.users["admin"])
+    token = _token(realdb, inv_id)
+    ctrl = realdb.control_sessionmaker()
+    async with ctrl() as s:
+        before = (await s.execute(select(User.email).where(User.id == reviewer))).scalar_one()
+    moved = f"moved-{uuid.uuid4().hex[:8]}@example.test"
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            renamed = await c.patch(f"/api/admin/users/{reviewer}", json={"email": moved})
+            assert renamed.status_code == 200, renamed.text
+        async with ctrl() as s:
+            stamped = (
+                await s.execute(select(User.email_changed_at).where(User.id == reviewer))
+            ).scalar_one()
+        assert stamped is not None
+
+        async with realdb.client(key="a", role=None) as c:
+            refused = await c.post(f"/api/invoices/email-action/{token}/confirm")
+            assert "Account unavailable" in refused.text, refused.text
+            assert "approved" not in refused.text.lower()
+            assert await _status(realdb, inv_id) == InvoiceStatus.ready_for_review
+
+            # The stamp is what refused it: dated before the link was minted,
+            # the same link acts.
+            async with ctrl() as s:
+                await s.execute(
+                    update(User)
+                    .where(User.id == reviewer)
+                    .values(email_changed_at=stamped - timedelta(hours=1))
+                )
+                await s.commit()
+            resp = await c.post(f"/api/invoices/email-action/{token}/confirm")
+        assert "approved" in resp.text.lower(), resp.text
+        assert await _status(realdb, inv_id) == InvoiceStatus.approved
+    finally:
+        async with ctrl() as s:
+            await s.execute(
+                update(User).where(User.id == reviewer).values(email=before, email_changed_at=None)
+            )
+            await s.commit()

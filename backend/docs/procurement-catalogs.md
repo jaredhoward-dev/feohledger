@@ -255,7 +255,9 @@ visibly wrong to the buyer approving the requisition, a tax-priced one is not.
 
 `PunchoutSession` (tenant-scoped, migration `0045_punchout_sessions`) carries
 `buyer_cookie` (unique correlation token), `status`
-(`pending → returned → converted`, plus `expired` / `cancelled`),
+(`pending → returned → converted`; `pending → expired` by the sweep and
+`pending` / `returned → cancelled` by the buyer's discard, § Closing a session
+nobody converted),
 `requested_by_user_id`, `start_url`, the returned `cart_items` (JSONB — money as
 string-Decimal, no PII), `cart_total` (`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183)), `currency`, and
 `converted_requisition_id`. `org_id` + `entity_id` scope it like every other
@@ -280,11 +282,13 @@ book the requisition, its approval cap and its budget draw in an invented one.
 | `GET /catalogs/{id}/punchout/sessions` | admin / ap_manager / ap_clerk / cfo | The caller's **own** open (`pending` / `returned`) sessions on the catalog, as summaries: the panel's way back to a session it no longer holds (below, decisions §939). |
 | `GET /catalogs/punchout/sessions/{id}` | admin / ap_manager / ap_clerk / cfo | Read the session + (once returned) the cart, or `cart_refusal`: why the last cart was not accepted, or `cart_overdue`: it has waited too long for one (below). |
 | `POST /catalogs/punchout/sessions/{id}/convert` | admin / ap_manager / ap_clerk | Returned cart → requisition. **Idempotent + row-locked** (`SELECT … FOR UPDATE` on the session; a session already carrying `converted_requisition_id` returns its existing requisition with `created=false`). Reuses `requisition_service` primitives (`line_total` / `recompute_total` / `next_requisition_number`) — never duplicated. |
+| `POST /catalogs/punchout/sessions/{id}/discard` | admin / ap_manager / ap_clerk | The caller's **own** `pending` / `returned` session → `cancelled`, audited (decisions §970). **Idempotent + row-locked**: a session already `cancelled` answers the same 200 and writes nothing. Another buyer's session is the 404 of one that does not exist; a `converted` or `expired` one is 409 `punchout_session_not_open`. Answers the session's summary. |
 | `POST /catalogs/punchout/return/{slug}` | **PUBLIC-by-design** | The supplier cart return. No JWT. A refused cart (`invalid_cart_currency` / `invalid_cart_line` / `mixed_cart_currency`) is a silent 204 here; the buyer reads why on the session (below). |
 
 Every state-changing op writes a `dispatch_audit` row
 (`punchout.session_started` / `punchout.cart_returned` / `punchout.cart_refused` /
-`punchout.session_converted`).
+`punchout.session_converted` / `punchout.session_cancelled` /
+`punchout.session_expired`).
 
 ### Getting back to a session the buyer left
 
@@ -307,14 +311,15 @@ from the app.
   resumed session is shown exactly as a started one is, the overdue note
   (§916) included, with no second path to keep in step.
 - **Returned carts first, then the newest, cut at 20**
-  (`api/catalogs.OPEN_PUNCHOUT_SESSIONS_LIMIT`). Nothing closes a session a
-  buyer walked away from, so one buyer can leave many `pending` rows; the order
-  keeps a cart that is waiting to be converted from being pushed off the list
-  by them.
+  (`api/catalogs.OPEN_PUNCHOUT_SESSIONS_LIMIT`). One buyer can leave several
+  `pending` rows in a day; the order keeps a cart that is waiting to be
+  converted from being pushed off the list by them. A row leaves the list
+  when the buyer discards it or the sweep expires it (§ Closing a session
+  nobody converted).
 - **In the panel.** On opening, `PunchoutModal` asks for the list and, when it
   is not empty, shows it under Start as "Sessions you left open"
   (`PunchoutResumeList`): status, when it was started, and for a returned cart
-  its line count and total, each with a Resume button. A list that cannot be
+  its line count and total, each with a Resume and a Discard button. A list that cannot be
   loaded is stated with a Retry (`LoadError`); Start is unaffected. A `cfo`
   may call the endpoint, as for the session read, and gets an empty list since
   a `cfo` cannot start a session.
@@ -480,10 +485,54 @@ A zero price is a legitimate line (a free item) and is accepted. An accepted
 line is stored at the columns' own scale (`"12.50"`, `"1.0000"` in the
 session's `cart_items`), so the cart reads as the requisition line will.
 
+### Closing a session nobody converted
+
+Decisions §970. `PunchoutSessionStatus` always had `expired` and `cancelled`,
+and nothing wrote either: every Start left a `pending` row for good, on the
+buyer's list and with a BuyerCookie the return route would still take a cart
+under. Two things close a session now, and each writes an audit row.
+
+- **The buyer discards it.** `POST /catalogs/punchout/sessions/{id}/discard`
+  moves the caller's own `pending` or `returned` session to `cancelled`
+  (`catalog_service.discard_session`; audit `punchout.session_cancelled` with
+  `catalog_id`, `provider`, `from_status`, `cart_line_count`). Own means
+  `requested_by_user_id` is the signed-in user, as on the list: an admin
+  cannot discard a clerk's session, and is answered the 404 of a session that
+  does not exist. A second discard answers the same 200 and writes nothing. A
+  `converted` or `expired` session is 409 `punchout_session_not_open` (a coded
+  refusal, six locales). The row is locked, as the return route and convert
+  lock it, so a cart cannot land on, or a requisition come from, a session
+  being discarded. A returned session keeps its cart on the row as the record
+  of what was given up; nothing reads the cart of a session that is not
+  `returned`, and `convert` refuses it (422).
+- **The sweep expires it.** `services/punchout_session_expiry` (sweep
+  `punchout-session-expiry`, on by default, hourly) moves each `pending`
+  session started more than `FEOH_PUNCHOUT_SESSION_EXPIRY_HOURS` ago (default
+  24, minimum 1) to `expired`, by the database's own clock, with audit
+  `punchout.session_expired` (`actor_id` NULL: the system). In batches of 200,
+  each its own transaction; a row another transaction holds is skipped and read
+  again next tick. One workspace that fails is counted and does not stop the
+  others.
+- **A `returned` session never expires.** It holds a cart the supplier handed
+  over and the buyer has not decided on; the supplier may be holding the quote.
+  Nothing is waiting on it, it leads the buyer's list, and the buyer can now
+  discard it. Expiring it would throw away shopping without anyone choosing to.
+- **A closed session takes no cart.** The return route accepts a cart for a
+  `pending` session only and drops any other as `session_not_pending`, so both
+  closures also end the BuyerCookie as a key a cart is accepted under.
+- **In the panel.** Each row of "Sessions you left open" has Discard beside
+  Resume. Discard asks again in the row ("Discard this session?", or "Discard
+  this session and its cart?" for a returned one) with Discard and Keep, then
+  the row leaves the list. A refusal is shown and the list is read again, since
+  it means the list was stale.
+
 ### Env vars
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
+| `FEOH_PUNCHOUT_SESSION_EXPIRY_ENABLED` | `true` | The abandoned-session sweep (`punchout-session-expiry`, decisions §970). On by default: our own databases only. |
+| `FEOH_PUNCHOUT_SESSION_EXPIRY_HOURS` | `24` | How long a `pending` session waits for a cart before the sweep expires it (minimum 1). |
+| `FEOH_PUNCHOUT_SESSION_EXPIRY_INTERVAL_SECONDS` | `3600` | How often the sweep runs (minimum 60). |
 | `FEOH_PUNCHOUT_PROVIDER` | `mock` | Adapter — `mock` (in-process default) \| `cxml`. Per-org override `Organization.settings.punchout.provider`. |
 | `FEOH_PUNCHOUT_SHARED_SECRET` | (empty) | cXML supplier credential — **no hardcoded fallback**; sops in deployed. Per-org override: the `punchout` block's `shared_secret`, sealed in `provider_credentials`, written only by `PUT /api/organization/credentials/punchout`; `PATCH /api/organization` refuses it (decisions §659). |
 | `FEOH_PUNCHOUT_SHARED_SECRET_HOST` | (empty) | The supplier host the process-level secret may be sent to; empty → it is never sent. The per-org secret's host is `shared_secret_host`, sealed beside it (decisions §895). |
@@ -501,7 +550,8 @@ session's `cart_items`), so the cart reads as the requisition line will.
 - `PunchoutModal` (`frontend/src/lib/components/modals/PunchoutModal.svelte`) —
   start a session, watch for the cart, convert it; lists the buyer's own open
   sessions through `PunchoutResumeList.svelte` beside it (§ Getting back to a
-  session the buyer left).
+  session the buyer left), each with a Discard (§ Closing a session nobody
+  converted).
 - API helpers: `frontend/src/lib/api/catalogs.ts`; types:
   `frontend/src/lib/types/catalog.ts`.
 
@@ -523,4 +573,11 @@ sessions only, `pending` / `returned` only with returned first, one catalog's
 only, the summary's exact keys (no BuyerCookie), the cap, every role, 401
 unauthenticated and 404 across tenants; its entity scope is in
 `tests/test_procurement_entity_scope.py`. The panel's side is
-`frontend/src/lib/types/catalog.test.ts`.
+`frontend/src/lib/types/catalog.test.ts`. Closing a session (decisions §970):
+the discard of a pending and of a returned session with its audit row, the
+replay, own sessions only (404 for another buyer, 403 `cfo`, 401, 404 across
+tenants), the 409 for a converted or expired one, a cart sent to a cancelled
+or expired session dropped as `session_not_pending`, and the sweep (the age
+boundary, `returned` and `cancelled` left alone, the audit row, a second run,
+a backlog larger than one batch, the setting, one unreachable workspace). The
+row's side is `frontend/src/lib/components/modals/PunchoutResumeList.test.ts`.
