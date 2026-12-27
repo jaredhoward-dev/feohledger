@@ -4504,6 +4504,10 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'Diese Rechnung wird noch ausgelesen. Warten Sie, bis die Extraktion abgeschlossen ist.';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       'Eine Genehmigung wird je Rechnung einzeln und mit Begründung zurückgenommen: Verwenden Sie „Genehmigung zurücknehmen“ an der Rechnung.';
 

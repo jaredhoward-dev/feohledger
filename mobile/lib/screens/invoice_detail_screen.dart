@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
@@ -55,6 +57,22 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
   ActionVerdict _recall = ActionVerdict.unanswered;
   ActionVerdict _voidErp = ActionVerdict.unanswered;
 
+  // The server's `edit_financials` verdict on an invoice waiting for its AI
+  // read (backend decisions §996), asked only while it is `pending`. Edit is
+  // held until it is allowed: the read replaces the fields when it lands. The
+  // server allows it on a `pending` invoice no read is coming for.
+  ActionVerdict _editVerdict = ActionVerdict.unanswered;
+
+  // Looks again while the invoice is `pending`, so the fields fill in and Edit
+  // opens when the read lands. The web's schedule (`utils/extractionWatch.ts`):
+  // backing off, and over after ten minutes; a pull-to-refresh starts it again.
+  static const _firstReadCheck = Duration(seconds: 2);
+  static const _longestReadCheck = Duration(seconds: 15);
+  static const _readWatchBudget = Duration(minutes: 10);
+  Timer? _readWatch;
+  Duration _nextReadCheck = _firstReadCheck;
+  Duration _readWatched = Duration.zero;
+
   // Where the verdict read stands. A loading or failed read leaves every
   // verdict unanswered, exactly like a role that may do nothing — so the
   // action bar says which it is (a placeholder, or "couldn't check") instead
@@ -74,7 +92,16 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     _loadActivity();
   }
 
+  @override
+  void dispose() {
+    _readWatch?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    _readWatch?.cancel();
+    _nextReadCheck = _firstReadCheck;
+    _readWatched = Duration.zero;
     setState(() {
       _loading = true;
       _error = null;
@@ -87,7 +114,10 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       setState(() {
         _invoice = invoice;
         _loading = false;
+        _editVerdict = ActionVerdict.unanswered;
       });
+      _watchRead();
+      await _loadEditVerdict(invoice);
       await _loadVerdicts(invoice);
     } catch (e) {
       if (!mounted) return;
@@ -96,6 +126,53 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         _loading = false;
       });
     }
+  }
+
+  bool get _awaitingRead => _invoice?.status == InvoiceStatus.pending;
+
+  /// Whether a `pending` [invoice] may be edited. A failed ask keeps the last
+  /// answer; [_checkRead] asks again.
+  Future<void> _loadEditVerdict(Invoice invoice) async {
+    if (invoice.status != InvoiceStatus.pending) return;
+    try {
+      final verdicts = await InvoiceApi.reviewActions(invoice.id);
+      if (!mounted) return;
+      setState(() {
+        _editVerdict = ActionVerdict.fromVerdicts(verdicts, 'edit_financials');
+      });
+    } catch (_) {
+      // Unanswered holds Edit, which is the safe side of not knowing.
+    }
+  }
+
+  /// Schedule the next look at a `pending` invoice.
+  void _watchRead() {
+    _readWatch?.cancel();
+    if (!mounted || !_awaitingRead || _readWatched >= _readWatchBudget) return;
+    final wait = _nextReadCheck;
+    _readWatched += wait;
+    final longer = wait * 1.5;
+    _nextReadCheck = longer < _longestReadCheck ? longer : _longestReadCheck;
+    _readWatch = Timer(wait, _checkRead);
+  }
+
+  /// One quiet look (no spinner): the read landed, or it is still on its way.
+  Future<void> _checkRead() async {
+    try {
+      final invoice = await InvoiceApi.getById(widget.invoiceId);
+      // A reload meanwhile has already shown a newer copy.
+      if (!mounted || !_awaitingRead) return;
+      if (invoice.status == InvoiceStatus.pending) {
+        await _loadEditVerdict(invoice);
+      } else {
+        setState(() => _invoice = invoice);
+        await _loadVerdicts(invoice);
+        await _loadActivity();
+      }
+    } catch (_) {
+      // Offline or a failed request: the next look asks again.
+    }
+    _watchRead();
   }
 
   /// Ask the server which workflow actions this user may take on [invoice].
@@ -292,6 +369,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
             localizeCodedRefusal(l, store.updateErrorDetail) ??
             store.actionError ??
             '';
+        final detail = store.updateErrorDetail;
+        if (detail is Map && detail['code'] == 'invoice_still_extracting') {
+          // A read began since this screen loaded the invoice: show it.
+          await _load();
+        }
         _showSnack(l.invoiceDetailUpdateFailed(reason));
       }
     } finally {
@@ -391,7 +473,9 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
               label: l.invoiceDetailEditLabel,
               tooltip: l.invoiceDetailEdit,
               icon: const Icon(Icons.edit),
-              onPressed: _submitting ? null : _edit,
+              onPressed: _submitting || (_awaitingRead && !_editVerdict.allowed)
+                  ? null
+                  : _edit,
             ),
         ],
       ),
@@ -445,6 +529,22 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
             Text(
               formatMoney(inv.amount, currency: inv.currency),
               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            ),
+          ],
+
+          // Why Edit is held while the AI reads the document.
+          if (_awaitingRead &&
+              _editVerdict.code == 'invoice_still_extracting') ...[
+            const SizedBox(height: 16),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _refusalText(l, _editVerdict) ?? '',
+                key: const ValueKey('invoice-still-reading'),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
           ],
 

@@ -964,6 +964,76 @@ void main() {
     expect(find.textContaining('SENTINEL'), findsNothing);
   });
 
+  // Backend decisions §996: the AI read replaces the fields when it lands, so
+  // Edit is held, with the reason, until it does.
+  group('an invoice still being read', () {
+    const reading = {
+      'edit_financials': {
+        'code': 'invoice_still_extracting',
+        'message': 'SERVER ENGLISH SENTINEL',
+        'params': <String, dynamic>{},
+      },
+    };
+    final notice = find.byKey(const ValueKey('invoice-still-reading'));
+
+    IconButton editButton(WidgetTester tester) => tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.edit),
+        matching: find.byType(IconButton),
+      ),
+    );
+
+    testWidgets('holds Edit with the reason, and opens it when the read lands', (
+      tester,
+    ) async {
+      var landed = false;
+      await _arrange(
+        _detailClient(
+          _invoiceJson('1', status: 'pending'),
+          onGet: () => _json(
+            landed
+                ? _invoiceJson('1', status: 'new', vendor: 'Read Vendor')
+                : _invoiceJson('1', status: 'pending'),
+          ),
+          reviewActions: reading,
+        ),
+      );
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, notice);
+
+      expect(
+        tester.widget<Text>(notice).data,
+        'This invoice is still being read. Wait for extraction to finish.',
+      );
+      expect(editButton(tester).onPressed, isNull);
+
+      landed = true;
+      await tester.pump(const Duration(seconds: 2));
+      await _pumpUntil(tester, find.text('Read Vendor'));
+
+      expect(find.text('Read Vendor'), findsOneWidget);
+      expect(notice, findsNothing);
+      expect(editButton(tester).onPressed, isNotNull);
+    });
+
+    testWidgets('can be edited when the server says no read is coming', (
+      tester,
+    ) async {
+      await _arrange(
+        _detailClient(
+          _invoiceJson('1', status: 'pending'),
+          reviewActions: const {'edit_financials': null},
+        ),
+      );
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, find.text('Acme Corp'));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(notice, findsNothing);
+      expect(editButton(tester).onPressed, isNotNull);
+    });
+  });
+
   testWidgets('a paid-invoice refusal is stated from its code, not the '
       "server's English", (tester) async {
     // Backend decisions §857, §863: a save the payment freeze refuses names

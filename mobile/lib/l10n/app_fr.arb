@@ -1010,6 +1010,7 @@
   "codedRefusalInvoiceNotInReview": "Cette facture n'est pas en attente de revue ; elle ne peut donc être ni approuvée ni rejetée.",
   "codedRefusalInvoiceBulkNotFound": "Cette facture est introuvable dans l’entité sélectionnée.",
   "codedRefusalInvoiceStatusImmutable": "Cette facture est au statut {status} : elle ne peut plus être modifiée.",
+  "codedRefusalInvoiceStillExtracting": "Cette facture est encore en cours de lecture. Attendez la fin de l’extraction.",
   "codedRefusalInvoiceRecallOneAtATime": "Une approbation se retire une facture à la fois, avec un motif : utilisez « Retirer l'approbation » sur la facture.",
   "codedRefusalInvoiceBulkRefused": "Cette facture n'a pas pu passer au statut {status}.",
   "codedRefusalInvoiceChecksUnsettled": "Les contrôles de cette facture n'ont pas pu être terminés : les données dont ils dépendent changeaient sans cesse ou un service externe a mis trop de temps à répondre. Aucune modification de la facture n'a été enregistrée. Veuillez réessayer.",

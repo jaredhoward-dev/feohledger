@@ -6437,6 +6437,12 @@ abstract class AppLocalizations {
   /// **'This invoice is {status}, so it can no longer be changed.'**
   String codedRefusalInvoiceStatusImmutable(String status);
 
+  /// Coded refusal invoice_still_extracting: the AI read of the document is still running, so an edit or a move to draft is refused.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice is still being read. Wait for extraction to finish.'**
+  String get codedRefusalInvoiceStillExtracting;
+
   /// Coded refusal `invoice_recall_one_at_a_time`: a bulk move to Ready for Review of an approved invoice, which only Recall approval may do. Names the invoiceDetailRecall button.
   ///
   /// In en, this message translates to:
