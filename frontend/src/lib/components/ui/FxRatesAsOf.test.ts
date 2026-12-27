@@ -31,8 +31,8 @@ const html = (rates: DisplayFxRate[] | null | undefined) =>
 /** The visible text, whitespace collapsed (ICU puts U+202F before AM/PM). */
 const text = (body: string) =>
 	body
-		.replace(/<!--.*?-->/g, '')
-		.replace(/<[^>]*>/g, '')
+		.split(/<[^>]*>/)
+		.join('')
 		.replace(/\s+/g, ' ')
 		.trim();
 
