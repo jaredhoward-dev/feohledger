@@ -23,7 +23,7 @@ tenant-scoped + `EntityMixin` + `TimestampMixin`). Money is exact: `amount` is
 |-------|------|-------|
 | `id` | uuid PK | |
 | `name` | varchar(200) | Human label, e.g. "Acme Towers — monthly rent". Required. |
-| `vendor_id` | uuid FK → vendors | Nullable so a template can be drafted before the vendor exists, but the sweep needs it set to generate. Indexed. |
+| `vendor_id` | uuid FK → vendors | Nullable so a template can be drafted before the vendor exists, but the sweep needs it set to generate. Indexed. Create, and a PATCH that changes it, accept only a vendor of the template's own `entity_id` or one with no entity (`vendor_matching.get_vendor_in_scope`, `row_entity=True`), else 404; a malformed id is 400. An unchanged vendor is not judged (`docs/decisions.md` §1017). |
 | `vendor_name` | varchar(255) | Denormalised for display (mirrors `Invoice`). |
 | `description` | varchar(500) | |
 | `amount` | numeric(15,2) | Fixed amount stamped onto each generated invoice. Required to generate. |
@@ -178,6 +178,27 @@ lock. With the rule off and no rate needed, nothing is asked.
 **The sweep never moves money.** It only creates an `Invoice` in the queue; the
 CFO-gated payment run is what funds it, exactly as for a manually-uploaded bill.
 
+### A schedule edit keeps the period still owed
+
+A PATCH of `day_of_period` or `start_date` on an active template re-seeds
+`next_run_on` from the start of the period the cursor was in, or from today if
+that is earlier. It used to seed from today only, so moving the run day from the 15th to the
+5th on the 10th sent the cursor to next month and this month was never raised;
+a back-fill still running lost every remaining period the same way. The
+period now keeps its place on the new day: if that day has passed, the next
+tick raises it, dated the new day. A new `cadence` still starts from today,
+because it divides time into other periods and going back would raise the
+earlier months of a quarter already billed (`docs/decisions.md` §1017).
+
+### Every write locks the template first
+
+PATCH, pause, end and delete read the template `FOR UPDATE`, as `generate-now`,
+`resume` and the sweep do. Unlocked, two people editing at once each wrote their
+own `material_editor_ids` list, so one of them could still approve what the
+template raises; a pause that had read `active` wrote `paused` over a template
+ended meanwhile, which could then be resumed; and a delete racing a generation
+hit the foreign key and answered 500 instead of its 409.
+
 ### `end_date` is a hard stop
 
 A template whose `end_date` passes without anyone calling `/end` stays
@@ -195,7 +216,7 @@ Periods that fell between an old `end_date` and an extension are **not**
 back-filled — the same rule `resume` follows for the time a template slept.
 `tests/test_recurring_invoices.py` pins each row.
 
-Every re-seed "from today" — resume, a schedule edit, an end-date extension —
+Every re-seed "from today" — resume, a new cadence, an end-date extension —
 skips a period that has **already been generated** (`last_period_key`). Without
 that, on a run day the cursor landed on today's period right after
 `generate-now` had raised it, and the template showed a next run it would never
@@ -637,6 +658,9 @@ seeded tenant. Additive + skip-if-exists, like the rest of `seed_extras`.
   inside the model call on all three doors; a changed template, history or
   cadence asked about again; giving up; a model failure; racing generations;
   catch-up; the rule off.
+- `backend/tests/test_recurring_template_edits.py` — the vendor link's entity
+  scope, two writes at once on one template (editors, pause against end, delete
+  against a generation), and the owed period a schedule edit keeps.
 - Backend `pytest` covers the model, the schemas, the router (CRUD + lifecycle +
   the `409`-once-generated delete guard), the period_key derivation, and the
   idempotency invariant (a double generate for one period creates exactly one
