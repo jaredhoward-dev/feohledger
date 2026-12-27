@@ -40,6 +40,7 @@ import ipaddress
 import socket
 
 from app.config import settings
+from app.utils.url_safety import _is_unsafe_ip
 
 # One generic message for EVERY rejection path (bad scheme, missing host, DNS
 # failure, non-public address) — the response must not disclose which internal
@@ -63,11 +64,19 @@ def _is_blocked(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     in the IANA special-purpose registries, but a multicast group is never a
     legitimate webhook receiver. IPv4-mapped IPv6 is unwrapped first so
     ``::ffff:10.0.0.1`` is judged as ``10.0.0.1``.
+
+    ``url_safety``'s rule for every other outbound host applies on top. The
+    stdlib calls the NAT64 prefix ``64:ff9b::/96``, the IPv4-compatible
+    ``::/96`` and site-local ``fec0::/10`` "global", though the first two carry
+    an IPv4 address inside (``64:ff9b::a9fe:a9fe`` is 169.254.169.254). That
+    rule refuses the first two; site-local is named here (decisions §1023).
     """
     mapped = getattr(addr, "ipv4_mapped", None)
     if mapped is not None:
         addr = mapped
-    return not addr.is_global or addr.is_multicast
+    if getattr(addr, "is_site_local", False):  # IPv6 only
+        return True
+    return not addr.is_global or addr.is_multicast or _is_unsafe_ip(addr)
 
 
 async def _resolve_host(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:

@@ -90,6 +90,9 @@ def _stub_resolve(monkeypatch, addresses=None, error=None):
         "http://[::ffff:10.0.0.1]/hook",  # IPv4-mapped IPv6 wrapping RFC1918
         "http://[::ffff:127.0.0.1]/hook",  # IPv4-mapped IPv6 wrapping loopback
         "https://[::]/hook",  # IPv6 unspecified
+        "http://[64:ff9b::a9fe:a9fe]/hook",  # NAT64 (RFC 6052) wrapping the IMDS address
+        "http://[::7f00:1]/hook",  # deprecated IPv4-compatible IPv6 wrapping loopback
+        "http://[fec0::1]/hook",  # deprecated IPv6 site-local
     ],
 )
 @pytest.mark.asyncio
@@ -137,6 +140,7 @@ async def test_guard_rejects_malformed_or_non_http_urls(target):
         ["::1"],  # AAAA → loopback
         ["fc00::2"],  # AAAA → ULA
         ["::ffff:192.168.0.9"],  # AAAA → IPv4-mapped private
+        ["64:ff9b::a00:7"],  # AAAA → NAT64 wrapping 10.0.0.7
         [PUBLIC_V4, "169.254.169.254"],  # mixed: ONE private address poisons it
         [PUBLIC_V6, "127.0.0.1"],  # mixed across families
     ],
