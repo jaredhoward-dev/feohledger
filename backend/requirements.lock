@@ -12,9 +12,9 @@ annotated-types==0.7.0 \
     --hash=sha256:1f02e8b43a8fbbc3f3e0d4f0f4bfc8131bcb4eebe8849b8e5c773f3a1c582a53 \
     --hash=sha256:aff07c09a53a08bc8cfccb9c85b05f1aa9a2a6f23728d790723543408344ce89
     # via pydantic
-anthropic==2.20.0 \
-    --hash=sha256:0aeaf59a2136432f2eb56cb99c4567c0e3fb1f844f6a6809fa4b49ab562f88f9 \
-    --hash=sha256:ccea8215a31c3bf5d81eb583c68a4017e1508cb605d2462f65a5cc41ea2d0281
+anthropic==2.23.0 \
+    --hash=sha256:1a3dd47a77667a093bf5011a004ec481710389c69e9e34f2cdf5d57a2263dcb8 \
+    --hash=sha256:20ef5763f40b12ac1410716ae5f834c0db7c9b56bbc3308261943cdd7badbac4
     # via backend (pyproject.toml)
 anyio==4.16.0 \
     --hash=sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb \
@@ -580,9 +580,9 @@ docstring-parser==0.18.0 \
     --hash=sha256:292510982205c12b1248696f44959db3cdd1740237a968ea1e2e7a900eeb2015 \
     --hash=sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b
     # via anthropic
-fastapi==0.168.0 \
-    --hash=sha256:7f7f382445916c61eea70106ba4929099f661c17caf63f4e1d05e8013ec4e78d \
-    --hash=sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98
+fastapi==0.169.1 \
+    --hash=sha256:2c3bdf812f96a5c4da374312e888acf53616422f1bd37245ad012d8fd8fb1538 \
+    --hash=sha256:36fc8b54417050d6f22dda732c604764e0a433130430019cca8b9ade5ebca995
     # via backend (pyproject.toml)
 flatbuffers==25.12.19 \
     --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4
@@ -1544,23 +1544,24 @@ pydantic-settings==2.16.4 \
     --hash=sha256:4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75 \
     --hash=sha256:673acf91cd87e608bdebb9fe45796ba643714357299f9484642d5601b145b508
     # via backend (pyproject.toml)
-pymupdf==2.2 \
-    --hash=sha256:593ad37f814496e359dea5c4d7532856842988bf35320cb3e25d03e9438ae236 \
-    --hash=sha256:62f4e616192d86419f94ce59c9de498e5f735c682908488c1305f4acec8b0dc0 \
-    --hash=sha256:bc54f498f0b0cb0f8c082c0171705369bcc0b4d9856810704cfdc1e31b7c9013 \
-    --hash=sha256:c22e081d07d4b5596ca11c4fda6c8a6bd882205cebe956e063796672374a5e76 \
-    --hash=sha256:c682ff3c7a3ee82364409590f970e66a208774564c6bec642c699797351824b7
+pymupdf==2.3 \
+    --hash=sha256:2750f14124e11712b714b13a1c51ed6c501901749179587f460149c0ff3f6e22 \
+    --hash=sha256:502d97177cac9e5d65c69d0b299c1fe7cbfef56473ff5cf12d27fb10237d5f9f \
+    --hash=sha256:5044773c007da38aa8060570145ce93623fcf332fc63cf3dc3484b3d30570d67 \
+    --hash=sha256:607f9569ee023828625fe97fe3e2529a111a9e82841b33f3398acfa742cfca87 \
+    --hash=sha256:95bab182464023035ad5cefa78b467fa53c296161e928c278645f0badc12bfae \
+    --hash=sha256:d6c767516bfe00c9b36edbd6f699f8a49638a1504bfeb07b46e248de15513bec
     # via
     #   backend (pyproject.toml)
     #   pymupdf-layout
     #   pymupdf4llm
-pymupdf-layout==2.2 \
-    --hash=sha256:098d17df7d7904fe1454a7d605539fd1d9098b876fd881b922fd9f8367245d5c
+pymupdf-layout==2.3 \
+    --hash=sha256:224f4a876d68bbec91a560c1dd279ee6fa1364353225c67364cb34a6c2229f7d
     # via
     #   pymupdf
     #   pymupdf4llm
-pymupdf4llm==2.2 \
-    --hash=sha256:0e453094d318c5b21cd86ff328383b217d432b8b5c22869adbea823ea2303c27
+pymupdf4llm==2.3 \
+    --hash=sha256:aa7d6925e5d0955a6eaaec41c4e8a50248c80fadc9a4ff6a80e16b781f4818e2
     # via
     #   pymupdf
     #   pymupdf-layout
@@ -1583,9 +1584,9 @@ python-dotenv==1.2.4 \
     #   backend (pyproject.toml)
     #   pydantic-settings
     #   uvicorn
-python-multipart==0.0.34 \
-    --hash=sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a \
-    --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91
+python-multipart==0.0.37 \
+    --hash=sha256:d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd \
+    --hash=sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808
     # via backend (pyproject.toml)
 python3-saml==1.16.0 \
     --hash=sha256:20b97d11b04f01ee22e98f4a38242e2fea2e28fbc7fbc9bdd57cab5ac7fc2d0d \
@@ -1669,13 +1670,13 @@ pyyaml==6.0.3 \
     # via
     #   pymupdf
     #   uvicorn
-qrcode==8.2 \
-    --hash=sha256:16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f \
-    --hash=sha256:35c3f2a4172b33136ab9f6b3ef1c00260dd2f66f858f24d88418a015f446506c
+qrcode==8.3.1 \
+    --hash=sha256:1cfeaea9b4412af65ed8a9975473e892d00e6e2fee81fa1ba2d4c6e75a103760 \
+    --hash=sha256:2676ce398e63997f1b56398940dd7371188de4953c6443f42f4d039f17a0f905
     # via backend (pyproject.toml)
-redis==8.2.0 \
-    --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7 \
-    --hash=sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9
+redis==8.2.1 \
+    --hash=sha256:5006c60d5f9d2e907cd8e6c6c86353cac4e98373a3325f12bbfca8d160c5f9c7 \
+    --hash=sha256:950fa56fe0e16d12f82ab793875f7516dcb3d0d42151accbdfed5a8775c971b1
     # via backend (pyproject.toml)
 reportlab==5.1.3 \
     --hash=sha256:1e2f6879aa1c62c329620f2658204a2bf48dd4203d03d2b221b43aa466deb372 \
@@ -1871,9 +1872,9 @@ sqlalchemy==2.1.10 \
     # via
     #   backend (pyproject.toml)
     #   alembic
-starlette==1.10.0 \
-    --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4 \
-    --hash=sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b
+starlette==1.11.2 \
+    --hash=sha256:1b1fea89bb142be4c71d5f5570ad4f113a418c5909c5bb351a69a041a4cd89dc \
+    --hash=sha256:90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1
     # via
     #   backend (pyproject.toml)
     #   fastapi
@@ -1885,6 +1886,7 @@ truststore==0.10.5 ; sys_platform != 'emscripten' \
     --hash=sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd \
     --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
     # via
+    #   anthropic
     #   httpcore2
     #   httpx2
 typing-extensions==4.16.0 \
@@ -1912,9 +1914,9 @@ urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
     # via botocore
-uvicorn==0.57.0 \
-    --hash=sha256:b43db6f4fd31710c256e4f026f06c04a3a299e41941894a5ceba3b96c137e374 \
-    --hash=sha256:f5e31b22f98a13f276241bfc971f639e6fc97b7e34019d9056f99e9eeac3f276
+uvicorn==0.58.0 \
+    --hash=sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e \
+    --hash=sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f
     # via backend (pyproject.toml)
 uvloop==0.22.1 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32' \
     --hash=sha256:017bd46f9e7b78e81606329d07141d3da446f8798c6baeec124260e22c262772 \
@@ -2076,9 +2078,9 @@ watchfiles==1.2.0 \
     --hash=sha256:faea288b6f0ab1902ef08f4ca6de005dccf856c4e0c4f21b8c5fce02d90a1b08 \
     --hash=sha256:fff610d7bb2256a317bb1e96f0d7862c7aa8076733ee5df0fd41bbe76a24a4f4
     # via uvicorn
-webauthn==3.0.1 \
-    --hash=sha256:9927b2f530773bd1d7f8194cd643a2e634a20995ea31f2d8f7a3e70b11c93e31 \
-    --hash=sha256:da862342c91fc03fbcf9a89cee7346e55c56f8b93fbaf66cfe8a55e2f0a05f6c
+webauthn==3.1.0 \
+    --hash=sha256:257daec7a08ec0afb3207616b6f681f58ec6eb283b5694da773a05c6c7a79222 \
+    --hash=sha256:e1a709c4d209a6f109830eb51e3b56a3c24f35a6d856ea89d93d208d865bd65f
     # via backend (pyproject.toml)
 websockets==16.0 \
     --hash=sha256:0298d07ee155e2e9fda5be8a9042200dd2e3bb0b8a38482156576f863a9d457c \
