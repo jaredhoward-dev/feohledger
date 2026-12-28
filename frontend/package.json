@@ -35,7 +35,7 @@
 		"normalize.css": "8.0.1",
 		"svelte": "5.63.0",
 		"svelte-check": "4.8.1",
-		"typescript": "6.0.3",
+		"typescript": "7.1.2",
 		"unplugin-icons": "24.0.1",
 		"vite": "8.4.4",
 		"vitest": "^5.1.2"
