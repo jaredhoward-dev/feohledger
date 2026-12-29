@@ -30,6 +30,10 @@
 	// declared here. `*` is the root config files; `tests-e2e/` is deliberately
 	// absent — `tsconfig.e2e.json` checks it.
 	"include": ["src", "*"],
-	"exclude": ["src/service-worker"]
+	"exclude": ["src/service-worker"],
+	// TypeScript 7 only checks `.svelte` files through a content mapper;
+	// without one, svelte-check refuses to run and `.test.ts` imports of
+	// components fail with TS2307.
+	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }]
 	// `#lib` is a package.json `imports` entry, which TypeScript resolves itself.
 }
