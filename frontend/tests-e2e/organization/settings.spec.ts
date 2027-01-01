@@ -245,6 +245,20 @@ test.describe('/organization settings', () => {
 		}
 	});
 
+	test('Invoice Defaults draws the currency field like its neighbours', async ({ page }) => {
+		// The field is `CurrencyInput`'s own element, which the panel's scoped
+		// `input` rule does not reach: it rendered as the browser's default box.
+		await page.goto('/organization?section=defaults');
+		const currency = page.getByTestId('org-default-currency');
+		const neighbour = page.getByPlaceholder('INV-', { exact: true });
+		await expect(currency).toBeVisible();
+		const box = (el: Element) => {
+			const s = getComputedStyle(el);
+			return [s.backgroundColor, s.color, s.border, s.borderRadius, s.padding, s.font];
+		};
+		expect(await currency.evaluate(box)).toEqual(await neighbour.evaluate(box));
+	});
+
 	test('Invoice Defaults saves a currency change and round-trips', async ({ page }) => {
 		await page.goto('/organization?section=defaults');
 		const before = await getOrg(page);
