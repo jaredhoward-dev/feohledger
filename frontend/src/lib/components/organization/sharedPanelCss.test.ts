@@ -134,3 +134,25 @@ describe('organization panels share their form layout from app.css', () => {
 		expect(phoneBlocks('@media (max-width: 640px) { .a { b: c; } }')).toEqual([' .a { b: c; } ']);
 	});
 });
+
+/**
+ * `CurrencyInput` draws a bare `<input>` and takes its box from the form around
+ * it. A panel's scoped `input` rule stops at the component boundary, so a panel
+ * that renders one must reach in with `label > :global(input)`; without it the
+ * field falls back to the browser's default box beside styled neighbours.
+ */
+describe('a panel that renders CurrencyInput styles its field', () => {
+	const users = PANELS.filter(([, source]) => /<CurrencyInput\b/.test(markup(source)));
+
+	it('finds the panels to check', () => {
+		expect(users.map(([name]) => name)).toContain('InvoiceDefaultsPanel.svelte');
+	});
+
+	it.each(users)('%s reaches the nested input, focus included', (name, source) => {
+		const css = extractStyleBlocks(name, source)
+			.map((block) => stripCssComments(block.css))
+			.join('\n');
+		expect(css).toMatch(/label > :global\(input\)/);
+		expect(css).toMatch(/label > :global\(input:focus\)/);
+	});
+});
