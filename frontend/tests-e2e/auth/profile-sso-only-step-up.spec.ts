@@ -128,6 +128,16 @@ async function openCard(page: Page, heading: string): Promise<Locator> {
 	return located;
 }
 
+/**
+ * Retire the `/me` stub before the test does: it calls `route.fetch()`, and a
+ * page still settling can leave it inside that `await` when the last assertion
+ * resolves, which Playwright reports as `Response has been disposed` against
+ * this test. Same remedy and reasoning as `a11y/target-size.spec.ts`.
+ */
+test.afterEach(async ({ page }) => {
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test.describe('/profile — step-up in an SSO-only tenant', () => {
 	test('TOTP + passkey: both cards ask for the code, never the password', async ({ page }) => {
 		await stubFactors(page, { passwordClosed: true, totp: true, passkeys: 1 });
@@ -308,6 +318,9 @@ test.describe('/profile — step-up refusals in the reader’s language', () => 
 		// The authenticator's rule says nothing about passkeys: that card
 		// carries no such note.
 		await page.goto('/profile?section=passkeys');
+		// The loaded card first: an absence asserted on a page still loading
+		// passes at once, and ended this test inside the `/me` stub's fetch.
+		await expect(page.getByText('Noch keine Passkeys', { exact: true })).toBeVisible();
 		await expect(page.getByTestId('profile-last-passkey-held')).toHaveCount(0);
 	});
 
