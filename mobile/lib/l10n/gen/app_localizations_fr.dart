@@ -4128,6 +4128,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'FeohLedger ne peut pas vérifier la pièce de cette facture dans le système comptable, car elle a été comptabilisée dans une autre société du système comptable que celle connectée actuellement ; elle ne sera donc pas payée. Vérifiez dans le système comptable si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
 
   @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'FeohLedger ne peut pas vérifier la pièce de cette facture, car le lien a été supprimé avec les données d\'une société du système comptable déconnectée. Vérifiez dans cette société si la pièce a déjà été payée, puis résolvez cette exception pour permettre à FeohLedger de la payer.';
+
+  @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
       'FeohLedger s\'apprêtait à payer cette facture, mais selon le système comptable sa pièce est déjà payée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
 

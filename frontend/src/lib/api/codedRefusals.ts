@@ -2186,7 +2186,13 @@ const BUILDERS: Record<string, Builder> = {
 	// why an on-request payment check cannot run.
 	status_sync_off: fixed('refusal.statusSyncOff'),
 	status_sync_unsupported: fixed('refusal.statusSyncUnsupported'),
-	status_sync_needs_reconnect: fixed('refusal.statusSyncNeedsReconnect')
+	status_sync_needs_reconnect: fixed('refusal.statusSyncNeedsReconnect'),
+	// Deleting a disconnected company's data (`api/erp_data_deletion.py`, §1040),
+	// and a sync that outlived its connection.
+	erp_data_company_connected: fixed('refusal.erpDataCompanyConnected'),
+	erp_data_not_found: fixed('refusal.erpDataNotFound'),
+	erp_data_deletion_failed: fixed('refusal.erpDataDeletionFailed'),
+	erp_disconnected_during_sync: fixed('refusal.erpDisconnectedDuringSync')
 };
 
 /** The codes this registry states (the money-path + MFA table; the GL-chart

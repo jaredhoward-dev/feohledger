@@ -129,6 +129,7 @@ async def route_intercompany_invoice(
         segregation_actor_ids=inherited,
         invoice_number=f"IC-{invoice.invoice_number}",
         vendor_name=invoice.vendor_name,
+        vendor_name_origin=invoice.vendor_name_origin,
         amount=invoice.amount,
         currency=invoice.currency,
         status=InvoiceStatus.new,

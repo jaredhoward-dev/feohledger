@@ -37,7 +37,12 @@ from app.services.erp_bill_confirm import (
     withdraw_confirmation,
 )
 from app.services.erp_export_gate import erp_export_refusal
-from app.services.erp_link_realm import bill_realm, connection_realm, legacy_links_trusted
+from app.services.erp_link_realm import (
+    bill_realm,
+    connection_realm,
+    legacy_links_trusted,
+    names_company,
+)
 from app.services.erp_status_sync import status_sync_active
 from app.services.gl_chart import resolve_erp_account_ids
 from app.services.vendor_erp_links import vendor_erp_ids
@@ -79,6 +84,13 @@ ATTEMPT_INVOICE_DATES_KEY = "erp_attempt_invoice_dates"
 #: no document leaves them, since the earlier bill is still there.
 #: The bill of record a confirmed push left (`state_data`): the ERP holds it.
 ERP_REFERENCE_KEY = "erp_reference"
+#: A deletion of the disconnected ERP company's data removed this invoice's
+#: bill ids (``services/erp_data_purge``, decisions §1040). The bill may still
+#: be in that company's books, so this alone keeps :func:`possibly_posted` true.
+ERP_RECORD_DELETED_KEY = "erp_record_deleted"
+#: Every company an attempt of this push was sent to: a failed one leaves its
+#: orphan's ids with no ``erp_realm``, and their deletion needs the company.
+ATTEMPT_REALMS_KEY = "erp_attempt_realms"
 ORPHAN_DOCUMENT_ID_KEY = "erp_orphan_document_id"
 ORPHAN_DOCUMENT_NUMBER_KEY = "erp_orphan_document_number"
 _ORPHAN_KEYS = (ORPHAN_DOCUMENT_ID_KEY, ORPHAN_DOCUMENT_NUMBER_KEY)
@@ -244,6 +256,7 @@ def possibly_posted(state_data: dict | None) -> bool:
         or state.get(PENDING_JOB_KEY)
         or any(state.get(key) for key in _ORPHAN_KEYS)
         or state.get(ERP_REFERENCE_KEY)
+        or state.get(ERP_RECORD_DELETED_KEY)
     )
 
 
@@ -1783,6 +1796,10 @@ async def _call_erp(
         # The attempt's start, NOT final: if this attempt dies before its end
         # is committed, the next read restamps it (§409).
         attempt_started = datetime.now(UTC).isoformat()
+        sent_to = bill_realm(config)
+        if names_company(sent_to) and not sent_to.endswith(":"):  # an ERP with no company id
+            realms = {*(state.get(ATTEMPT_REALMS_KEY) or []), sent_to}
+            state = {**state, ATTEMPT_REALMS_KEY: sorted(realms)}
         precall_state = {
             **state,
             OUTCOME_UNKNOWN_KEY: True,
@@ -1894,6 +1911,7 @@ async def _call_erp(
                 *_ORPHAN_KEYS,
                 ORPHAN_DOCUMENT_OWN_KEY,
                 ORPHAN_DOCUMENT_FINGERPRINT_KEY,
+                ATTEMPT_REALMS_KEY,
                 ATTEMPT_INVOICE_DATES_KEY,
             ):
                 new_state.pop(key, None)

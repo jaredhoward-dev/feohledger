@@ -113,6 +113,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.gl_account import GL_CODE_MAX_LENGTH, GLAccount
 from app.services.erp_adapters.base import GLAccountPayload
+from app.services.erp_field_origin import GL_ACCOUNT_FIELDS, record_created, record_write
 from app.services.erp_link_realm import link_stamp
 from app.services.erp_record_names import fit_name
 from app.services.gl_account_erp_links import keep_states, restore_states
@@ -575,18 +576,18 @@ async def sync_chart_from_erp(
         if not acct.active:
             # Nothing should be newly coded to an account the ERP retired.
             continue
-        db.add(
-            GLAccount(
-                code=code,
-                name=_stored_name(code, acct, result),
-                account_type=acct.account_type,
-                parent_code=_parent_code(code, acct, result, our_code_of_id),
-                organization_id=organization_id,
-                entity_id=entity_id,
-                erp_account_id=erp_id,
-                erp_link_realm=stamp,
-            )
+        new_row = GLAccount(
+            code=code,
+            name=_stored_name(code, acct, result),
+            account_type=acct.account_type,
+            parent_code=_parent_code(code, acct, result, our_code_of_id),
+            organization_id=organization_id,
+            entity_id=entity_id,
+            erp_account_id=erp_id,
+            erp_link_realm=stamp,
         )
+        record_created(new_row, realm, GL_ACCOUNT_FIELDS)
+        db.add(new_row)
         result.created += 1
 
     # A link from another connection that nothing re-matched: record where its
@@ -778,13 +779,22 @@ def _apply(
     something actually changed, so a re-run of an unchanged chart reports 0."""
     changed = False
     name = _stored_name(row.code, acct, result) if acct.name else None
+    parent_code = _parent_code(row.code, acct, result, our_code_of_id)
+    record_write(
+        row,
+        result.realm,
+        {
+            "name": name or None,
+            "account_type": acct.account_type or None,
+            "parent_code": parent_code,
+        },
+    )
     if name and row.name != name:
         row.name = name
         changed = True
     if acct.account_type and row.account_type != acct.account_type:
         row.account_type = acct.account_type
         changed = True
-    parent_code = _parent_code(row.code, acct, result, our_code_of_id)
     # A reported top-level account clears a parent it no longer has; an
     # unreported or dropped one leaves ours alone.
     clears = acct.reports_parent and acct.parent_code is None and not acct.parent_erp_account_id

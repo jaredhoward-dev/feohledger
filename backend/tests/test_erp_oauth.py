@@ -1338,6 +1338,7 @@ async def test_disconnect_revokes_clears_and_audits(realdb, platform_app, provid
     assert disconnected.details == {
         "provider": PROVIDER,
         "cleared": ["oauth.access_token", "oauth.refresh_token"],
+        "data_deletion_scheduled": True,
     }
     assert revoked.action == "organization.erp_token_revoked"
     assert revoked.details == {"provider": PROVIDER, "revoked": True, "revocation": "revoked"}

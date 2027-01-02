@@ -849,6 +849,7 @@ export const messages = {
 	'exceptions.description.erpBillUnlinkedNoDocument': "FeohLedger はこの請求書の会計システム伝票を確認できません。転記時に会計システムがどの伝票を作成したかを返さなかったためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。",
 	'exceptions.description.erpBillUnlinkedNoCompany': "FeohLedger はこの請求書の会計システム伝票を確認できません。転記時に送信先の会計システム会社が記録されなかったためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。",
 	'exceptions.description.erpBillUnlinkedOtherCompany': "FeohLedger はこの請求書の会計システム伝票を確認できません。現在接続している会社とは別の会計システム会社に転記されたためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。",
+	'exceptions.description.erpBillRecordDeleted': "FeohLedger はこの請求書の会計システム伝票を確認できません。接続を解除した会計システム会社のデータとともにリンクが削除されたためです。その会社で伝票が支払済みか確認してから、これを解決すると FeohLedger が支払えるようになります。",
 	'exceptions.description.erpDispatchStoppedPaid': "FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票がすでに支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。",
 	'exceptions.description.erpDispatchStoppedPartiallyPaid': "FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票が一部支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。",
 	'exceptions.description.erpDispatchStoppedDeleted': "FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票が削除または無効化されています。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。",
@@ -4597,5 +4598,6 @@ export const messages = {
 	'supplierChat.error.reopen': "スレッドを再開できませんでした",
 	'supplierChat.error.download': "ダウンロードに失敗しました",
 	'stepUpPrompt.hint.configDiscard': "停止中の設定を破棄するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.erpDataDelete': "接続を解除した会社のデータを削除するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.userDeleteOverride': "未完了の記録があるまま削除するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 } satisfies Messages;

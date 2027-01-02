@@ -4120,6 +4120,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'O FeohLedger não consegue verificar o documento desta fatura no sistema contábil, porque ela foi lançada em uma empresa do sistema contábil diferente da conectada agora, então não vai pagá-la. Confirme no sistema contábil se ela ainda é devida e depois registre-a como paga fora do FeohLedger ou lance-a novamente.';
 
   @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'O FeohLedger não consegue verificar o documento desta fatura, porque o vínculo foi excluído com os dados de uma empresa do sistema contábil desconectada. Confirme nessa empresa se o documento já foi pago e depois resolva isto para que o FeohLedger possa pagá-la.';
+
+  @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
       'O FeohLedger estava prestes a pagar esta fatura, mas segundo o sistema contábil o documento dela já está pago. O pagamento foi interrompido antes de qualquer movimentação de dinheiro. Confirme o que ainda é devido antes de pagá-la; se um cartão virtual já foi emitido para esta fatura, cancele-o.';
 
@@ -10694,6 +10698,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get exceptionDescriptionErpBillUnlinkedOtherCompany =>
       'O FeohLedger não consegue verificar o documento desta fatura no sistema contábil, porque ela foi lançada em uma empresa do sistema contábil diferente da conectada agora, então não vai pagá-la. Confirme no sistema contábil se ela ainda é devida e depois registre-a como paga fora do FeohLedger ou lance-a novamente.';
+
+  @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'O FeohLedger não consegue verificar o documento desta fatura, porque o vínculo foi excluído com os dados de uma empresa do sistema contábil desconectada. Confirme nessa empresa se o documento já foi pago e depois resolva isto para que o FeohLedger possa pagá-la.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>

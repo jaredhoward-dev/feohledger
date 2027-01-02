@@ -37,6 +37,13 @@ from app.schemas.money import json_money
 from app.services.audit_dispatch import dispatch_audit
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.base import PoSkipReason
+from app.services.erp_data_deletion import refuse_if_disconnected
+from app.services.erp_field_origin import (
+    PO_FIELDS,
+    record_created,
+    record_lines,
+    record_write,
+)
 from app.services.erp_link_realm import connection_realm, legacy_links_trusted
 from app.services.goods_receipts import received_quantities
 from app.services.provider_credentials import (
@@ -692,6 +699,9 @@ async def sync_pos_from_erp(
                 erp_po.expected_delivery_date is not None
                 and existing_po.expected_delivery_date is None
             ):
+                record_write(
+                    existing_po, realm, {"expected_delivery_date": erp_po.expected_delivery_date}
+                )
                 existing_po.expected_delivery_date = erp_po.expected_delivery_date
                 changed = True
             # The currency is the ERP's too — it is the other half of `total`,
@@ -723,6 +733,7 @@ async def sync_pos_from_erp(
             if erp_po.line_items:
                 outcome = await _refresh_po_lines(db, existing_po, erp_po.line_items)
                 if outcome == "refreshed":
+                    record_lines(existing_po, realm)
                     rematch.add(existing_po.po_number)
                     changed = True
                 elif outcome == "unpairable":
@@ -759,6 +770,9 @@ async def sync_pos_from_erp(
             organization_id=org_id,
             entity_id=entity_id,
         )
+        record_created(po, realm, PO_FIELDS)
+        if erp_po.line_items:
+            record_lines(po, realm)
         db.add(po)
         await db.flush()
 
@@ -889,6 +903,7 @@ async def sync_pos_from_erp(
             "entity_id": str(entity_id) if entity_id else None,
         },
     )
+    await refuse_if_disconnected(db, control_db, org_id, realm)
     await db.commit()
     message = f"Synced {created} new POs, updated {updated}, {skipped} already exist"
     if unverifiable:

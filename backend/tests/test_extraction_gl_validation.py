@@ -59,6 +59,7 @@ def _make_invoice():
         status=InvoiceStatus("pending"),
         amount=None,
         vendor_name="Acme Corp",
+        vendor_name_origin="given",
         invoice_number="INV-001",
         invoice_date=None,
         due_date=None,

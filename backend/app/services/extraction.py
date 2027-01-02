@@ -1139,6 +1139,7 @@ async def run_extraction(
     # fields land on the row (see `skip_vendor_match` above).
     preserved_vendor_id = invoice.vendor_id
     preserved_vendor_name = invoice.vendor_name
+    preserved_vendor_name_origin = invoice.vendor_name_origin
     # The currency before this read: a read that re-codes the invoice re-rounds
     # every line it keeps onto the new grid (below the vendor priors).
     currency_before = invoice.currency
@@ -1396,6 +1397,7 @@ async def run_extraction(
                 # reviewer's next save. Everything else the document says (numbers,
                 # dates, money, line items) is re-read, which is the whole point.
                 invoice.vendor_name = preserved_vendor_name
+                invoice.vendor_name_origin = preserved_vendor_name_origin
                 invoice.vendor_id = preserved_vendor_id
 
             if correction_report.corrected:
@@ -2652,6 +2654,8 @@ def _apply_extraction(
         cleaned = _clean_string(src.value)
         if cleaned is not None:
             setattr(invoice, dst, cleaned)
+            if dst == "vendor_name":
+                invoice.vendor_name_origin = "given"  # the bill says so (decisions §1040)
 
     # Which currency the money is in — decided BEFORE any amount is written,
     # because an amount is only meaningful with its currency (`decisions.md`

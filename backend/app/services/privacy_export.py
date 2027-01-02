@@ -115,6 +115,7 @@ from app.models.webauthn_credential import WebAuthnCredential
 from app.models.webauthn_credential_workspace import WebAuthnCredentialWorkspace
 from app.models.workflow import AuditLog
 from app.services.erasure_deferral_notices import answer_term, asked_by_the_person
+from app.services.erp_field_origin import VENDOR_FIELDS, replaced_values
 from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
 from app.services.owner_claims import REASON_OWNER_CANCELLED, REASON_TRANSFERRED
@@ -2029,6 +2030,9 @@ async def _plan_vendor_contact(
             "phone": vendor.phone,
             "address": vendor.address,
             "tax_id": vendor.tax_id,
+            # What an accounting-system sync replaced, kept so a deletion of
+            # that system's data can restore it (decisions §1040).
+            "replaced_by_accounting_sync": replaced_values(vendor, VENDOR_FIELDS),
             "bank_details": (
                 vendor.bank_details if include_banking else mask_bank_details(vendor.bank_details)
             ),

@@ -36,6 +36,8 @@ CALLER_LOCKS = {
     "discard_item",
     # control_review: the flagged opt-out's marker (decisions §948).
     "set_segregation_marker",
+    # erp_data_deletion: a finished deletion's dead grant (decisions §1040).
+    "_forget_connection",
 }
 
 LOCK_MARKERS = ("lock_organization(", "with_for_update(")

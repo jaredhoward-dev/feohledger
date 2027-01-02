@@ -97,6 +97,10 @@ class Vendor(Base, EntityMixin, TimestampMixin):
     #: migration 0115. The vendor's links in OTHER companies are kept in
     #: ``vendor_erp_links`` (:class:`VendorErpLink`, migration 0125).
     erp_link_realm: Mapped[str | None] = mapped_column(Text)
+    # Which companies' syncs made this row and supplied its values, and what a
+    # person had there before (services/erp_field_origin, decisions §1040).
+    # Never returned by the API. Migration 0211.
+    erp_origin: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
     # 1099 / W-9 tax data. See backend/docs/tax-1099.md.
     # tax_classification: IRS entity type — individual, sole_proprietor,

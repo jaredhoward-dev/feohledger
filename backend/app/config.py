@@ -586,6 +586,12 @@ class Settings(BaseSettings):
     # Lead times, in days, for the "reconnect soon" notice. Each is sent once
     # per expiry date Intuit reports.
     erp_connection_expiry_notice_days: list[int] = [30, 7, 1]
+    # Deletes a disconnected QuickBooks company's data 25 days after the
+    # disconnect (decisions §1040, `services/erp_data_deletion`). Off by
+    # default like every sweep, and while it is off no screen names a date;
+    # the clock still runs and an administrator can delete at any time.
+    erp_data_deletion_enabled: bool = False
+    erp_data_deletion_interval_seconds: int = 86400
     # Auto-send recovery (decisions §411, `services/erp_auto_send_sweep`): an
     # approval whose "send to the ERP on approval" job never ran (the process
     # died between the approval's commit and the post-commit push) is found and

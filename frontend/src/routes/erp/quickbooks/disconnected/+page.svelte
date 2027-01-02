@@ -48,7 +48,7 @@
 		</div>
 
 		<p>{m('marketing.erpDisconnected.what', { erp, product })}</p>
-		<p>{m('marketing.erpDisconnected.kept', { erp, product })}</p>
+		<p>{m('marketing.erpDisconnected.kept', { erp, product, nav: m('nav.organization') })}</p>
 
 		<h2>{m('marketing.erpDisconnected.againHeading')}</h2>
 		<p>{m('marketing.erpDisconnected.again', { erp, nav: m('nav.organization') })}</p>

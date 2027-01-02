@@ -154,7 +154,7 @@ export const messages = {
 	'marketing.erpDisconnected.pageTitle': "{erp} getrennt – {product}",
 	'marketing.erpDisconnected.heading': "{erp} ist von {product} getrennt",
 	'marketing.erpDisconnected.what': "Ihr {erp}-Unternehmen ist nicht mehr mit {product} verbunden. {product} kann daraus keine Konten, Lieferanten oder Zahlungen mehr lesen und keine Rechnungen mehr dorthin senden.",
-	'marketing.erpDisconnected.kept': "Es wurde nichts gelöscht. Rechnungen, die {product} bereits gesendet hat, bleiben in {erp}, und Ihre Rechnungen, Lieferanten und Freigaben bleiben in {product}. An {erp} lässt sich erst wieder etwas senden, wenn die Verbindung wiederhergestellt ist.",
+	'marketing.erpDisconnected.kept': "Rechnungen, die {product} bereits gesendet hat, bleiben in {erp}, und Ihre Rechnungen, Zahlungen und Freigaben bleiben in {product}. Die Lieferanten, Konten und Bestellungen, die {product} aus {erp} gelesen hat, können gelöscht werden: Unter {nav} sieht ein Administrator des Arbeitsbereichs, ob und wann das automatisch geschieht, und kann sie sofort löschen. Wenn Sie dasselbe Unternehmen wieder verbinden, bleiben sie erhalten.",
 	'marketing.erpDisconnected.againHeading': "Wollten Sie die Verbindung trennen?",
 	'marketing.erpDisconnected.again': "Falls nicht, kann ein Administrator des Arbeitsbereichs sie wiederherstellen: Melden Sie sich bei Ihrem Arbeitsbereich an und verbinden Sie {erp} unter {nav}.",
 	'marketing.erpDisconnected.reconnect': "{erp} erneut verbinden",

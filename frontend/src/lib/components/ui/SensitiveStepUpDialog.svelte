@@ -21,7 +21,8 @@
 		admin_independence_confirm: 'stepUpPrompt.hint.adminIndependenceConfirm',
 		config_reconfirm: 'stepUpPrompt.hint.configReconfirm',
 		config_discard: 'stepUpPrompt.hint.configDiscard',
-		user_delete_override: 'stepUpPrompt.hint.userDeleteOverride'
+		user_delete_override: 'stepUpPrompt.hint.userDeleteOverride',
+		erp_data_delete: 'stepUpPrompt.hint.erpDataDelete'
 	};
 
 	const operation = $derived(sensitiveStepUp.operation ?? 'api_key_create');

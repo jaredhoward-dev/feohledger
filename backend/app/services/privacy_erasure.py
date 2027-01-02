@@ -126,6 +126,7 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
+from app.services.erp_field_origin import forget_values
 from app.services.memberships import (
     home_after_leaving,
     membership_count_any_state,
@@ -2050,6 +2051,9 @@ async def erase_vendor_contact(
         if vendor.beneficial_owner_data is not None:
             vendor.beneficial_owner_data = None
             fields_redacted += 1
+
+    # What a sync recorded as typed there before it is a second copy (§1040).
+    forget_values(vendor, ("email", "phone", "address", "tax_id"))
 
     # Redact any portal users for this vendor too (their email/name is the same
     # natural person's PII).

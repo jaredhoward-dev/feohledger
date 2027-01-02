@@ -66,7 +66,11 @@ test.describe('QuickBooks entry pages on the main domain', () => {
 			page.getByRole('heading', { level: 1, name: 'QuickBooks Online is disconnected from FeohLedger' })
 		).toBeVisible();
 		await expect(page).toHaveURL(/\/erp\/quickbooks\/disconnected$/);
-		await expect(page.getByTestId('erp-disconnected')).toContainText('Nothing was deleted.');
+		const body = page.getByTestId('erp-disconnected');
+		await expect(body).toContainText('can be deleted');
+		// The page cannot know whether this server deletes automatically, so it
+		// promises no date (decisions §1040).
+		await expect(body).not.toContainText(/\d+ days/);
 		await expect(page.getByTestId('erp-disconnected-reconnect')).toHaveAttribute(
 			'href',
 			'/erp/quickbooks/connect'

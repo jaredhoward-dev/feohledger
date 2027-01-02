@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Literal, NoReturn
 from urllib.parse import urlencode, urlsplit
 
@@ -56,7 +57,13 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import browser_binding, config_suspension, erp_oauth, provider_credentials
+from app.services import (
+    browser_binding,
+    config_suspension,
+    erp_data_deletion,
+    erp_oauth,
+    provider_credentials,
+)
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_connection_health import expiring_soon
@@ -109,6 +116,11 @@ class ErpCallUsage(BaseModel):
 class OAuthStatusResponse(BaseModel):
     provider: str | None
     connected: bool
+    #: Is the connected company's data deleted after a disconnect (decisions
+    #: §1040)? ``data_deletion_days`` is how long after, and None while the
+    #: sweep is off: no delay is stated that nothing would keep.
+    data_deletion_applies: bool = False
+    data_deletion_days: int | None = None
     needs_reconnect: bool = False
     external_tenant_id: str | None = None
     expires_at: str | None = None
@@ -288,6 +300,10 @@ async def oauth_status(
     return OAuthStatusResponse(
         provider=oauth.get("provider"),
         connected=not needs_reconnect,
+        data_deletion_applies=erp_data_deletion.covered(erp_data_deletion.oauth_realm(oauth)),
+        data_deletion_days=(
+            erp_data_deletion.DELETE_AFTER.days if settings.erp_data_deletion_enabled else None
+        ),
         needs_reconnect=needs_reconnect,
         external_tenant_id=oauth.get("external_tenant_id"),
         expires_at=oauth.get("expires_at"),
@@ -517,9 +533,16 @@ async def oauth_disconnect(
             org.id,
             user.id,
             "organization.erp_disconnected",
-            {"provider": provider, "cleared": changed},
+            {"provider": provider, "cleared": changed, "data_deletion_scheduled": owed},
         )
 
+    # The company's data is owed for deletion from here (decisions §1040), in
+    # the transaction that cuts the connection.
+    realm = erp_data_deletion.oauth_realm(oauth)
+    owed = erp_data_deletion.covered(realm)
+    await erp_data_deletion.start_clock(
+        db, org.id, realm, erp_data_deletion.SOURCE_DISCONNECT, now=datetime.now(UTC)
+    )
     erp.pop("oauth", None)
     current["erp"] = erp
     org.settings = current
@@ -1272,6 +1295,16 @@ async def _link(
     if not same_type:
         to_clear += sorted(provider_credentials.SECRET_FIELDS["erp"])
 
+    # Connecting a company stops the deletion its disconnect started; leaving
+    # one for another starts the other's (decisions §1040).
+    linked = erp_data_deletion.oauth_realm(block)
+    left = erp_data_deletion.oauth_realm(prior_erp.get("oauth"))
+    resumed = await erp_data_deletion.cancel_clock(db, org.id, linked)
+    if left != linked:
+        await erp_data_deletion.start_clock(
+            db, org.id, left, erp_data_deletion.SOURCE_REPLACED, now=datetime.now(UTC)
+        )
+
     async def _audit_first(changed: list[str]) -> None:
         await _record_or_503(
             org.id,
@@ -1285,6 +1318,7 @@ async def _link(
                 "realm": new_realm,
                 "previous_realm": previous_realm,
                 **({"picked_from": picked_from} if picked_from else {}),
+                **({"data_deletion_cancelled": True} if resumed else {}),
             },
         )
         if previous_realm is not None and previous_realm != new_realm:

@@ -38,6 +38,10 @@ _RESOLVERS = {"resolve_masked_tax_id", "_resolve_masked_tin"}
 
 # (module, function) writers that need no mask check, and why.
 _EXEMPT_FUNCTIONS: dict[tuple[str, str], str] = {
+    ("app/services/erp_data_purge.py", "_clear_vendor"): (
+        "puts back the TIN our own row held before an ERP sync replaced it (§1040): "
+        "never a person's save, so never our mask"
+    ),
     ("app/services/vendor_sync.py", "sync_vendors_from_erp"): (
         "ERP sync — the TIN is the ERP's own vendor record, which never saw our mask"
     ),

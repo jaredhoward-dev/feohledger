@@ -500,6 +500,10 @@ export const messages = {
 	'refusal.statusSyncOff': "このサーバーでは支払いステータスの同期がオフになっているため、会計システムで行われた支払いはここから確認されません。",
 	'refusal.statusSyncUnsupported': "接続されている会計システムは、請求書の支払いをFeohLedgerに返しません。",
 	'refusal.statusSyncNeedsReconnect': "会計システムを再接続してから、もう一度支払いを確認してください。",
+	'refusal.erpDataCompanyConnected': "この会社は接続中です。データを削除する前に接続を解除してください。",
+	'refusal.erpDataNotFound': "この会社の削除できるデータは残っていません。",
+	'refusal.erpDataDeletionFailed': "データを削除できず、何も変更されていません。もう一度お試しください。",
+	'refusal.erpDisconnectedDuringSync': "同期中に会計システムの接続が解除されたため、それ以降のデータは保存されていません。",
 	'refusal.invoiceDueBeforeDate': "支払期日が請求日より前になっています。どちらかを修正してください。",
 
 	// A refused ERP push, stated with what to do (api/erpRefusals.ts, decisions §284).

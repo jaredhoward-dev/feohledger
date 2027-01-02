@@ -139,7 +139,8 @@ records). Per subject type:
   `sanctions_adjudications` (each false-positive clearance with its `reason`
   and any `revoke_reason`, without the employees' ids), `privacy_requests`
   (those about this vendor's contact; one about a portal login is in that
-  login's own export), `documents`, and `counts`. The `vendor` record also carries the verification, KYC, screening,
+  login's own export), `documents`, and `counts`. `replaced_by_accounting_sync` holds the values of ours an ERP sync replaced and a
+  QuickBooks deletion would put back (decisions §1040). The `vendor` record also carries the verification, KYC, screening,
   payment-block and risk state (`kyc_status`, `screening_status`,
   `payments_blocked*`, `risk_score` / `risk_level` / `risk_factors`, and their
   dates); who verified (`verified_by`, `kyc_verified_by`) names an employee

@@ -2370,6 +2370,8 @@ async def _update_invoice_locked(
     before = {field: getattr(invoice, field, None) for field in update_data}
     for field, value in update_data.items():
         setattr(invoice, field, value)
+    if invoice.vendor_name != before.get("vendor_name", invoice.vendor_name):
+        invoice.vendor_name_origin = "given"  # typed here (decisions §1040)
 
     # Re-resolve the vendor LINK whenever the vendor name is (re)saved and the
     # link is stale or absent. `vendor_id` — not `vendor_name` — is what the

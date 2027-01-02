@@ -1614,6 +1614,8 @@ async def approve_invoice(
                 setattr(invoice, attr, value)
                 after[attr] = getattr(invoice, attr, None)
         diff_fields = list(after.keys())
+        if after.get("vendor_name") != before.get("vendor_name"):
+            invoice.vendor_name_origin = "given"  # typed here (decisions §1040)
 
         # Re-resolve the vendor LINK whenever the correction (re)saved the
         # vendor name and the link is stale or absent — the same rule

@@ -153,7 +153,7 @@ export const messages = {
 	'marketing.erpDisconnected.pageTitle': "{erp} の接続を解除しました — {product}",
 	'marketing.erpDisconnected.heading': "{erp} と {product} の接続は解除されています",
 	'marketing.erpDisconnected.what': "お使いの {erp} の会社は {product} に接続されていません。{product} はその会社から勘定科目・仕入先・支払いを読み取ることも、請求書を送ることもできなくなりました。",
-	'marketing.erpDisconnected.kept': "削除されたものはありません。{product} が送信済みの請求書は {erp} に残り、請求書・仕入先・承認は {product} に残ります。再接続するまで、{erp} へ請求書を送ることはできません。",
+	'marketing.erpDisconnected.kept': "{product} が送信済みの請求書は {erp} に残り、請求書・支払い・承認は {product} に残ります。{product} が {erp} から読み取った仕入先・勘定科目・発注書は削除できます。ワークスペースの管理者は {nav} で、自動で削除されるかどうかとその時期を確認でき、すぐに削除することもできます。同じ会社を再接続すると残ります。",
 	'marketing.erpDisconnected.againHeading': "接続を解除するつもりでしたか？",
 	'marketing.erpDisconnected.again': "そうでない場合は、ワークスペースの管理者が再接続できます。ワークスペースにサインインし、{nav} で {erp} を接続してください。",
 	'marketing.erpDisconnected.reconnect': "{erp} を再接続",

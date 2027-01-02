@@ -129,6 +129,8 @@ from app.services.email_text import (
     vendor_name_for_email,
     workspace_label_for_email,
 )
+from app.services.erp_data_deletion import refuse_if_disconnected
+from app.services.erp_field_origin import record_write
 from app.services.erp_link_realm import connection_realm
 from app.services.merged_vendor_screen import (
     lock_vendor_for_edit,
@@ -2860,6 +2862,7 @@ async def sync_vendors_from_erp_endpoint(
             org_name=org_display_name,
             rescreen_due=rescreen_due,
         )
+        await refuse_if_disconnected(db, control_db, org_id, realm)
         await db.commit()
         staged_on_pages += page["email_changes_staged"]
         await screens.run(rescreen_due)
@@ -2889,6 +2892,7 @@ async def sync_vendors_from_erp_endpoint(
         org_name=org_display_name,
         rescreen_due=rescreen_due,
     )
+    await refuse_if_disconnected(db, control_db, org_id, realm)
     await db.commit()
     result["email_changes_staged"] += staged_on_pages
 
@@ -3794,6 +3798,13 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
             "old_domain": email_domain(vendor.email),
             "new_domain": email_domain(proposed["email"]),
         }
+        if proposed.get("source") == "erp_sync":
+            # Written on a person's approval, and still the ERP's address.
+            record_write(
+                vendor,
+                proposed.get("realm") or vendor.erp_link_realm,
+                {"email": proposed["email"]},
+            )
         vendor.email = proposed["email"]
     else:
         raise HTTPException(status_code=400, detail="Unknown change type")

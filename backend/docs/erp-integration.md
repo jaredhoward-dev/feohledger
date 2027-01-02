@@ -5400,6 +5400,62 @@ changed by name — never a token) BEFORE anything is saved, through
 linked or cleared. The revoke outcome, known only after the commit, follows as
 `organization.erp_token_revoked` (`{provider, revoked, revocation}`).
 
+#### Deleting a disconnected company's data
+
+QuickBooks Online only (`erp_data_deletion.DELETION_PROVIDERS`, decisions
+§1040). Intuit's developer terms (8.2(f)) require what an app read from a
+company, derived data included, to be deleted on request or within 30 days of
+a disconnect, except what the law requires to be kept. Every other ERP's data
+is untouched.
+
+- **The clock** is a row in the control-plane `erp_data_deletions`, one
+  scheduled row per organisation and company (realm). It starts at a disconnect
+  here, at a consent to another company, and when the provider answers that the
+  grant is gone (`needs_reconnect`; a timeout or a 5xx never sets it). It is
+  cancelled by connecting the same company again. The connection-health sweep
+  asks QuickBooks on every pass, not only inside the keep-alive window, since a
+  quiet connection would otherwise hide a disconnect made there for weeks.
+- **The run** (`services/erp_data_deletion.run_deletion`) is due 25 days after
+  the disconnect, from the `erp-data-deletion` sweep
+  (`FEOH_ERP_DATA_DELETION_ENABLED`, off by default), or at once when an admin
+  asks. A failed run rolls back, keeps the row scheduled with its dates, and
+  records the exception class. `deletions_overdue` on `GET /health/sweeps`
+  counts rows past day 30.
+- **What goes** (`services/erp_data_purge`): records the sync made that nothing
+  refers to; on every other record the links, and each value the company gave,
+  back to what a person or the bill had there, else a neutral label
+  (`Vendor 1a2b3c4d`, `GL-1a2b3c4d`). A renamed GL code is renamed on the
+  invoices, lines, contracts and templates that carry it. A vendor left with a
+  neutral name is blocked from payment until a person names and unblocks it.
+  Bill ids, links and the ERP's reports go; `erp_record_deleted` in the
+  workflow state keeps `possibly_posted` true, so an approval whose bill may
+  still be in QuickBooks cannot be recalled or sent again as if it were not.
+  While an ERP with bill sync is connected, paying that invoice is held
+  (`erp_bill_unlinked:record_deleted`) behind a payment-blocking exception
+  until a person has checked the old company's books and clears it. A failed
+  push's bill is matched by `erp_attempt_realms`, the companies it was sent to.
+- **What stays:** amounts, approvals, payments, every foreign key, open holds,
+  and the append-only audit trail, which can still name a vendor.
+- **Held:** a record an unfinished push, payment, card or bill void needs, or a
+  GL code named in a rule a person wrote (settings, workflow steps, contract
+  terms, budgets). Counted, and retried daily until day 30 and after.
+- **Unknown origin:** `erp_origin` (on `vendors`, `gl_accounts`,
+  `purchase_orders`) and `invoices.vendor_name_origin` record which company
+  supplied which value from migration 0211 on. Rows from before it cannot be
+  attributed: their links go, their values stay and are counted, and an admin
+  may ask for those too, except on a record tied to another company or ERP or
+  linked again since: its values may be theirs. Unknown purchase orders carry no company at all, so
+  they are taken only when no other company's data is in the tenant.
+- **A sync that outlives its connection saves nothing more**
+  (`refuse_if_disconnected`, 409 `erp_disconnected_during_sync`): the vendor,
+  GL and PO syncs re-read the connection under the company's `link_lock`
+  before each commit, and a run holds the same lock.
+
+| Method + path | Who | What |
+|---|---|---|
+| `GET /api/organization/erp/data-deletions` | admin | `{automatic, items}`: deletions owed, companies with data here and no clock (`unscheduled`: disconnected before 0212), and finished ones that left records of unknown origin. `due_at` is null while the sweep is off. |
+| `POST /api/organization/erp/data-deletions/run` | admin + second factor (`erp_data_delete`) | `{id` or `company_id, include_unknown_origin?, step_up?}`. Deletes now, whatever the sweep's setting. Audited first (`organization.erp_data_deletion_requested`), then `organization.erp_data_deleted` with counts only. Coded refusals: 404 `erp_data_not_found`, 409 `erp_data_company_connected`, 500 `erp_data_deletion_failed` (nothing changed). |
+
 **Bound to the browser that started it (login-CSRF).** The callback is
 public and carries no JWT, so a signed single-use `state` alone let a rogue
 tenant admin start a connect, hand the consent URL to someone with access to
@@ -5688,7 +5744,7 @@ lives on the apex and also works on any workspace host.
 |---|---|---|
 | Host domain | `feohledger.com` | The site domain. Workspaces are `<slug>.feohledger.com`, the API `api.feohledger.com`. |
 | Launch URL | `https://feohledger.com/login` | Non-SSO: "your app's sign-in page". The apex has none, so it opens `/find-workspace` (`tenantHostRoute.apexRoute`). |
-| Disconnect URL | `https://feohledger.com/erp/quickbooks/disconnected` | Static, signed out. Says the company is disconnected, what that stops, that nothing was deleted, how an admin reconnects, and the support address; offers **Connect QuickBooks Online again**. |
+| Disconnect URL | `https://feohledger.com/erp/quickbooks/disconnected` | Static, signed out. Says the company is disconnected, what that stops, what of its data can be deleted and where an admin sees when (no date: the page cannot know whether this deployment deletes automatically), how an admin reconnects, and the support address; offers **Connect QuickBooks Online again**. |
 | Connect/Reconnect URL | `https://feohledger.com/erp/quickbooks/connect` | Apex: `/find-workspace?next=/erp/quickbooks/connect`; the workspace's sign-in carries `next`; once signed in, `/organization?section=erp&erp_reconnect=quickbooks_online`. |
 | Redirect URI (Production) | `https://api.feohledger.com/api/erp/oauth/callback` | The one callback for every OAuth ERP. https, no IP, as Intuit requires. |
 | EULA URL | `https://feohledger.com/legal/terms` | |

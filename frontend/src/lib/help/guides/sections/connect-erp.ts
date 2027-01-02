@@ -60,7 +60,11 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'For an accounting system you connected with a button (QuickBooks Online, Xero, Sage Business Cloud Accounting, Blackbaud Financial Edge NXT), the {ui:org.section.erp} section has a **Disconnect** button. It stops invoices going to it and payments syncing back; nothing already sent is deleted. FeohLedger asks the accounting system to revoke its access too. If it does not confirm that, the section says so: remove FeohLedger from the connected apps in the accounting system yourself.'
+				text: 'For an accounting system you connected with a button (QuickBooks Online, Xero, Sage Business Cloud Accounting, Blackbaud Financial Edge NXT), the {ui:org.section.erp} section has a **Disconnect** button. It stops invoices going to it and payments syncing back; bills already sent stay in the accounting system. FeohLedger asks the accounting system to revoke its access too. If it does not confirm that, the section says so: remove FeohLedger from the connected apps in the accounting system yourself.'
+			},
+			{
+				type: 'p',
+				text: 'After QuickBooks Online is disconnected, here or inside QuickBooks, the vendors, accounts, purchase orders and bill details FeohLedger read from it can be deleted. The section says whether that happens automatically and on which date, and an admin can use {ui:org.erp.data.deleteNow} at any time. Connecting the same company again first keeps the data. Your invoices, payments, approvals and audit trail always stay, and so does anything your team typed; a vendor or account name that came only from QuickBooks is replaced by the name on the bill or by a neutral label. A vendor left with a neutral label cannot be paid until someone names it and unblocks it.'
 			},
 			{
 				type: 'p',

@@ -46,6 +46,15 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     )
     invoice_number: Mapped[str] = mapped_column(String(100), nullable=False)
     vendor_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Who supplied `vendor_name`: `given` (the bill, or a person), `record`
+    # (copied from the vendor record, whose own name an ERP sync may have
+    # written) or `unknown` (a row from before migration 0211). Deleting a
+    # disconnected ERP company's data replaces a copied name and never a given
+    # one (decisions §1040). `tests/test_invoice_vendor_name_origin.py` fails
+    # on a copy of the record's name that is not stamped.
+    vendor_name_origin: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="given", server_default="given"
+    )
     description: Mapped[str | None] = mapped_column(Text)
     amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     # NULL means "currency unknown" (migration 0136, decisions §473): a

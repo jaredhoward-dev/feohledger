@@ -339,6 +339,43 @@ async def test_a_bill_in_another_quickbooks_company_is_held_and_owned(realdb):
     assert row.erp_report["erp_document_id"] == "901"
 
 
+async def test_a_bill_whose_record_was_deleted_is_held_until_a_person_answers(realdb):
+    """Deleting a disconnected company's data takes the bill's id (decisions
+    §1040). "No id" must not then read as "never posted": the bill may have
+    been paid in that company's books."""
+    await _connect(realdb)
+    invoice_id = await _posted_invoice(realdb, bill_id="902", realm="quickbooks_online:gone")
+    async with realdb.sessionmaker("a")() as s:
+        instance = await s.scalar(
+            select(WorkflowInstance).where(WorkflowInstance.invoice_id == uuid.UUID(invoice_id))
+        )
+        instance.state_data = {"erp_record_deleted": True}
+        await s.commit()
+    run_id = await _run(realdb, [invoice_id])
+    with patch_adapter(FakeQbo()):
+        await _execute(realdb, run_id)
+        payment = await _payment(realdb, invoice_id)
+        assert payment.failure_reason == "erp_bill_unlinked:record_deleted"
+        assert await _blocking(realdb, invoice_id) == ["payment_reconciliation"]
+        async with realdb.sessionmaker("a")() as s:
+            row = await s.scalar(
+                select(APException).where(APException.invoice_id == uuid.UUID(invoice_id))
+            )
+            assert row.description_code == "exception.erp_bill_record_deleted"
+            row.status = "resolved"
+            await s.commit()
+        async with realdb.client(key="a", role="ap_manager") as c:
+            resp = await c.post(f"/api/payments/runs/{run_id}/retry-failed")
+        assert resp.status_code == 200, resp.text
+    async with realdb.sessionmaker("a")() as s:
+        statuses = set(
+            await s.scalars(
+                select(Payment.status).where(Payment.invoice_id == uuid.UUID(invoice_id))
+            )
+        )
+    assert "completed" in statuses
+
+
 async def test_without_status_sync_there_is_no_live_read(realdb, monkeypatch):
     monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
     await _connect(realdb)

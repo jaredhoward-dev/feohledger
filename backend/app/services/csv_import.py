@@ -1106,6 +1106,10 @@ async def _import_invoice_rows(
             uploaded_by_id=actor_id,
             invoice_number=invoice_number,
             vendor_name=vendor.name,
+            # The file's own name, unless it found the vendor some other way.
+            vendor_name_origin=(
+                "given" if (row.get("vendor_name") or "").strip() == vendor.name else "record"
+            ),
             vendor_id=vendor.id,
             amount=amount,
             currency=currency,

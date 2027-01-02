@@ -4120,6 +4120,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'FeohLedger no puede comprobar el documento de esta factura en el sistema contable, porque se contabilizó en una empresa del sistema contable distinta de la que está conectada ahora, así que no la pagará. Confirme en el sistema contable si todavía se adeuda y, después, regístrela como pagada fuera de FeohLedger o vuelva a contabilizarla.';
 
   @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'FeohLedger no puede comprobar el documento de esta factura, porque el vínculo se eliminó con los datos de una empresa del sistema contable desconectada. Confirme en esa empresa si el documento ya se pagó y, después, resuelva esto para que FeohLedger pueda pagarla.';
+
+  @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
       'FeohLedger estaba a punto de pagar esta factura, pero según el sistema contable su documento ya está pagado. El pago se detuvo antes de que se moviera dinero. Confirme lo que aún se adeuda antes de pagarla; si ya se emitió una tarjeta virtual para esta factura, cancélela.';
 

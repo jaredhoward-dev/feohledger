@@ -92,7 +92,12 @@ Intuit asks for this before going live. With the **Development** keys in
       Intuit says the disconnect invalidates the tokens at once; if the panel
       still reads Connected here, note it on #446, since the reconnect check
       then waits for the access token's hour to run out.
-- [ ] Reconnect.
+- [ ] Disconnect again and check that Organization → Accounting system lists the
+      company under **Data from disconnected companies**. Reconnect it: the
+      entry goes.
+- [ ] Sync its vendors and accounts, disconnect, and use **Delete now**. The
+      vendors and accounts no invoice uses are gone; the rest lost their
+      QuickBooks names.
 
 ## 4. Keys and credentials → Production → Compliance → Start Questionnaire
 
@@ -114,6 +119,11 @@ cover. Answers that match the code today:
 - **Data use and privacy:** purposes and customer agreement in
   `/legal/privacy`, `/legal/terms` and `/legal/dpa`; sub-processors in
   `/legal/sub-processors`.
+- **Data deletion after a disconnect:** terms 8.2(f) ask for everything read
+  from QuickBooks to be deleted on request or within 30 days. An admin can
+  delete it at once; the daily sweep deletes it at day 25. Answer "automatic"
+  only once both flags in section 5 are on. Kept: invoices, payments,
+  approvals and the audit trail, which can still name a vendor.
 - **Token storage:** refresh and access tokens and the realm id are encrypted
   at rest under the app's AWS KMS key (envelope encryption), never logged,
   never shown to a user.
@@ -140,6 +150,15 @@ cover. Answers that match the code today:
       outside `infra-secrets`.
 - [ ] Deploy, then connect one real company you own and disconnect it again,
       both ways (from FeohLedger, and from inside QuickBooks).
+- [ ] Set `FEOH_ERP_DATA_DELETION_ENABLED=true` and
+      `FEOH_ERP_CONNECTION_HEALTH_ENABLED=true` in the deployed environment.
+      The first deletes a disconnected company's data at day 25; the second
+      notices a disconnect made inside QuickBooks. Then watch
+      `erp-data-deletion` on `GET /api/health/sweeps`: `deletions_overdue`
+      must stay 0.
+- [ ] Ask each workspace that disconnected QuickBooks before this release
+      whether to delete: its settings list the company with no date, since
+      nobody recorded when it left.
 - [ ] Tick the QuickBooks part of "Register the platform OAuth apps" on #446.
 
 ## What is live when
