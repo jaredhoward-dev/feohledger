@@ -27,8 +27,16 @@ Widget _localized(Widget page) => MaterialApp(
       home: Scaffold(body: page),
     );
 
+/// `GET /api/payments` as the server answers it: the paged envelope
+/// (`PaymentListResponse`: `items`, `total`, `page`, `page_size`). These
+/// lists fit one page, so the total is their length.
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
-      jsonEncode({'payments': items}),
+      jsonEncode({
+        'items': items,
+        'total': items.length,
+        'page': 1,
+        'page_size': 20,
+      }),
       200,
       headers: {'content-type': 'application/json'},
     );
@@ -290,7 +298,10 @@ void main() {
     ApiClient().debugConfigure(
       client: MockClient((req) async {
         final body = {
-          'payments': [
+          'total': 3,
+          'page': 1,
+          'page_size': 20,
+          'items': [
             {
               ..._paymentJson('1', status: 'failed', reference: 'R-1'),
               'failure_code': 'payee_details_missing',
@@ -556,6 +567,9 @@ void main() {
     expect(find.text('€1,250.50'), findsOneWidget);
     expect(find.byIcon(Icons.cloud_off), findsOneWidget);
     expect(PaymentStore.instance.fromCache, isTrue);
+    // A saved copy is one page with no server total: no count is claimed.
+    expect(find.byKey(const ValueKey('list-load-more-status')), findsNothing);
+    expect(find.textContaining('Showing all'), findsNothing);
   });
 
   // ── Recording the US-dollar figure for the 1099 (decisions §942) ────────
@@ -644,6 +658,115 @@ void main() {
       // The chip stays over the empty list, or the filter could not be left.
       expect(find.text('No payments need a US-dollar figure'), findsOneWidget);
       expect(find.text('No payments'), findsNothing);
+    });
+
+    testWidgets('the filtered list counts from the server and loads the rest',
+        (tester) async {
+      final queries = <Map<String, String>>[];
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          final q = req.url.queryParameters;
+          queries.add(q);
+          final all = q['needs_usd_figure'] == 'true' ? 23 : 1;
+          final page = int.parse(q['page'] ?? '1');
+          final first = (page - 1) * 20;
+          final count = (all - first).clamp(0, 20).toInt();
+          return json({
+            'items': [
+              for (var i = first; i < first + count; i++) offered('$i'),
+            ],
+            'total': all,
+            'page': page,
+            'page_size': 20,
+          });
+        }),
+      );
+      final store = PaymentStore.instance;
+      final scrollable = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+      await tester.tap(chip);
+      for (var i = 0; i < 30 && store.payments.length < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      final loadMore = find.byKey(const ValueKey('list-load-more'));
+      await tester.scrollUntilVisible(loadMore, 400, scrollable: scrollable);
+      // 23 payments still need a figure, whatever is loaded.
+      expect(find.text('Showing 20 of 23'), findsOneWidget);
+
+      await tester.tap(loadMore);
+      for (var i = 0; i < 30 && store.payments.length < 23; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(store.payments, hasLength(23));
+      expect(queries.last['page'], '2');
+      expect(queries.last['needs_usd_figure'], 'true');
+      await tester.scrollUntilVisible(
+        find.text('Showing all 23'),
+        400,
+        scrollable: scrollable,
+      );
+      expect(find.byKey(const ValueKey('list-load-more')), findsNothing);
+    });
+
+    testWidgets('a next page that fails says so under the rows, which stay',
+        (tester) async {
+      var failNext = false;
+      await signIn(
+        recorder,
+        MockClient((req) async {
+          final page = int.parse(req.url.queryParameters['page'] ?? '1');
+          if (page > 1 && failNext) throw Exception('offline');
+          final first = (page - 1) * 20;
+          final count = (25 - first).clamp(0, 20).toInt();
+          return json({
+            'items': [
+              for (var i = first; i < first + count; i++) offered('$i'),
+            ],
+            'total': 25,
+          });
+        }),
+      );
+      final store = PaymentStore.instance;
+      final scrollable = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      await tester.pumpWidget(_localized(const PaymentsScreen()));
+      await _pumpUntil(tester, find.byType(ListTile));
+      final loadMore = find.byKey(const ValueKey('list-load-more'));
+      await tester.scrollUntilVisible(loadMore, 400, scrollable: scrollable);
+
+      failNext = true;
+      await tester.tap(loadMore);
+      await _pumpUntil(tester, find.text("Couldn't load more."));
+      expect(find.text("Couldn't load more."), findsOneWidget);
+
+      expect(store.payments, hasLength(20));
+      // Not a failed refresh: no banner over the rows, no error screen.
+      expect(store.loadError, isNull);
+      expect(find.byKey(const ValueKey('list-load-more')), findsOneWidget);
+
+      failNext = false;
+      await tester.ensureVisible(loadMore);
+      await tester.pump();
+      await tester.tap(loadMore);
+      for (var i = 0; i < 30 && store.payments.length < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(store.payments, hasLength(25));
     });
 
     testWidgets('without payment.record_external there is no chip and no '

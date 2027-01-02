@@ -585,6 +585,7 @@ async def test_lifespan_shutdown_drains_queued_audit_writes():
         patch.object(main_mod.settings, "owner_claim_sweep_enabled", False),
         patch.object(main_mod.settings, "erasure_deferral_sweep_enabled", False),
         patch.object(main_mod.settings, "signup_verification_purge_enabled", False),
+        patch.object(main_mod.settings, "punchout_session_expiry_enabled", False),
     ):
         async with main_mod.lifespan(main_mod.app):
             audit_dispatch.queue_auth_audit(

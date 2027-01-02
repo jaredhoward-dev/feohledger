@@ -2,6 +2,7 @@
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import { api } from '#lib/api.ts';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
+	import FxRatesAsOf from '#lib/components/ui/FxRatesAsOf.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import MoneyByCurrency from '#lib/components/ui/MoneyByCurrency.svelte';
@@ -381,6 +382,9 @@
 						{/each}
 					{/snippet}
 				</DataTable>
+				<div class="cfm-fx-as-of">
+					<FxRatesAsOf rates={data.unrealized_fx.fx_rates} />
+				</div>
 			</div>
 		{/if}
 	{/if}
@@ -532,6 +536,10 @@
 		color: var(--text-muted);
 		font-size: 0.78rem;
 		margin: 10px 0 0;
+	}
+
+	.cfm-fx-as-of {
+		margin-top: 10px;
 	}
 
 	.cfm-unknown {

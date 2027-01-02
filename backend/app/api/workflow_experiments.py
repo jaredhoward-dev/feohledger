@@ -64,6 +64,7 @@ from app.services.workflow_experiments import (
     compute_experiment_results,
 )
 from app.services.workflow_signability import refuse_unsignable_levels
+from app.services.workflow_unrun_steps import refuse_added_unrun_steps
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
@@ -330,7 +331,12 @@ async def _record_controls(
     "",
     response_model=ExperimentResponse,
     status_code=201,
-    responses=refusal_responses({404: "No such workflow definition."}),
+    responses=refusal_responses(
+        {
+            404: "No such workflow definition.",
+            409: "An arm names an approver who is not an active member.",
+        }
+    ),
 )
 async def create_experiment(
     body: ExperimentCreate,
@@ -353,6 +359,9 @@ async def create_experiment(
     ).scalar_one_or_none()
     if defn is None:
         raise HTTPException(status_code=404, detail="Workflow definition not found.")
+    # An arm starts as a copy of the workflow's steps, so it may keep what they have.
+    for arm in (body.config_a, body.config_b):
+        refuse_added_unrun_steps(arm, defn.steps_config)
 
     exp = WorkflowExperiment(
         organization_id=user.workspace_id,
@@ -447,6 +456,8 @@ async def update_experiment(
                 status_code=422,
                 detail=f"primary_metric must be one of {sorted(PRIMARY_METRICS)}.",
             )
+        for arm in (body.config_a, body.config_b):
+            refuse_added_unrun_steps(arm, exp.config_a, exp.config_b)
         approvers.refuse_added([body.config_a, body.config_b], before=[exp.config_a, exp.config_b])
         # Applied and named only when the value differs from the stored one — a
         # field merely present in the body is not a change (#575).
@@ -480,7 +491,13 @@ async def update_experiment(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{experiment_id}/start", response_model=ExperimentResponse)
+@router.post(
+    "/{experiment_id}/start",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def start_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -538,7 +555,13 @@ async def start_experiment(
     )
 
 
-@router.post("/{experiment_id}/stop", response_model=ExperimentResponse)
+@router.post(
+    "/{experiment_id}/stop",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def stop_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -577,7 +600,13 @@ async def stop_experiment(
     )
 
 
-@router.post("/{experiment_id}/conclude", response_model=ExperimentResponse)
+@router.post(
+    "/{experiment_id}/conclude",
+    response_model=ExperimentResponse,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def conclude_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -628,7 +657,13 @@ async def conclude_experiment(
 # ---------------------------------------------------------------------------
 
 
-@router.delete("/{experiment_id}", status_code=204)
+@router.delete(
+    "/{experiment_id}",
+    status_code=204,
+    responses=refusal_responses(
+        {404: "No such experiment.", 409: "The experiment's status does not allow this."}
+    ),
+)
 async def delete_experiment(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -813,7 +848,11 @@ def _variant_dict(m) -> dict:
     }
 
 
-@router.get("/{experiment_id}/results", response_model=ExperimentResultsResponse)
+@router.get(
+    "/{experiment_id}/results",
+    response_model=ExperimentResultsResponse,
+    responses=refusal_responses({404: "No such experiment."}),
+)
 async def experiment_results(
     experiment_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

@@ -256,6 +256,18 @@ export const enSettings = {
 		'This stack declares a region that is not one of the supported values, so whether the pin is honoured cannot be confirmed.',
 	'org.residency.alignment.advisory':
 		'Advisory only — nothing is blocked by this check.',
+	'org.residency.ai.title':
+		'AI processing location',
+	'org.residency.ai.pinned':
+		'Every request to Claude is limited to the United States. If you use your own Anthropic key, Anthropic charges you a higher rate for this.',
+	'org.residency.ai.noRegionChosen':
+		'No region has been saved, so Claude may process requests outside the United States. Save United States to limit them to it.',
+	'org.residency.ai.regionNotOffered':
+		'Claude cannot be limited to {region}. Requests may be processed elsewhere.',
+	'org.residency.ai.modelUnsupported':
+		'United States is saved, but an AI model in use here cannot be limited to a region. Requests may be processed elsewhere.',
+	'org.residency.ai.scope':
+		'This covers Claude only, not another AI provider you connect.',
 	'org.residency.save': 'Save Region',
 	'org.residency.toast.saved': 'Data residency region updated',
 	'org.residency.toast.loadFailed': 'Failed to load data residency',
@@ -479,9 +491,11 @@ export const enSettings = {
 	'org.erp.help.netsuiteCertificateId': 'Shown on NetSuite\'s OAuth 2.0 Client Credentials Setup page once the certificate is mapped to this integration and role.',
 	'org.erp.help.netsuitePrivateKey': 'The PEM private key of the mapped certificate (RSA 3072 or 4096 bits, or EC P-256, P-384 or P-521), without a passphrase. It is stored encrypted and never shown again.',
 	'org.erp.field.netsuite_status_sync': 'Payment status sync',
+	'org.erp.field.dynamics_365_bc_status_sync': 'Payment status sync',
 	'org.erp.option.off': 'Off',
 	'org.erp.option.on': 'On',
 	'org.erp.help.netsuiteStatusSync': 'Off keeps NetSuite as before: a bill pushed there closes here at Done, and payments are not written back. Turn it on only after a full pass against a NetSuite sandbox account: it then leaves pushed bills payable here, reads their payments back from NetSuite and writes FeohLedger\'s payments to it. It also needs status sync turned on for the deployment.',
+	'org.erp.help.businessCentralStatusSync': 'Off keeps Business Central as before: a bill pushed there closes here at Done. Turn it on only after a full pass against a Business Central sandbox: pushed bills then stay open here until Business Central shows them paid, and FeohLedger reads that payment back. FeohLedger will not pay these bills itself, because Business Central offers no way to post its payment there. The app registration also needs read access to the Analytics API, and status sync must be on for the deployment.',
 	'org.erp.oauth.byoSummary': 'Use your own app (advanced)',
 	'org.erp.oauth.byoRequiredHint': 'FeohLedger has no {erp} app set up on this server, so enter the client ID and secret of an app you registered with {erp}.',
 	'org.erp.oauth.redirectUri': 'Redirect URI',
@@ -883,6 +897,7 @@ export const enSettings = {
 	'admin.users.modal.reset.hint':
 		'We emailed {email} a link to choose a new password. Their old password no longer works. The link works once and expires {expires}.',
 	'admin.users.toast.resetFailed': 'Failed to reset password',
+	'admin.users.toast.resendHeld': "{email} was sent a link in the last hour. It works until {date}; nothing new was sent.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Password reset, but the user’s existing sessions could not be ended. Reset the password again to retry.',
 	'admin.users.modal.edit.saving': 'Saving...',
 	'admin.users.modal.edit.save': 'Save Changes',
@@ -1838,6 +1853,7 @@ export const enSettings = {
 	'admin.users.ownership.hint': "You own this workspace and can hand it to {name}.",
 	'admin.users.ownership.transfer': "Transfer ownership",
 	'admin.users.ownerProtected': "The owner can't be removed or deactivated. Transfer ownership first. If the owner has left, an admin can claim ownership.",
+	'admin.users.ownerInvitationHeld': "This invitation makes the person the workspace's owner. You can only send it again.",
 	'admin.users.ownerAdminLocked': "Only the owner can take away their own admin role.",
 	'admin.users.ownerHelp': "The owner is who this workspace belongs to. Nobody else can remove them or take away their admin role, and they can always get admin access back.",
 	'admin.users.ownerSelfTransferHint': "To hand ownership to someone, open their row and choose Transfer ownership.",
@@ -2004,10 +2020,8 @@ export const enSettings = {
 	'admin.users.heldRoles': "Roles on hold: {roles}",
 	'admin.users.heldRolesTitle': "A partner team member who has left added this person. Confirm them to release these roles.",
 	'admin.users.ownerAccountLocked': "Only the owner can change their own email address, reset their password or end their sessions.",
-	'admin.users.ownerEmail.title': "Confirm your new email address",
-	'admin.users.ownerEmail.body': "The owner's sign-in address changes only with your password, and your second factor if you have one. You will sign in with {email} from now on.",
-	'admin.users.ownerEmail.confirm': "Save email",
-	'admin.users.ownerEmail.busy': "Saving…",
+	'admin.users.ownEmailElsewhere': "You change your own email address from your profile, and confirm it from the new address.",
+	'admin.users.ownEmailElsewhere.link': "Open your profile",
 	'admin.users.row.confirmHeld': "Confirm and release roles",
 	'admin.users.rehome.action': "Make them our own",
 	'admin.users.rehome.note': "No longer with the partner who added them",

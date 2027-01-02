@@ -23,10 +23,12 @@ import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/main.dart';
+import 'package:feohledger_mobile/screens/contract_detail_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
 import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/screens/legal_accept_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
+import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
@@ -78,7 +80,7 @@ MockClientHandler _homeHandler({bool Function()? legalRequired}) =>
       }
       if (path == '/api/dashboard') return _json(_dashboardBody());
       if (path == '/api/invoices') {
-        return _json({'invoices': <Map<String, dynamic>>[]});
+        return _json({'items': <Map<String, dynamic>>[], 'total': 0});
       }
       if (path == '/api/contracts') {
         return _json({'items': <Map<String, dynamic>>[]});
@@ -88,6 +90,9 @@ MockClientHandler _homeHandler({bool Function()? legalRequired}) =>
 
 MockClient _homeClient({bool Function()? legalRequired}) =>
     MockClient(_homeHandler(legalRequired: legalRequired));
+
+/// A tap on an invoice notice of the workspace [_homeHandler] signs in to.
+const _invoicePush = {'invoice_id': 'inv-1', 'workspace_id': 'org1'};
 
 /// A JWT the session clock can read (`utils/session_clock.dart`); the
 /// signature is never checked on the phone.
@@ -113,7 +118,7 @@ void main() {
     WorkspaceStore.instance.reset();
     SignInPrefill.take();
     await OfflineStore.instance.clear();
-    PushService.instance.takePendingInvoiceLink();
+    PushService.instance.takePendingLink();
     ApiClient().debugConfigure();
     // Settings queries local_auth in initState; keep biometrics "unavailable".
     messenger.setMockMethodCallHandler(
@@ -676,12 +681,81 @@ void main() {
       await pumpFrames(tester);
       expect(find.byType(HomeScreen), findsOneWidget);
 
-      PushService.instance.openFromNotification({'invoice_id': 'inv-1'});
+      PushService.instance.openFromNotification(_invoicePush);
       await pumpFrames(tester, frames: 10);
 
       expect(find.byType(InvoiceDetailScreen), findsOneWidget);
-      expect(PushService.instance.pendingInvoiceLink.value, isNull);
+      expect(PushService.instance.pendingLink.value, isNull);
     });
+
+    // The same map and gates as the notification center (decisions §1001).
+    // `_homeHandler` signs in as an AP clerk.
+    for (final (label, data, screen) in <(String, Map<String, dynamic>, Type)>[
+      (
+        'a contract notice opens the contract',
+        {
+          'event_type': 'contract_renewal_due',
+          'entity_type': 'contract',
+          'entity_id': 'c1',
+          'workspace_id': 'org1',
+        },
+        ContractDetailScreen,
+      ),
+      // A push outlives its session in the phone's tray (decisions §1029).
+      (
+        "another workspace's notice opens this one's notification center",
+        {
+          'event_type': 'contract_renewal_due',
+          'entity_type': 'contract',
+          'entity_id': 'c1',
+          'workspace_id': 'org2',
+        },
+        NotificationsScreen,
+      ),
+      (
+        'a notice naming no workspace opens the notification center',
+        {
+          'event_type': 'contract_renewal_due',
+          'entity_type': 'contract',
+          'entity_id': 'c1',
+        },
+        NotificationsScreen,
+      ),
+      (
+        "a notice the reader's role cannot open opens the notification center",
+        {
+          'event_type': 'approvals_handed_over',
+          'entity_type': 'workflow_definition',
+          'workspace_id': 'org1',
+        },
+        NotificationsScreen,
+      ),
+      (
+        'a notice with no phone screen opens the notification center',
+        {
+          'event_type': 'ai_invoice_usage',
+          'entity_type': 'billing',
+          'workspace_id': 'org1',
+        },
+        NotificationsScreen,
+      ),
+    ]) {
+      testWidgets('a tap on $label', (tester) async {
+        FlutterSecureStorage.setMockInitialValues({
+          'auth_token': 'tok',
+          'tenant_slug': 'acme',
+        });
+        ApiClient().debugConfigure(client: _homeClient());
+        await tester.pumpWidget(const APApp());
+        await pumpFrames(tester);
+
+        PushService.instance.openFromNotification(data);
+        await pumpFrames(tester, frames: 10);
+
+        expect(find.byType(screen), findsOneWidget);
+        expect(PushService.instance.pendingLink.value, isNull);
+      });
+    }
 
     testWidgets('a tap while acceptance is required is held behind the accept '
         'step, then opens once accepted', (tester) async {
@@ -695,7 +769,7 @@ void main() {
       );
 
       // Delivered during boot, as a cold-start tap is.
-      PushService.instance.openFromNotification({'invoice_id': 'inv-1'});
+      PushService.instance.openFromNotification(_invoicePush);
       await tester.pumpWidget(const APApp());
       await pumpFrames(tester);
 
@@ -703,7 +777,7 @@ void main() {
       expect(find.byType(InvoiceDetailScreen), findsNothing);
 
       // And one delivered while the accept step is already showing.
-      PushService.instance.openFromNotification({'invoice_id': 'inv-1'});
+      PushService.instance.openFromNotification(_invoicePush);
       await pumpFrames(tester, frames: 10);
       expect(find.byType(InvoiceDetailScreen), findsNothing);
       expect(find.byType(LegalAcceptScreen), findsOneWidget);
@@ -739,7 +813,7 @@ void main() {
       await pumpFrames(tester);
       expect(find.byType(LegalAcceptScreen), findsOneWidget);
 
-      PushService.instance.openFromNotification({'invoice_id': 'inv-1'});
+      PushService.instance.openFromNotification(_invoicePush);
       await pumpFrames(tester, frames: 10);
 
       expect(find.byType(InvoiceDetailScreen), findsNothing);
@@ -756,16 +830,85 @@ void main() {
       await pumpFrames(tester);
       expect(find.byType(LoginScreen), findsOneWidget);
 
-      PushService.instance.openFromNotification({'invoice_id': 'inv-1'});
+      PushService.instance.openFromNotification(_invoicePush);
       await pumpFrames(tester, frames: 10);
 
       expect(find.byType(InvoiceDetailScreen), findsNothing);
       expect(find.byType(LoginScreen), findsOneWidget);
     });
 
-    test('a notification without an invoice id holds nothing', () {
+    testWidgets("a cold-start tap on another workspace's notice opens the "
+        'notification center of the one restored', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'auth_token': 'tok',
+        'tenant_slug': 'acme',
+      });
+      ApiClient().debugConfigure(client: _homeClient());
+
+      PushService.instance.openFromNotification({
+        'invoice_id': 'inv-1',
+        'workspace_id': 'org2',
+      });
+      await tester.pumpWidget(const APApp());
+      await pumpFrames(tester);
+
+      expect(find.byType(InvoiceDetailScreen), findsNothing);
+      expect(find.byType(NotificationsScreen), findsOneWidget);
+    });
+
+    // A tap that met the sign-in screen: the next person in may be in another
+    // workspace, so it opens in its own or not at all (decisions §1029).
+    for (final (label, data, opens) in <(String, Map<String, dynamic>, bool)>[
+      ('opens after signing in to its workspace', _invoicePush, true),
+      (
+        'is dropped after signing in to another workspace',
+        {'invoice_id': 'inv-1', 'workspace_id': 'org2'},
+        false,
+      ),
+      (
+        'is dropped at sign-in when it names no workspace',
+        {'invoice_id': 'inv-1'},
+        false,
+      ),
+    ]) {
+      testWidgets('a tap made while signed out $label', (tester) async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final home = _homeHandler();
+        ApiClient().debugConfigure(
+          client: MockClient((req) async {
+            if (req.url.path == '/api/auth/login') {
+              return _json({'access_token': 'tok', 'token_type': 'bearer'});
+            }
+            return home(req);
+          }),
+        );
+        await tester.pumpWidget(const APApp());
+        await pumpFrames(tester);
+        PushService.instance.openFromNotification(data);
+        await pumpFrames(tester, frames: 10);
+        expect(find.byType(LoginScreen), findsOneWidget);
+
+        final signingIn = AuthStore.instance.login(
+          'demo@acme.com',
+          'demo',
+          'acme',
+        );
+        await pumpFrames(tester);
+        expect((await signingIn).isSuccess, isTrue);
+
+        expect(
+          find.byType(InvoiceDetailScreen),
+          opens ? findsOneWidget : findsNothing,
+        );
+        expect(find.byType(NotificationsScreen), findsNothing);
+        if (!opens) expect(find.byType(HomeScreen), findsOneWidget);
+        expect(PushService.instance.pendingLink.value, isNull);
+      });
+    }
+
+    test('a notification naming nothing holds nothing', () {
       PushService.instance.openFromNotification({'type': 'digest'});
-      expect(PushService.instance.pendingInvoiceLink.value, isNull);
+      expect(PushService.instance.pendingLink.value, isNull);
     });
   });
   // Decisions §505: the server refuses an unaccepted user everywhere but the

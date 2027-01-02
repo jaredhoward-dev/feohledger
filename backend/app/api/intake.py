@@ -31,6 +31,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import refuse_places_after_edit, role_not_permitted
 from app.models.organization import Organization
@@ -56,6 +57,7 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.intake_service import (
     convert_intake_to_requisition,
     generate_request_number,
+    requisition_number_for,
 )
 from app.services.procurement_controls import (
     intake_convert_refusal,
@@ -356,7 +358,12 @@ async def intake_summary(
     return IntakeRequestSummaryResponse(total=sum(by_status.values()), by_status=by_status)
 
 
-@router.post("", response_model=IntakeRequestResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=IntakeRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({400: "Malformed vendor_id.", 404: "No such vendor."}),
+)
 async def create_intake(
     body: IntakeRequestCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -418,7 +425,11 @@ async def create_intake(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{intake_id}", response_model=IntakeRequestResponse)
+@router.get(
+    "/{intake_id}",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def get_intake(
     intake_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -428,7 +439,13 @@ async def get_intake(
     return _to_response(await _get_intake_or_404(db, intake_id, entity_id), user)
 
 
-@router.patch("/{intake_id}", response_model=IntakeRequestResponse)
+@router.patch(
+    "/{intake_id}",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses(
+        {400: "Malformed vendor_id.", 404: "No such intake request or vendor."}
+    ),
+)
 async def update_intake(
     intake_id: uuid.UUID,
     body: IntakeRequestUpdate,
@@ -497,7 +514,13 @@ async def update_intake(
     return _to_response(fresh, user)
 
 
-@router.delete("/{intake_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{intake_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such intake request.", 409: "The request's status does not allow deleting it."}
+    ),
+)
 async def delete_intake(
     intake_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -544,7 +567,11 @@ async def delete_intake(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{intake_id}/submit", response_model=IntakeRequestResponse)
+@router.post(
+    "/{intake_id}/submit",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def submit_intake(
     intake_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -571,7 +598,11 @@ async def submit_intake(
     return _to_response(fresh, user)
 
 
-@router.post("/{intake_id}/approve", response_model=IntakeRequestResponse)
+@router.post(
+    "/{intake_id}/approve",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def approve_intake(
     intake_id: uuid.UUID,
     body: IntakeDecision | None = None,
@@ -599,7 +630,11 @@ async def approve_intake(
     return _to_response(fresh, user)
 
 
-@router.post("/{intake_id}/reject", response_model=IntakeRequestResponse)
+@router.post(
+    "/{intake_id}/reject",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def reject_intake(
     intake_id: uuid.UUID,
     body: IntakeDecision | None = None,
@@ -634,7 +669,11 @@ async def reject_intake(
     return _to_response(fresh, user)
 
 
-@router.post("/{intake_id}/cancel", response_model=IntakeRequestResponse)
+@router.post(
+    "/{intake_id}/cancel",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def cancel_intake(
     intake_id: uuid.UUID,
     body: IntakeDecision | None = None,
@@ -662,7 +701,11 @@ async def cancel_intake(
     return _to_response(fresh, user)
 
 
-@router.post("/{intake_id}/reopen", response_model=IntakeRequestResponse)
+@router.post(
+    "/{intake_id}/reopen",
+    response_model=IntakeRequestResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def reopen_intake(
     intake_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -707,7 +750,11 @@ async def reopen_intake(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{intake_id}/convert-to-requisition", response_model=IntakeConvertResponse)
+@router.post(
+    "/{intake_id}/convert-to-requisition",
+    response_model=IntakeConvertResponse,
+    responses=refusal_responses({404: "No such intake request."}),
+)
 async def convert_to_requisition(
     intake_id: uuid.UUID,
     body: IntakeConvertRequest | None = None,
@@ -746,7 +793,7 @@ async def convert_to_requisition(
     _raise_if(intake_convert_refusal(intake))
 
     # Reuse the intake's own number to seed a stable, related requisition number.
-    requisition_number = f"REQ-{intake.request_number}"
+    requisition_number = requisition_number_for(intake.request_number)
     requisition = await convert_intake_to_requisition(
         db,
         intake=intake,

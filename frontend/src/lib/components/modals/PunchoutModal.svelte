@@ -5,7 +5,8 @@
 	import {
 		punchoutStatusLabelKey,
 		punchoutStatusTone,
-		resumablePunchoutSessions
+		resumablePunchoutSessions,
+		supplierPageUrl
 	} from '#lib/types/catalog.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -20,9 +21,11 @@
 		startPunchout,
 		getPunchoutSession,
 		convertPunchoutSession,
+		discardPunchoutSession,
 		listOpenPunchoutSessions
 	} from '#lib/api/catalogs.ts';
 	import PunchoutResumeList from './PunchoutResumeList.svelte';
+	import PunchoutTestPanel from './PunchoutTestPanel.svelte';
 
 	let {
 		catalog,
@@ -37,6 +40,9 @@
 
 	// Buyers (admin / ap_manager / ap_clerk) may start + convert; cfo is read-only.
 	const canAct = $derived(auth.hasAnyRole('admin', 'ap_manager', 'ap_clerk'));
+	// The API refuses a new session on an inactive catalog; one already open is
+	// still finished here (decisions §999).
+	const canStart = $derived(canAct && catalog.is_active);
 
 	let session = $state<PunchoutSession | null>(null);
 	let starting = $state(false);
@@ -73,6 +79,27 @@
 		}
 	}
 
+	// A session the buyer no longer wants is discarded from its row (decisions
+	// §970): asked twice, then gone from the list. A refusal means the list is
+	// stale (converted in another tab, or expired since), so it is read again.
+	let confirmingId = $state<string | null>(null);
+	let discardingId = $state<string | null>(null);
+
+	async function discard(sessionId: string) {
+		discardingId = sessionId;
+		try {
+			await discardPunchoutSession(sessionId);
+			openSessions = openSessions.filter((s) => s.id !== sessionId);
+			toast(m('catalogs.punchout.toast.discarded'), 'success');
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.discardFailed'), 'error');
+			await loadOpenSessions();
+		} finally {
+			discardingId = null;
+			confirmingId = null;
+		}
+	}
+
 	// A return that is not verified writes nothing to the session (decisions
 	// §913), so once the session has waited the panel says what to check. The
 	// server decides when (`cart_overdue`) and says how long that is away; the
@@ -106,31 +133,28 @@
 		return key ? m(key) : s;
 	};
 
-	// The start URL is built from the catalog's punch-out URL, which the API now
-	// refuses unless it is http(s). A row stored before that check could still
-	// hold a `javascript:` / `data:` URL, so the modal opens nothing else.
-	function httpUrl(value: string | null | undefined): string | null {
-		if (!value) return null;
-		try {
-			const { protocol } = new URL(value);
-			return protocol === 'https:' || protocol === 'http:' ? value : null;
-		} catch {
-			return null;
-		}
-	}
-	const startUrl = $derived(httpUrl(session?.start_url));
+	const startUrl = $derived(supplierPageUrl(session?.start_url));
 
 	const returned = $derived(session?.status === 'returned');
 	const converted = $derived(session?.status === 'converted');
+	// Discarded or expired (decisions §970): the return route drops a cart sent
+	// from it, so the panel says so and offers a new start where the supplier
+	// link and Refresh were (§999).
+	const closed = $derived(session?.status === 'cancelled' || session?.status === 'expired');
 
 	async function start() {
 		starting = true;
 		try {
 			const res = await startPunchout(catalog.id);
 			// Pull the full session so the modal can render the cart once it returns.
-			session = await getPunchoutSession(res.session_id);
+			const fresh = await getPunchoutSession(res.session_id);
+			// A read of the session this one replaces must not land on it, and the
+			// one timed re-read is owed to the new session too.
+			reads.supersedeInFlight();
+			rechecked = false;
+			session = fresh;
 			// Open the supplier start page in a new tab — the buyer shops there.
-			const url = httpUrl(res.start_url);
+			const url = supplierPageUrl(res.start_url);
 			if (url) window.open(url, '_blank', 'noopener');
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('catalogs.punchout.toast.startFailed'), 'error');
@@ -149,7 +173,7 @@
 			session = fresh;
 			// A refused cart is stated in the panel; "no cart yet" would be untrue.
 			// So is the note for a session that has waited.
-			if (!session.cart_refusal && !returned && !converted && !session.cart_overdue) {
+			if (!session.cart_refusal && !returned && !converted && !closed && !session.cart_overdue) {
 				toast(m('catalogs.punchout.toast.noCartYet'), 'info');
 			}
 		} catch (err) {
@@ -180,6 +204,12 @@
 	}
 </script>
 
+{#snippet startButton()}
+	<button class="btn-primary" onclick={start} disabled={starting || openingId !== null}>
+		{starting ? m('catalogs.punchout.starting') : m('catalogs.punchout.start')}
+	</button>
+{/snippet}
+
 <Modal open ariaLabel={m('catalogs.punchout.aria')} title={m('catalogs.punchout.title', { name: catalog.name })} width="md" {onclose}>
 	<div class="punchout-body">
 		{#if !session}
@@ -187,12 +217,12 @@
 				{m('catalogs.punchout.intro')}
 				<HelpTip term="punch-out" />
 			</p>
-			{#if canAct}
-				<button class="btn-primary" onclick={start} disabled={starting || openingId !== null}>
-					{starting ? m('catalogs.punchout.starting') : m('catalogs.punchout.start')}
-				</button>
+			{#if canStart}
+				{@render startButton()}
 			{:else}
-				<p class="muted">{m('catalogs.punchout.noRole')}</p>
+				<p class="muted" data-testid="punchout-cannot-start">
+					{canAct ? m('catalogs.punchout.inactive') : m('catalogs.punchout.noRole')}
+				</p>
 			{/if}
 			{#if openSessionsFailed}
 				<LoadError
@@ -201,7 +231,20 @@
 					testId="punchout-resume-error"
 				/>
 			{:else if openSessions.length > 0}
-				<PunchoutResumeList sessions={openSessions} {openingId} busy={starting} onresume={resume} />
+				<PunchoutResumeList
+					sessions={openSessions}
+					{openingId}
+					{confirmingId}
+					{discardingId}
+					busy={starting}
+					onresume={resume}
+					onaskdiscard={(id) => (confirmingId = id)}
+					onkeep={() => (confirmingId = null)}
+					ondiscard={discard}
+				/>
+			{/if}
+			{#if auth.hasAnyRole('admin')}
+				<PunchoutTestPanel catalogId={catalog.id} />
 			{/if}
 		{:else}
 			<!-- The live region is here before the note is, so the note is
@@ -218,6 +261,13 @@
 						{m('catalogs.punchout.cartNotArrived')}
 					</p>
 				{/if}
+				{#if closed}
+					<p class="session-closed" data-testid="punchout-session-closed">
+						{canAct && !catalog.is_active
+							? m('catalogs.punchout.inactive')
+							: m('catalogs.punchout.sessionClosed')}
+					</p>
+				{/if}
 			</div>
 
 			{#if session.cart_refusal}
@@ -226,17 +276,19 @@
 				</p>
 			{/if}
 
-			{#if startUrl && !converted}
+			{#if startUrl && !converted && !closed}
 				<p class="muted">
 					{m('catalogs.punchout.shoppingPrompt')}
 					<a href={startUrl} target="_blank" rel="noopener">{m('catalogs.punchout.reopen')}</a>.
 				</p>
 			{/if}
 
-			{#if !returned && !converted}
+			{#if !returned && !converted && !closed}
 				<button class="btn-secondary" onclick={refresh} disabled={refreshing}>
 					{refreshing ? m('catalogs.punchout.checking') : m('catalogs.punchout.refresh')}
 				</button>
+			{:else if closed && canStart}
+				{@render startButton()}
 			{/if}
 
 			{#if (returned || converted) && session.cart_items.length > 0}
@@ -304,7 +356,8 @@
 		font-size: 0.86rem;
 		color: var(--danger);
 	}
-	.cart-overdue {
+	.cart-overdue,
+	.session-closed {
 		margin: 12px 0 0;
 		font-size: 0.86rem;
 		color: var(--text);

@@ -159,6 +159,8 @@ def test_existing_direct_adapters_keep_their_fields():
         "client_id",
         "client_secret",
         "company_id",
+        # Per-tenant status-sync opt-in (decisions §1027)
+        "dynamics_365_bc_status_sync",
     }
     assert by_key["netsuite"]["token_secret"]["secret"] is True
     assert by_key["netsuite"]["private_key"]["secret"] is True
@@ -199,6 +201,19 @@ def test_netsuite_status_sync_is_an_opt_in_that_starts_and_reads_off():
     assert field["required"] is False and field["destination"] is False
     assert field["help_key"] == "org.erp.help.netsuiteStatusSync"
     assert netsuite.NetSuiteAdapter({}).status_sync_on() is False
+
+
+def test_business_central_status_sync_is_an_opt_in_that_starts_and_reads_off():
+    """The same shape as NetSuite's opt-in (decisions §1027)."""
+    from app.services.erp_adapters import dynamics_365_bc as bc
+
+    fields = {f["name"]: f for f in catalog.provider("dynamics_365_bc")["fields"]}
+    field = fields[bc.STATUS_SYNC_KEY]
+    assert field["options"] == ["off", bc.STATUS_SYNC_ON]
+    assert field["stored_default"] == "off"
+    assert field["required"] is False and field["destination"] is False
+    assert field["help_key"] == "org.erp.help.businessCentralStatusSync"
+    assert bc.BusinessCentralAdapter({}).status_sync_on() is False
 
 
 def test_secret_keys_cover_every_secret_field_and_the_webhook_key():

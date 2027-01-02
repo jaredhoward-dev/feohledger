@@ -118,13 +118,10 @@ def assemble_plan(
     unretimed_offer_ids: list[str] = []
     for r in selected:
         inv_id = r.opportunity.invoice_id
-        # An invoice can carry more than one open, invoice-scoped offer — the
-        # optimizer selects each independently (no dedupe by invoice_id), so a
-        # SECOND selected offer on an already-retimed invoice must NOT also be
-        # retimed: there is only one row for that invoice, and re-timing it
-        # twice would double-count its outflow on the curve. It still counts
-        # toward the totals (unchanged, taken from `optimizer_result` as a
-        # whole) — just not reflected twice in `periods`.
+        # The optimizer selects at most one offer per invoice (decisions
+        # §1016), so an invoice's single row is re-timed once. The
+        # `matched_invoice_ids` check below keeps that true here whatever the
+        # result handed in: re-timing a row twice would double-count its outflow.
         # An `unconvertible` recommendation is money in a currency the curve is
         # NOT in (see `discount_optimizer.optimize`). `rows` are reporting-
         # currency commitments, so swapping one for the offer's own-currency
@@ -132,15 +129,19 @@ def assemble_plan(
         # whole running balance. It is left on its original schedule and listed
         # in `unretimed_offer_ids` — the existing "we could not re-time this"
         # channel — rather than silently re-timed at the wrong figure.
-        matched = (
-            inv_id is not None
-            and not r.unconvertible
-            and inv_id not in matched_invoice_ids
-            and any(row.get("invoice_id") == inv_id for row in rows)
+        row = (
+            next((row for row in rows if row.get("invoice_id") == inv_id), None)
+            if inv_id is not None and not r.unconvertible and inv_id not in matched_invoice_ids
+            else None
         )
-        if matched:
+        if row is not None:
             matched_invoice_ids.add(inv_id)
-            outlay = r.opportunity.base_amount - r.roi.savings
+            # The offer is priced on the whole invoice; a credit applied to it
+            # since has already lowered the row, and the run pays the net less
+            # the savings (`payment_runs.payable_amounts`, decisions §1022).
+            outlay = max(
+                min(r.opportunity.base_amount, row["amount"]) - r.roi.savings, Decimal("0")
+            )
             retimed_rows.append(
                 {
                     "due_date": r.opportunity.pay_by,
@@ -215,10 +216,13 @@ def assemble_plan(
 #: old rule must stop matching rather than let `/draft-run` (idempotent on
 #: `plan_id`) hand back a run staged from the old set, or `/save` freeze a
 #: curve the user was never shown. Bump it whenever `commitment_rows` or
-#: `bucket_outflows` changes WHICH rows a plan includes or WHEN they leave.
+#: `bucket_outflows` changes WHICH rows a plan includes, WHEN they leave or
+#: HOW MUCH each takes.
 #:   v2 — AP already past due is carried into the first period (it used to be
 #:        dropped, so a plan overstated cash by exactly the overdue AP).
-PLAN_DERIVATION_VERSION = "v2-overdue-in-first-period"
+#:   v3 — a row is net of the credit memos applied to its invoice, so the
+#:        curve an id stands for holds other amounts (decisions §1022).
+PLAN_DERIVATION_VERSION = "v3-net-of-applied-credits"
 
 
 def compute_plan_id(

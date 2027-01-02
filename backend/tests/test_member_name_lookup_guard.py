@@ -94,7 +94,6 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
             "ids are the partner-path memberships selected just above, shown to that partner",
         ),
         "resend_child_owner_invitation": (1, NOTICE, "the invitee a re-sent invitation goes to"),
-        "resend_partner_invitation": (1, NOTICE, "the invitee a re-sent invitation goes to"),
     },
     "app/api/privacy.py": {
         "_account_erased_at": (1, PRIVACY, "whether the account is erased; no name is read"),
@@ -134,6 +133,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "_erased_with_a_membership": (1, MEMBERS, "ids only: which of its members are erased"),
     },
     "app/services/membership_invitations.py": {
+        "recipient": (
+            1,
+            SELF,
+            "whether the invited account still has the address its link is about to go to",
+        ),
         "accept": (1, LOCK, "the accepting account's row lock, and the inviter's"),
         "inviter_label": (
             1,
@@ -190,6 +194,11 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/services/email_change.py": {
         "confirm": (1, LOCK, "the account whose own session is changing its address"),
+        "end_links_on_reactivation": (
+            1,
+            SELF,
+            "whether the reactivated account's address ever changed; no name is read",
+        ),
     },
     "app/services/erasure_deferral_notices.py": {
         "email_erasure_extended": (

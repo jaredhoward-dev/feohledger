@@ -61,7 +61,12 @@ def test_consumers_read_the_owner():
 
     assert api_payments.LIVE_PAYMENT_TERMINAL_STATUSES is LIVE_PAYMENT_TERMINAL_STATUSES
     assert payment_runs.RUN_PAYMENT_FAILED_STATUSES is LIVE_PAYMENT_TERMINAL_STATUSES
-    assert positive_pay._EXCLUDED_PAYMENT_STATUSES == set(LIVE_PAYMENT_TERMINAL_STATUSES)
+    # Nor a payment never sent to a processor: no cheque was written (§1018).
+    assert positive_pay._EXCLUDED_PAYMENT_STATUSES == {
+        *LIVE_PAYMENT_TERMINAL_STATUSES,
+        *payment_runs.RUN_PAYMENT_HELD_STATUSES,
+        *payment_runs.RUN_PAYMENT_PENDING_STATUSES,
+    }
     assert vendor_card_revocation._PAYMENT_NOT_LIVE_STATUSES == set(LIVE_PAYMENT_TERMINAL_STATUSES)
     assert set(expense_card_reconciliation._CHARGED_STATUSES) == CARD_SPENT_STATUSES
 

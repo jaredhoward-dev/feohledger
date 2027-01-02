@@ -548,3 +548,35 @@ def test_assign_infeasible_keeps_best_fit_and_is_deterministic():
     first = assign_cover(lines, {p: Decimal("500")})
     assert first == {uuid.UUID(int=101): p}
     assert assign_cover(lines, {p: Decimal("500")}) == first
+
+
+async def test_submit_stores_the_verdict_it_reached_for_the_approver(realdb):
+    """Submit evaluated every line and threw the result away, so the approver
+    read the flags of an earlier write: ``preapproval_required`` on a line this
+    very submit had just covered (the usual order is attach, ask, get approved,
+    submit), and nothing for a limit set since (decisions §1014)."""
+    category = f"cat-{uuid.uuid4().hex[:6]}"
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await _policy(c, category)
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid, (eid,) = await _report(c, category, "400.00")
+        line = (await c.get(f"/api/expenses/{eid}")).json()
+        assert [v["code"] for v in line["policy_violations"]] == ["preapproval_required"]
+
+    await _approved(realdb, category=category, amount="500.00")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        limit = await c.post(
+            "/api/expense-policies",
+            json={"name": "Limit", "category": category, "category_limit": "50.00"},
+        )
+        assert limit.status_code == 201, limit.text
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        submitted = await c.post(f"/api/expense-reports/{rid}/submit")
+        assert submitted.status_code == 200, submitted.text
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        (seen,) = (await c.get(f"/api/expense-reports/{rid}")).json()["expenses"]
+    assert [v["code"] for v in seen["policy_violations"]] == ["category_limit"]
+    # The stored shape is the one every other write stores: no per-report key.
+    assert "expense_id" not in seen["policy_violations"][0]

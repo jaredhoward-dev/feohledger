@@ -121,9 +121,14 @@ def _broken_document() -> EInvoiceDocument:
         issue_date=date(2026, 1, 31),
         currency="XXQ",  # not ISO 4217 → BR-CL-03
         invoice_type_code="999",  # not UNTDID 1001 → BR-CL-01
-        payment_means_code="!!",  # not UNCL4461-shaped → BR-CL-16
+        payment_means_code="!!",  # not UNCL4461 → BR-CL-16
         seller=EInvoiceParty(name="S", country_code="ZZ", tax_id="123456"),
-        buyer=EInvoiceParty(name="B", country_code="ZZ"),
+        buyer=EInvoiceParty(
+            name="B",
+            country_code="ZZ",
+            endpoint_id="x",
+            endpoint_scheme_id="1234",  # not on the EAS list → BR-CL-25
+        ),
         lines=[
             EInvoiceLine(
                 line_id="1",

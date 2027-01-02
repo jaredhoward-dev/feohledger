@@ -408,6 +408,13 @@ const fixed =
 	(_params, t) =>
 		t(key);
 
+/** A sentence about another vendor, by its name. */
+function namingVendor(params: Params, t: Translate, key: MessageKey): string | null {
+	const name = params.vendor_name;
+	if (typeof name !== 'string' || !name.trim()) return null;
+	return t(key, { name });
+}
+
 /** `problem`, and what to do when an invoice's own copy of the steps holds it
  *  (`params.way_out`, `services/review._way_out`): correcting the workflow is
  *  not enough then (decisions §885, §945). Null for an import, a restore or a
@@ -885,6 +892,10 @@ const BUILDERS: Record<string, Builder> = {
 	sanctions_adjudication_no_screen: fixed('refusal.sanctionsAdjudicationNoScreen'),
 	sanctions_adjudication_segregation: fixed('refusal.sanctionsAdjudicationSegregation'),
 	sanctions_adjudication_not_active: fixed('refusal.sanctionsAdjudicationNotActive'),
+	// `services/merged_vendor_screen.py` — a vendor merged into another (decisions
+	// §988). Each names the other vendor; without a name the server's sentence stands.
+	vendor_screen_merged: (p, t) => namingVendor(p, t, 'refusal.vendorScreenMerged'),
+	vendor_unblock_merged_screen: (p, t) => namingVendor(p, t, 'refusal.vendorUnblockMergedScreen'),
 	// `services/review.py::_enforce_approval_thresholds`
 	approval_max_amount_exceeded: (p, t) => approvalGate(p, t, 'refusal.approvalMaxExceeded', null),
 	// `way_out` as on `workflow_approval_invalid`: only an invoice's own steps
@@ -926,6 +937,7 @@ const BUILDERS: Record<string, Builder> = {
 	card_txn_not_matched: fixed('refusal.cardTxnNotMatched'),
 	card_txn_matched_not_ignorable: fixed('refusal.cardTxnMatchedNotIgnorable'),
 	card_txn_already_ignored: fixed('refusal.cardTxnAlreadyIgnored'),
+	card_txn_not_a_charge: fixed('refusal.cardTxnNotACharge'),
 	// `services/procurement_controls.py` — an intake / requisition lifecycle
 	// action its status does not allow (the /intake and /requisitions rows'
 	// `actions` verdicts are read from the same gates)
@@ -1004,8 +1016,9 @@ const BUILDERS: Record<string, Builder> = {
 		const period = str(p, 'period_key');
 		return period === null ? null : t('refusal.recurringGenerationFailed', { period });
 	},
-	// An invoice save whose checks kept needing a new outside answer: nothing
-	// was saved (`services/outside_answers.py`, 503, decisions §934)
+	// An invoice whose checks got no outside answer that still fits it: a save's
+	// 503 (`services/outside_answers.py`, decisions §934), or the skip of a
+	// `POST /bulk/status` row (§980)
 	invoice_checks_unsettled: (_p, t) => t('refusal.invoiceChecksUnsettled'),
 	contract_po_number_taken: (p, t) => {
 		const number = str(p, 'po_number');
@@ -1039,6 +1052,7 @@ const BUILDERS: Record<string, Builder> = {
 			: t('refusal.expenseFxRateUnavailable', { source, target });
 	},
 	expense_card_reconciled: fixed('refusal.expenseCardReconciled'),
+	expense_card_matched_field: fixed('refusal.expenseCardMatchedField'),
 	card_txn_expense_already_matched: fixed('refusal.cardTxnExpenseAlreadyMatched'),
 	card_txn_entity_mismatch: fixed('refusal.cardTxnEntityMismatch'),
 	card_txn_currency_mismatch: (p, t) => {
@@ -1168,11 +1182,19 @@ const BUILDERS: Record<string, Builder> = {
 	credit_memo_entity_mismatch: fixed('refusal.creditMemoEntityMismatch'),
 	credit_memo_currency_mismatch: fixed('refusal.creditMemoCurrencyMismatch'),
 	credit_memo_invoice_currency_unknown: fixed('refusal.creditMemoInvoiceCurrencyUnknown'),
+	credit_memo_payment_released: fixed('refusal.creditMemoPaymentReleased'),
+	credit_memo_live_card: fixed('refusal.creditMemoLiveCard'),
+	credit_memo_duplicate_number: (p, t) => {
+		const number = str(p, 'memo_number');
+		return number === null ? null : t('refusal.creditMemoDuplicateNumber', { number });
+	},
 	// `api/discounts.py` — an invoice-scoped offer on an invoice in no stated currency.
 	discount_offer_invoice_currency_unknown: fixed('refusal.discountOfferInvoiceCurrencyUnknown'),
 	// `api/discounts.py::create_offer` — an invoice-scoped offer in another
 	// currency; a vendor-scoped one whose currency cannot be read off its vendor.
 	discount_offer_invoice_currency_mismatch: fixed('refusal.discountOfferInvoiceCurrencyMismatch'),
+	// Both create paths: a scale that cannot be stored (decisions §1016).
+	discount_tiers_invalid: fixed('refusal.discountTiersInvalid'),
 	discount_offer_vendor_currency_required: fixed('refusal.discountOfferVendorCurrencyRequired'),
 	// `api/discounts.py::bulk_negotiate` — shown by `BulkNegotiationModal`.
 	discount_bulk_no_open_invoices: fixed('refusal.discountBulkNoOpenInvoices'),
@@ -1278,6 +1300,10 @@ const BUILDERS: Record<string, Builder> = {
 		typeof p.step === 'number'
 			? t('refusal.workflowParallelApprovalStep', { step: p.step })
 			: null,
+	// `services/workflow_unrun_steps.py` — a new step of a kind nothing runs
+	// (decisions §990).
+	workflow_step_not_run: (p, t) =>
+		typeof p.step === 'number' ? t('refusal.workflowStepNotRun', { step: p.step }) : null,
 	// A warning too (`open_levels_past_cfo_limit`, decisions §940): the level
 	// names nobody, reaches past the CFO limit, and the workspace has no CFO.
 	workflow_level_open_without_cfo: (p, t) =>
@@ -1526,6 +1552,11 @@ const BUILDERS: Record<string, Builder> = {
 	email_change_address_invalid: fixed('refusal.emailChangeAddressInvalid'),
 	email_change_same_address: fixed('refusal.emailChangeSameAddress'),
 	email_change_managed: fixed('refusal.emailChangeManaged'),
+	// An administrator's own address, sent to the Users page's save (decisions §973).
+	own_email_change_elsewhere: fixed('refusal.ownEmailChangeElsewhere'),
+	// Another member's, when the links in the old mailbox could not be ended (decisions §1004).
+	member_email_change_unavailable: fixed('refusal.memberEmailChangeUnavailable'),
+	member_reactivation_unavailable: fixed('refusal.memberReactivationUnavailable'),
 	email_change_ownership_open: fixed('refusal.emailChangeOwnershipOpen'),
 	email_change_invalid: fixed('refusal.emailChangeInvalid'),
 	email_change_unavailable: fixed('refusal.emailChangeUnavailable'),
@@ -1664,6 +1695,10 @@ const BUILDERS: Record<string, Builder> = {
 	credential_suspended: (p, t) =>
 		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
 	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
+	// `membership_invitations.INVITATION_NEEDS_REPLACING`: any re-send of an
+	// invitation its person can no longer accept. It never says why
+	// (decisions §986).
+	invitation_needs_replacing: fixed('refusal.invitationNeedsReplacing'),
 	partner_owner_not_nameable: fixed('refusal.partnerOwnerNotNameable'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
@@ -1912,6 +1947,8 @@ const BUILDERS: Record<string, Builder> = {
 	vendor_merge_pending_change_conflict: fixed('refusal.vendorMergePendingChangeConflict'),
 	// A duplicate's own sanctions hit nobody has decided (decisions §946).
 	vendor_merge_unresolved_screen: fixed('refusal.vendorMergeUnresolvedScreen'),
+	// Another request held a row the merge has to move (decisions §1005).
+	vendor_merge_busy: fixed('refusal.vendorMergeBusy'),
 	// Its `params.realms` names the ERP companies in conflict, for the API
 	// reader; the sentence does not need them (decisions §373).
 	vendor_merge_erp_link_conflict: fixed('refusal.vendorMergeErpLinkConflict'),
@@ -1955,6 +1992,7 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/refusals.py` PUNCHOUT_START_MESSAGES, decisions §895). No params: neither
 	// host refusal names the host or the URL.
 	catalog_not_punchout: fixed('refusal.punchoutNotPunchout'),
+	catalog_inactive: fixed('refusal.punchoutCatalogInactive'),
 	no_punchout_url: fixed('refusal.punchoutNoUrl'),
 	punchout_not_configured: fixed('refusal.punchoutNotConfigured'),
 	punchout_provider_not_configured: fixed('refusal.punchoutProviderUnavailable'),
@@ -1968,6 +2006,19 @@ const BUILDERS: Record<string, Builder> = {
 	invalid_cart_line: fixed('refusal.punchoutCartLine'),
 	unreadable_cart: fixed('refusal.punchoutCartUnreadable'),
 	punchout_cart_not_returned: fixed('refusal.punchoutCartNotReturned'),
+	// A discard of a session already converted or expired (decisions §970).
+	punchout_session_not_open: fixed('refusal.punchoutSessionNotOpen'),
+	// A catalog or item another record was made from can't be deleted (decisions §999).
+	catalog_has_punchout_sessions: fixed('refusal.catalogHasPunchoutSessions'),
+	catalog_items_in_use: fixed('refusal.catalogItemsInUse'),
+	catalog_item_in_use: fixed('refusal.catalogItemInUse'),
+	// What was wrong with the return an administrator's test got
+	// (PUNCHOUT_TEST_MESSAGES, decisions §991).
+	punchout_test_not_signed: fixed('refusal.punchoutTestNotSigned'),
+	punchout_test_wrong_signature: fixed('refusal.punchoutTestWrongSignature'),
+	punchout_test_too_large: fixed('refusal.punchoutTestTooLarge'),
+	punchout_test_cookie_mismatch: fixed('refusal.punchoutTestCookieMismatch'),
+	punchout_test_secret_not_set: fixed('refusal.punchoutTestSecretNotSet'),
 	// A Lithic card webhook secret without its `whsec_` prefix (decisions §562).
 	card_webhook_secret_format: fixed('refusal.cardWebhookSecretFormat'),
 	// A CSV invoice row whose number is the same payable as another once
@@ -2124,6 +2175,13 @@ const BUILDERS: Record<string, Builder> = {
 	card_cancel_already_cancelled: fixed('refusal.cardCancelAlreadyCancelled'),
 	card_cancel_settlement_refused: fixed('refusal.cardCancelSettlementRefused'),
 	card_cancel_unconfirmed: fixed('refusal.cardCancelUnconfirmed'),
+	// The cancel and the PAN read alike (`services/card_issuance.
+	// CARD_ISSUER_CHANGED`, decisions §1019). The name is shown as the Cards
+	// tab shows it.
+	card_issuer_changed: (p, t) => {
+		const provider = str(p, 'provider');
+		return provider === null ? null : t('refusal.cardIssuerChanged', { provider });
+	},
 	// `POST /organization/erp/oauth/status-sync` (`api/erp_oauth.py`, §386):
 	// why an on-request payment check cannot run.
 	status_sync_off: fixed('refusal.statusSyncOff'),

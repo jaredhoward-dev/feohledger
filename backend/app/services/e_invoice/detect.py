@@ -16,6 +16,8 @@ from app.services.e_invoice.facturx import extract_embedded_cii_xml
 # UBL 2.1 Invoice namespace + root local name.
 _UBL_INVOICE_NS = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
 _UBL_ROOT = "Invoice"
+_UBL_CREDIT_NOTE_NS = "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+_UBL_CREDIT_NOTE_ROOT = "CreditNote"
 # UN/CEFACT CII namespace fragment + root local name.
 _CII_NS_FRAGMENT = "CrossIndustryInvoice"
 _CII_ROOT = "CrossIndustryInvoice"
@@ -25,6 +27,9 @@ _XML_MIMES = {"application/xml", "text/xml"}
 
 class DetectedFormat(StrEnum):
     UBL = "ubl"
+    #: Recognised so that it is refused by name and never sent on to the AI, which
+    #: could read it as a bill.
+    UBL_CREDIT_NOTE = "ubl_credit_note"
     CII_XML = "cii_xml"
     FACTURX_PDF = "facturx_pdf"
     NONE = "none"
@@ -66,6 +71,8 @@ def _classify_xml_root(file_bytes: bytes) -> DetectedFormat:
     ns = namespace_of(root) or ""
     if name == _UBL_ROOT and _UBL_INVOICE_NS in ns:
         return DetectedFormat.UBL
+    if name == _UBL_CREDIT_NOTE_ROOT and _UBL_CREDIT_NOTE_NS in ns:
+        return DetectedFormat.UBL_CREDIT_NOTE
     if name == _CII_ROOT and _CII_NS_FRAGMENT in ns:
         return DetectedFormat.CII_XML
     return DetectedFormat.NONE
@@ -76,7 +83,7 @@ def detect_format(
     mime_type: str | None = None,
     filename: str | None = None,
 ) -> DetectedFormat:
-    """Classify a file as UBL, CII XML, Factur-X PDF, or NONE.
+    """Classify a file as UBL, UBL credit note, CII XML, Factur-X PDF, or NONE.
 
     Never raises. Unknown / unstructured input → ``DetectedFormat.NONE`` (the
     caller then falls back to the vision/OCR adapter).

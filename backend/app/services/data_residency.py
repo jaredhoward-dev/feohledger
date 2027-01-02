@@ -27,6 +27,7 @@ plan.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -102,6 +103,18 @@ def is_supported_region(region: str | None) -> bool:
     return isinstance(region, str) and region in SUPPORTED_REGIONS
 
 
+def chosen_region(org_settings: Mapping | None) -> str | None:
+    """The region this tenant explicitly chose, or ``None`` when it chose none.
+
+    Unlike :func:`resolve_region` this never answers with the platform default:
+    a default is where the stack runs, not an instruction from the tenant.
+    Never raises; a malformed or unknown value is no choice.
+    """
+    residency = (org_settings or {}).get("residency")
+    region = residency.get("region") if isinstance(residency, Mapping) else None
+    return region if is_supported_region(region) else None
+
+
 def resolve_region(org: Organization | None) -> str:
     """Return the tenant's configured residency region, or ``DEFAULT_REGION``.
 
@@ -112,14 +125,7 @@ def resolve_region(org: Organization | None) -> str:
     """
     if org is None:
         return DEFAULT_REGION
-    settings_dict = getattr(org, "settings", None) or {}
-    residency = settings_dict.get("residency")
-    if not isinstance(residency, dict):
-        return DEFAULT_REGION
-    region = residency.get("region")
-    if is_supported_region(region):
-        return region  # type: ignore[return-value]
-    return DEFAULT_REGION
+    return chosen_region(getattr(org, "settings", None)) or DEFAULT_REGION
 
 
 def get_region_placement(region: str) -> dict[str, str]:

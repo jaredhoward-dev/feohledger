@@ -68,8 +68,13 @@ def _recording_sqs_client(calls: list[int | None]) -> MagicMock:
         calls.append(threading.current_thread().ident)
         return {}
 
+    def _note_batch(*_args, **kwargs):
+        calls.append(threading.current_thread().ident)
+        return {"Successful": [{"Id": entry["Id"]} for entry in kwargs["Entries"]]}
+
     client = MagicMock()
     client.send_message = MagicMock(side_effect=_note)
+    client.send_message_batch = MagicMock(side_effect=_note_batch)
     return client
 
 
@@ -140,9 +145,56 @@ async def test_audit_sqs_send_runs_off_the_event_loop_thread(monkeypatch):
     )
 
 
-#: The synchronous boto3 SQS helpers: the send, and the audit queue's client
-#: and dead-letter read the workspace closure's drain uses (decisions §609).
-_BLOCKING_SQS_HELPERS = frozenset({"_send_to_sqs", "_sqs_client", "_audit_dead_letter_backlog"})
+@pytest.mark.asyncio
+async def test_audit_batch_sqs_sends_run_off_the_event_loop_thread(monkeypatch):
+    """The batch entry point (decisions §966): a file's import reaches it under
+    a workflow's and an experiment's locks, one round trip per ten rows."""
+    loop_thread = threading.current_thread().ident
+    calls: list[int | None] = []
+    built: list[int | None] = []
+    monkeypatch.setattr(settings, "audit_mode", "lambda")
+    monkeypatch.setattr(
+        audit_dispatch, "_resolve_tenant_db_name", AsyncMock(return_value="feoh_acme")
+    )
+
+    def _client(*_args, **_kwargs):
+        built.append(threading.current_thread().ident)
+        return _recording_sqs_client(calls)
+
+    with patch.object(audit_dispatch.boto3, "client", _client):
+        await audit_dispatch.dispatch_audit_batch(
+            MagicMock(),
+            organization_id=uuid.uuid4(),
+            events=[
+                audit_dispatch.AuditEvent(
+                    correlation_id=uuid.uuid4(),
+                    action="invoice.imported_csv",
+                    entity_type="invoice",
+                    entity_id=uuid.uuid4(),
+                )
+                for _ in range(25)
+            ],
+        )
+
+    assert len(calls) == 3, f"expected three SendMessageBatch calls for 25 rows, got {len(calls)}"
+    assert built and all(tid != loop_thread for tid in calls + built), (
+        "an audit SendMessageBatch round trip, or its client build, ran on the "
+        "event loop thread — an import would hold the loop for every group"
+    )
+
+
+#: The synchronous boto3 SQS helpers: the send, the batch send, and the audit
+#: queue's client and dead-letter read the workspace closure's drain uses
+#: (decisions §609).
+_BLOCKING_SQS_HELPERS = frozenset(
+    {"_send_to_sqs", "_send_batch_to_sqs", "_sqs_client", "_audit_dead_letter_backlog"}
+)
+
+
+def test_the_batch_send_is_a_guarded_helper_that_exists():
+    """A rename would otherwise leave the name above guarding nothing."""
+    for name in _BLOCKING_SQS_HELPERS:
+        assert callable(getattr(audit_dispatch, name)), name
 
 
 def _blocking_calls_in_async_defs(path: pathlib.Path) -> list[str]:

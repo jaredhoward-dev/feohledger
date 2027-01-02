@@ -639,6 +639,11 @@ async def test_list_deliveries_is_org_scoped(realdb):
             ids = {r["id"] for r in rows}
             assert str(dlv_a.id) in ids
             assert str(dlv_b.id) not in ids
+
+            # A status no delivery has is an empty log, a NUL byte included.
+            for value in ("no-such-status", "dead\x00"):
+                resp = await c.get("/api/webhooks/deliveries", params={"status": value})
+                assert (resp.status_code, resp.json()) == (200, [])
     finally:
         await _cleanup(control_mk, sub_a.id, sub_b.id)
 

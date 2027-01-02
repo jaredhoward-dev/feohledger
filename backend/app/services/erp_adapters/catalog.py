@@ -413,6 +413,16 @@ ERP_PROVIDERS: list[dict[str, Any]] = [
             _field("client_id"),
             _field("client_secret", secret=True),
             _field("company_id"),
+            # Per-tenant opt-in like NetSuite's (decisions §1027): the calls
+            # are not proven against a real Business Central company, and the
+            # tenant's bills are then paid in Business Central only.
+            _field(
+                "dynamics_365_bc_status_sync",
+                required=False,
+                options=["off", "on"],
+                stored_default="off",
+                help_key="org.erp.help.businessCentralStatusSync",
+            ),
         ],
         "docs_url": "https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/",
     },

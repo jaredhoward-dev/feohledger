@@ -16,8 +16,8 @@ Where the linkage lives (NO migration — reuses existing JSONB)
       "billing": {
         "provider": "stripe_billing",
         "stripe_customer_id": "cus_...",          # one per org
-        "plan_price_ids": {"growth": "price_..."}, # keyed by Plan.code
-        "ai_overage_price_ids": {"growth": "price_..."} # metered overage (paid tiers)
+        "plan_price_ids": {"growth:49:USD": "price_..."},        # `_price_key`
+        "ai_overage_price_ids": {"growth:0.1:USD": "price_..."}  # metered overage (paid tiers)
       }
     }
 
@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +69,17 @@ class ProvisionedIds:
     overage_price_id: str | None = None
 
 
+def _price_key(plan: Plan, amount: Decimal) -> str:
+    """The settings key a resolved price id is stored under: the plan, the
+    amount and the currency it was resolved FOR (decisions §1025).
+
+    Keyed by plan code alone, an org that had resolved a plan's price went on
+    being subscribed at it after an operator changed the plan's price. An id
+    stored under the older bare-code key is not read; the next plan change finds
+    the same provider price by its ``lookup_key``."""
+    return f"{plan.code}:{amount.normalize():f}:{plan.currency.upper()}"
+
+
 def resolve_provider(org: Organization) -> str:
     """Per-org override (`settings.billing.provider`) → platform default."""
     from app.config import settings
@@ -97,7 +109,7 @@ async def provision_org_billing(
 ) -> ProvisionedIds:
     """Resolve-or-create the org's customer id + the plan's price id; persist them.
 
-    Reads `settings.billing.stripe_customer_id` + `.plan_price_ids[plan.code]`;
+    Reads `settings.billing.stripe_customer_id` + `.plan_price_ids[_price_key(…)]`;
     creates anything missing via the adapter (idempotent at the provider) and
     writes the new ids back onto `Organization.settings.billing`. Commits the
     settings mutation so a later retry reuses the persisted ids. Returns the
@@ -124,13 +136,12 @@ async def provision_org_billing(
         billing["stripe_customer_id"] = customer_id
         mutated = True
 
-    price_id = price_ids.get(plan.code)
+    price_key = _price_key(plan, plan.monthly_price)
+    price_id = price_ids.get(price_key)
     if not price_id:
         price_id = await adapter.ensure_price(
             plan_code=plan.code, monthly_price=plan.monthly_price, currency=plan.currency
         )
-        price_ids[plan.code] = price_id
-        billing["plan_price_ids"] = price_ids
         mutated = True
 
     # The metered overage price, for a plan that bills AI-read invoices past its
@@ -138,14 +149,16 @@ async def provision_org_billing(
     # overage meter events and invoices none of them.
     allowance = allowance_for_plan(plan)
     overage_ids = dict(billing.get(OVERAGE_PRICE_IDS_KEY) or {})
-    overage_price_id = overage_ids.get(plan.code)
-    if allowance.bills_overage and not overage_price_id:
+    overage_key: str | None = None
+    overage_price_id: str | None = None
+    if allowance.bills_overage:
         assert allowance.overage_unit_price is not None
+        overage_key = _price_key(plan, allowance.overage_unit_price)
+        overage_price_id = overage_ids.get(overage_key)
+    if overage_key is not None and not overage_price_id:
         overage_price_id = await adapter.ensure_overage_price(
             plan_code=plan.code, unit_price=allowance.overage_unit_price, currency=plan.currency
         )
-        overage_ids[plan.code] = overage_price_id
-        billing[OVERAGE_PRICE_IDS_KEY] = overage_ids
         mutated = True
 
     if mutated:
@@ -160,15 +173,15 @@ async def provision_org_billing(
         stored = dict(settings_dict.get("billing") or {})
         stored.setdefault("stripe_customer_id", customer_id)
         stored_prices = dict(stored.get("plan_price_ids") or {})
-        stored_prices.setdefault(plan.code, price_id)
+        stored_prices.setdefault(price_key, price_id)
         stored["plan_price_ids"] = stored_prices
-        if overage_price_id:
+        if overage_key is not None and overage_price_id:
             stored_overage = dict(stored.get(OVERAGE_PRICE_IDS_KEY) or {})
-            stored_overage.setdefault(plan.code, overage_price_id)
+            stored_overage.setdefault(overage_key, overage_price_id)
             stored[OVERAGE_PRICE_IDS_KEY] = stored_overage
-            overage_price_id = stored_overage[plan.code]
+            overage_price_id = stored_overage[overage_key]
         customer_id = stored["stripe_customer_id"]
-        price_id = stored_prices[plan.code]
+        price_id = stored_prices[price_key]
         settings_dict["billing"] = stored
         org.settings = settings_dict
         flag_modified(org, "settings")

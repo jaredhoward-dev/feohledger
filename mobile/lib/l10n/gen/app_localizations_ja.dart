@@ -846,6 +846,10 @@ class AppLocalizationsJa extends AppLocalizations {
       '請求書はレビューに戻り、金額を修正できるようになった後、承認チェーン全体による新たな承認が必要になります。職務分掌上、あなたはアップロードした人と同様に、この請求書の関係者として扱われます。元の承認は監査証跡に残ります。';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'この請求書自身の承認ステップは読み取れません。取り消した後は、管理者がウェブサイトでこの請求書を開いて「承認ステップを置き換える」を選択するまで、誰も承認できません。';
+
+  @override
   String get invoiceDetailRecallReason => '取り消す理由';
 
   @override
@@ -1860,14 +1864,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return '遅延 $hours 時間';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return '$field で';
-  }
+  String get workflowDetailStepNotRun => '請求書では実行されません';
 
   @override
   String get cashFlowTitle => 'キャッシュフロー予測';
@@ -3091,11 +3088,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String adaptiveAnomaliesAmount(String amount, String currency) {
-    return '$amount $currency';
-  }
-
-  @override
   String get adaptiveAnomaliesInsufficient => 'この取引先の履歴はまだ十分ではありません。';
 
   @override
@@ -3256,6 +3248,10 @@ class AppLocalizationsJa extends AppLocalizations {
   ) {
     return '金額 $amount はこの仕入先の過去平均（$mean）を$sigmaσ上回っています';
   }
+
+  @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      '自動の異常チェックを完了できませんでした。この請求書を仕入先の過去の請求書と比較してください';
 
   @override
   String invoiceWarningLlmAnomaly(String reason) {
@@ -4088,6 +4084,21 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return '$levels で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、このワークスペースに CFO ロールを持つ有効なメンバーがいません。誰かに CFO ロールを付与すると、その人が承認でき、請求書が先へ進みます。';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelTooFewCfos(String levels) {
+    return '$levels で承認チェーンを完了できません。この請求書のこのレベルに必要な承認は、それぞれ別の CFO が行う必要がありますが、このワークスペースで CFO ロールを持つ人が足りません。この請求書に関与していない人に CFO ロールを追加で付与してください。必要な人数が承認すると、請求書が先へ進みます。';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return '$levels で承認チェーンを完了できません。この請求書には CFO の承認が必要ですが、承認できる CFO が足りません。この請求書に関与した CFO や、チェーンの別のレベルで署名する CFO は署名できません。承認できる別の人に CFO ロールを付与すると、請求書が先へ進みます。';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4296,6 +4307,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'この請求書はまだ読み取り中です。抽出が完了するまでお待ちください。';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       '承認の取り消しは理由を添えて1件ずつ行います。請求書の「承認を取り消す」を使用してください。';
 
@@ -4303,6 +4318,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'この請求書を$statusに変更できませんでした。';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'この請求書のチェックを完了できませんでした。必要なデータが変わり続けたか、外部サービスの応答に時間がかかりすぎました。この請求書への変更は保存されていません。もう一度お試しください。';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
@@ -5345,6 +5364,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paymentFailureErpBill => '会計システム上の請求書が未払い状態ではありません';
 
   @override
+  String get paymentFailurePayInErp => 'この請求書は FeohLedger ではなく会計システムで支払います';
+
+  @override
   String get paymentFailureInternational => '海外送金を準備できませんでした';
 
   @override
@@ -5393,6 +5415,27 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get notificationEventErasureExtensionUndelivered =>
       '期限延長のメールがご本人に届きませんでした';
+
+  @override
+  String get notificationEventCashShortfallProjected => '資金不足の予測';
+
+  @override
+  String get notificationEventAiInvoiceUsage => 'AI読み取り請求書の利用状況';
+
+  @override
+  String get notificationEventErpConnectionExpiring => '会計システムへの再接続が必要';
+
+  @override
+  String get notificationEventErpCallQuota => '会計システム API の利用枠を使い切りました';
+
+  @override
+  String get notificationEventPartnerLinked => 'パートナーがこのワークスペースを管理するようになりました';
+
+  @override
+  String get notificationEventErasureDeferred => 'ある人物の消去が未完了のレコードを待っています';
+
+  @override
+  String get notificationEventApprovalsHandedOver => 'ワークフローの承認がオーナーに引き継がれました';
 
   @override
   String get adminUsersRolesRequired => 'ロールを1つ以上選択してください。';
@@ -6086,4 +6129,119 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'この金額は、その日の為替レートによる金額と大きく異なります。金額を確認するか、正しい場合はそのまま保存してください。';
+
+  @override
+  String get accountEmailHeading => 'メールアドレス';
+
+  @override
+  String get accountEmailHint =>
+      'すべてのワークスペースでこのアドレスを使ってサインインします。変更するには、先に新しいアドレスで確認してください。';
+
+  @override
+  String get accountEmailChange => 'アドレスを変更';
+
+  @override
+  String get accountEmailAgain => '別のアドレスを使う';
+
+  @override
+  String get accountEmailCancel => '変更を取り消す';
+
+  @override
+  String get accountEmailCancelled => '変更を取り消しました';
+
+  @override
+  String get accountEmailCancelFailed => '変更を取り消せませんでした。もう一度お試しください。';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return '$email にメールを送信しました。$expires までにそのメールから確認すると、アドレスが変更されます。';
+  }
+
+  @override
+  String get accountEmailLoadFailed => 'アドレスの設定を読み込めませんでした。';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'アドレスを変更するには、ご自身のパスワード（第 2 要素がある場合はそれも）でサインインしてください。';
+
+  @override
+  String get accountEmailManaged =>
+      'ここではアドレスを変更できません。所属している、または所属していたワークスペースが、シングルサインオンまたはディレクトリでこのアドレスを使ってあなたを識別しています。そのワークスペースの管理者にお問い合わせください。';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'あなたに関係する所有権の申し立て、紛争、または招待が未解決の間は、アドレスを変更できません。';
+
+  @override
+  String get accountEmailDialogTitle => 'メールアドレスを変更';
+
+  @override
+  String get accountEmailDialogBody =>
+      '新しいアドレスにリンクを送信し、現在のアドレスにもお知らせします。リンクを開いて確認するまで、何も変わりません。';
+
+  @override
+  String get accountEmailNewLabel => '新しいメールアドレス';
+
+  @override
+  String get accountEmailSend => 'リンクを送信';
+
+  @override
+  String get accountEmailSending => '送信中…';
+
+  @override
+  String get accountEmailAddressInvalid => '有効なメールアドレスを入力してください。';
+
+  @override
+  String get accountEmailSameAddress => 'すでにこのアカウントのアドレスです。';
+
+  @override
+  String get accountEmailUnavailable => '現在アドレスを変更できず、何も変更されていません。もう一度お試しください。';
+
+  @override
+  String get accountStepUpPassword => '本人確認のため、パスワードを入力してください。';
+
+  @override
+  String get accountStepUpBoth =>
+      '本人確認のため、パスワードと認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリで行ってください。';
+
+  @override
+  String get accountStepUpCode =>
+      '本人確認のため、認証アプリの現在のコードを入力してください。第2要素がパスキーのみの場合は、Web アプリで行ってください。';
+
+  @override
+  String get accountStepUpFailed =>
+      'そのパスワードまたはコードは受け付けられませんでした。確認してもう一度お試しください。';
+
+  @override
+  String get accountStepUpRateLimited => '試行回数が多すぎます。しばらく待ってから、もう一度お試しください。';
+
+  @override
+  String accountStepUpRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes分',
+    );
+    return '試行回数が多すぎます。$_temp0待ってから、もう一度お試しください。';
+  }
+
+  @override
+  String get notificationOnWeb => 'ウェブアプリで開いてください';
+
+  @override
+  String get notificationNoAccess => 'あなたのロールでは開けません';
+
+  @override
+  String get notificationMarkRead => '既読にする';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return '既読にする: $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => '既読にできませんでした';
+
+  @override
+  String get notificationMarkedRead => '既読にしました';
 }

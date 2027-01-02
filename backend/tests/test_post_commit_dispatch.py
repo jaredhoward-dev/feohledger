@@ -34,7 +34,13 @@ from sqlalchemy import delete, func, insert, select, update
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.notification import EVENT_INVOICE_APPROVED, Notification
-from app.services.post_commit import drain_post_commit, enqueue_post_commit, uncommitted_work
+from app.services.post_commit import (
+    drain_post_commit,
+    enqueue_post_commit,
+    move_post_commit_jobs,
+    queued_post_commit_factories,
+    uncommitted_work,
+)
 from app.services.workflow_engine import transition_invoice
 
 
@@ -103,6 +109,37 @@ async def test_job_is_dropped_when_the_transaction_rolls_back(realdb):
         await s.rollback()
     await drain_post_commit()
     assert ran == []
+
+
+@pytest.mark.parametrize("target_commits", [True, False])
+async def test_a_moved_job_follows_the_other_session_s_commit(realdb, target_commits):
+    """Decisions §962: a job moved to another session runs when THAT one
+    commits and is dropped when it rolls back; the jobs left behind still run
+    with their own session's commit."""
+    ran: list[str] = []
+
+    def _job(label: str):
+        async def _run() -> None:
+            ran.append(label)
+
+        return _run
+
+    moved, kept = _job("moved"), _job("kept")
+    async with realdb.sessionmaker("a")() as source, realdb.control_sessionmaker()() as target:
+        before = queued_post_commit_factories(source)
+        enqueue_post_commit(source, moved, name="unit-moved")
+        enqueue_post_commit(source, kept, name="unit-kept")
+        assert queued_post_commit_factories(source) == [*before, moved, kept]
+        move_post_commit_jobs(source, target, [moved])
+        await source.commit()
+        await drain_post_commit()
+        assert ran == ["kept"]
+        if target_commits:
+            await target.commit()
+        else:
+            await target.rollback()
+    await drain_post_commit()
+    assert ran == (["kept", "moved"] if target_commits else ["kept"])
 
 
 async def test_a_job_queued_before_any_statement_is_dropped_by_the_rollback(realdb):

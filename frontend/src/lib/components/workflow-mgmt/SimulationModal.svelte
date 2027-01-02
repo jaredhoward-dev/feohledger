@@ -19,8 +19,8 @@
 		onclose: () => void;
 	} = $props();
 
-	// Sample invoice the user shapes to probe the workflow's routing. Amount
-	// stays a string so we never lose decimal precision in the input — the
+	// The sample invoice: an amount and its currency are all a workflow's steps
+	// decide by (decisions §990). Amount stays a string so we never lose decimal precision in the input — the
 	// backend accepts a string-decimal for money (rail: money is exact).
 	let amount = $state('1000.00');
 	let currency = $state('USD');
@@ -30,10 +30,6 @@
 	$effect(() => {
 		void orgCurrency.ensureLoaded();
 	});
-	let vendorId = $state('');
-	let glAccount = $state('');
-	let costCenter = $state('');
-	let department = $state('');
 
 	let result = $state<SimulationResult | null>(null);
 	let running = $state(false);
@@ -51,10 +47,6 @@
 			const invoice: SimInvoice = {
 				amount: amount.trim(),
 				currency: currency.trim() || 'USD',
-				vendor_id: vendorId.trim() || null,
-				gl_account: glAccount.trim() || null,
-				cost_center: costCenter.trim() || null,
-				department: department.trim() || null,
 			};
 			result = await workflowStore.simulate(workflowId, { invoice });
 		} catch (e) {
@@ -82,22 +74,6 @@
 				<label>
 					{m('workflows.mgmt.sim.currency')}
 					<CurrencyInput bind:value={currency} bind:touched={currencyTouched} preferred={orgCurrency.currency} testid="sim-currency" />
-				</label>
-				<label>
-					{m('workflows.mgmt.sim.vendorId')}
-					<input type="text" bind:value={vendorId} aria-label={m('workflows.mgmt.sim.vendorId')} placeholder={m('workflows.mgmt.sim.optional')} />
-				</label>
-				<label>
-					{m('workflows.mgmt.sim.glAccount')}
-					<input type="text" bind:value={glAccount} aria-label={m('workflows.mgmt.sim.glAccount')} placeholder={m('workflows.mgmt.sim.optional')} />
-				</label>
-				<label>
-					{m('workflows.mgmt.sim.costCenter')}
-					<input type="text" bind:value={costCenter} aria-label={m('workflows.mgmt.sim.costCenter')} placeholder={m('workflows.mgmt.sim.optional')} />
-				</label>
-				<label>
-					{m('workflows.mgmt.sim.department')}
-					<input type="text" bind:value={department} aria-label={m('workflows.mgmt.sim.department')} placeholder={m('workflows.mgmt.sim.optional')} />
 				</label>
 			</div>
 			<div class="sim-actions">
@@ -129,7 +105,7 @@
 								<div class="sim-step-head">
 									<span class="sim-step-name">{step.name}</span>
 									<span class="sim-step-type">{step.type}</span>
-									<span class="sim-outcome outcome-{step.outcome}">{step.outcome}</span>
+									<span class="sim-outcome outcome-{step.outcome}">{step.outcome.replaceAll('_', ' ')}</span>
 								</div>
 								{#if step.detail}
 									<div class="sim-detail">{step.detail}</div>
@@ -295,23 +271,24 @@
 		margin-left: auto;
 	}
 
-	.outcome-ok,
-	.outcome-passed,
-	.outcome-matched {
+	/* Runs with nobody asked. */
+	.outcome-extracted,
+	.outcome-auto_approved,
+	.outcome-exported,
+	.outcome-done {
 		background: var(--success-tint);
 		color: var(--success-on-tint);
 	}
 
-	.outcome-skipped,
-	.outcome-not_matched {
-		background: var(--muted-tint);
-		color: var(--muted-on-tint);
+	.outcome-approval_required {
+		background: var(--warning-tint);
+		color: var(--warning-on-tint);
 	}
 
-	.outcome-error,
-	.outcome-failed {
-		background: color-mix(in srgb, var(--danger) 15%, transparent);
-		color: var(--danger);
+	.outcome-skipped,
+	.outcome-not_run {
+		background: var(--muted-tint);
+		color: var(--muted-on-tint);
 	}
 
 	.sim-detail {

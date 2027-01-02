@@ -251,6 +251,18 @@ export const messages = {
 	'org.residency.alignment.unknownUnrecognised':
 		'このスタックが宣言しているリージョンはサポート対象の値ではないため、指定が満たされているかを確認できません。',
 	'org.residency.alignment.advisory': '参考情報です — このチェックが何かを妨げることはありません。',
+	'org.residency.ai.title':
+		'AIの処理場所',
+	'org.residency.ai.pinned':
+		'Claudeへのリクエストはすべて米国内に限定されます。自社のAnthropicキーを使用している場合、この限定によりAnthropicから高い料金が請求されます。',
+	'org.residency.ai.noRegionChosen':
+		'地域が保存されていないため、Claudeは米国外でリクエストを処理することがあります。米国内に限定するには、「アメリカ合衆国」を保存してください。',
+	'org.residency.ai.regionNotOffered':
+		'Claudeの処理を次の地域に限定することはできません：{region}。リクエストは他の場所で処理されることがあります。',
+	'org.residency.ai.modelUnsupported':
+		'「アメリカ合衆国」が保存されていますが、ここで使用中のAIモデルに地域を限定できないものがあります。リクエストは他の場所で処理されることがあります。',
+	'org.residency.ai.scope':
+		'これはClaudeのみが対象です。接続した他のAIプロバイダーには適用されません。',
 	'org.residency.save': 'リージョンを保存',
 	'org.residency.toast.saved': 'データ所在地のリージョンを更新しました',
 	'org.residency.toast.loadFailed': 'データ所在地を読み込めませんでした',
@@ -472,9 +484,11 @@ export const messages = {
 	'org.erp.help.netsuiteCertificateId': '証明書をこの統合とロールにマッピングすると、NetSuite の OAuth 2.0 Client Credentials Setup ページに表示されます。',
 	'org.erp.help.netsuitePrivateKey': 'マッピングした証明書の PEM 形式の秘密鍵（RSA 3072 / 4096 ビット、または EC P-256 / P-384 / P-521）。パスフレーズなし。暗号化して保存され、再表示されることはありません。',
 	'org.erp.field.netsuite_status_sync': '支払いステータスの同期',
+	'org.erp.field.dynamics_365_bc_status_sync': '支払いステータスの同期',
 	'org.erp.option.off': 'オフ',
 	'org.erp.option.on': 'オン',
 	'org.erp.help.netsuiteStatusSync': 'オフの場合、NetSuite はこれまでどおり動作します。NetSuite に送信した請求書はここで「完了」となり、支払いは書き戻されません。NetSuite のサンドボックス アカウントで一通り検証してからオンにしてください。オンにすると、送信した請求書はここで支払い待ちのまま残り、その支払いを NetSuite から読み取り、FeohLedger の支払いを NetSuite に書き込みます。デプロイ全体でステータス同期が有効になっている必要もあります。',
+	'org.erp.help.businessCentralStatusSync': 'オフの場合、Business Central はこれまでどおり動作し、送信した請求書はここで「完了」となります。Business Central のサンドボックスで一通り検証してからオンにしてください。オンにすると、送信した請求書は Business Central で支払済みと表示されるまでここで未完了のまま残り、FeohLedger がその支払いを読み取ります。Business Central には FeohLedger の支払いを転記する手段がないため、FeohLedger はこれらの請求書を支払いません。アプリ登録には Analytics API の読み取り権限も必要です。また、デプロイ全体でステータス同期が有効になっている必要があります。',
 	'org.erp.oauth.byoSummary': '独自のアプリを使用（詳細設定）',
 	'org.erp.oauth.byoRequiredHint': 'このサーバーには FeohLedger の {erp} アプリが設定されていません。{erp} に登録したアプリのクライアント ID とシークレットを入力してください。',
 	'org.erp.oauth.redirectUri': 'リダイレクト URI',
@@ -856,6 +870,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'{email} に新しいパスワードを選ぶためのリンクを送信しました。以前のパスワードは使用できなくなりました。リンクは一度だけ使用でき、{expires} に期限切れになります。',
 	'admin.users.toast.resetFailed': 'パスワードのリセットに失敗しました',
+	'admin.users.toast.resendHeld': "{email} には 1 時間以内にリンクを送信済みです。{date} まで有効です。新しいリンクは送信していません。",
 	'admin.users.toast.resetSessionsNotRevoked': 'パスワードはリセットされましたが、ユーザーの既存のセッションを終了できませんでした。もう一度パスワードをリセットして再試行してください。',
 	'admin.users.modal.edit.saving': '保存中...',
 	'admin.users.modal.edit.save': '変更を保存',
@@ -1811,6 +1826,7 @@ export const messages = {
 	'admin.users.ownership.hint': "あなたはこのワークスペースのオーナーです。オーナー権限を {name} に譲渡できます。",
 	'admin.users.ownership.transfer': "オーナー権限を譲渡",
 	'admin.users.ownerProtected': "オーナーは削除も無効化もできません。先にオーナー権限を譲渡してください。オーナーが退職している場合は、管理者がオーナー権限を申請できます。",
+	'admin.users.ownerInvitationHeld': "この招待を受け取った人はワークスペースのオーナーになります。できる操作は再送のみです。",
 	'admin.users.ownerAdminLocked': "オーナーの管理者ロールを外せるのはオーナー本人だけです。",
 	'admin.users.ownerHelp': "オーナーはこのワークスペースの所有者です。他の人がオーナーを削除したり管理者ロールを外したりすることはできず、オーナーはいつでも管理者アクセスを取り戻せます。",
 	'admin.users.ownerSelfTransferHint': "オーナー権限を渡すには、相手の行を開いて「オーナー権限を譲渡」を選びます。",
@@ -1977,10 +1993,8 @@ export const messages = {
 	'admin.users.heldRoles': "保留中のロール: {roles}",
 	'admin.users.heldRolesTitle': "既に離れたパートナーのメンバーがこの人を追加しました。確認するとこれらのロールが有効になります。",
 	'admin.users.ownerAccountLocked': "メールアドレスの変更、パスワードのリセット、セッションの終了はオーナー本人だけが行えます。",
-	'admin.users.ownerEmail.title': "新しいメールアドレスを確認",
-	'admin.users.ownerEmail.body': "オーナーのサインイン用アドレスは、パスワードと(設定していれば)第 2 要素でのみ変更できます。今後は {email} でサインインします。",
-	'admin.users.ownerEmail.confirm': "メールを保存",
-	'admin.users.ownerEmail.busy': "保存中…",
+	'admin.users.ownEmailElsewhere': "ご自身のメールアドレスはプロフィールで変更し、新しいアドレスから確認します。",
+	'admin.users.ownEmailElsewhere.link': "プロフィールを開く",
 	'admin.users.row.confirmHeld': "確認してロールを有効化",
 	'admin.users.rehome.action': "自社メンバーにする",
 	'admin.users.rehome.note': "追加したパートナーにはもう所属していません",

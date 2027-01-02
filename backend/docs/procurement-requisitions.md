@@ -149,7 +149,12 @@ that already carries a `converted_po_id` returns its existing PO with
 `created=false` instead of creating a second one — a double-click or retry never
 doubles the spend. Converting a non-approved (and not-yet-converted) requisition
 is a **422**. The derived PO number is `PO-<requisition_number>` for
-traceability. The conversion is audited (`requisition.converted_to_po`).
+traceability, or that with `-2`, `-3`, … when a purchase order in the workspace
+already holds it (`requisition_service.claim_po_number`, decisions §1020). A
+requisition number is typed by hand and not unique, but a PO number is how an
+invoice finds its PO, and the matcher reads the newest PO holding it. Two
+requisitions converting at once take turns on a transaction lock, so they never
+pick the same number. The conversion is audited (`requisition.converted_to_po`).
 
 ### A converted requisition cannot be deleted
 

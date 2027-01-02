@@ -324,8 +324,10 @@ stop matching: `/draft-run` cannot hand back a run staged from the old set, and
 `/save` cannot freeze a curve the user was never shown. It was bumped to
 `v2-overdue-in-first-period` when past-due AP started being carried into the
 first period; a plan proposed before that deploy and enacted after it gets the
-ordinary stale-plan 409 and is re-proposed. Bump it whenever `commitment_rows`
-or `bucket_outflows` changes which rows a plan includes or when they leave.
+ordinary stale-plan 409 and is re-proposed. `v3-net-of-applied-credits` came
+with commitment rows that are net of applied credit memos (decisions §1022).
+Bump it whenever `commitment_rows` or `bucket_outflows` changes which rows a
+plan includes, when they leave or how much each takes.
 
 `propose_payment_plan` computes this once and returns it as `plan_id` on the
 tool result (`PaymentPlanResult`, which also echoes the resolved

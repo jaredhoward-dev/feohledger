@@ -13,7 +13,8 @@ import functools
 import logging
 import re
 import uuid
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -43,6 +44,14 @@ from app.services.extraction_adapters.base import (
     ExtractionResult,
 )
 from app.services.invoice_warning_catalog import warning
+from app.services.outside_answers import (
+    NOTHING_ASKED,
+    OUTSIDE_ASK_ATTEMPTS,
+    OutsideAnswerNeeded,
+    ask_outside,
+    settle,
+    unsettled_answers,
+)
 from app.services.workflow_engine import (
     advance_workflow,
     complete_current_step,
@@ -175,6 +184,10 @@ async def _resolve_extraction_config(
     :func:`provider_credentials.byok_extraction_config` — the only way an
     adapter gets a tenant's own key. A platform-mode org reads nothing sealed.
 
+    The tenant's `inference_geo` (`services/inference_geo`) rides the config for
+    `claude_vision`, the only adapter that reads it. It is always derived here:
+    one stored in the org's own extraction block is dropped.
+
     ``announce=False`` resolves silently. The failure path re-resolves purely to
     read `provider` / `program_type` for the `ExtractionUsage` row, and a second
     identical warning per failed extraction turns the fallback signal into noise
@@ -191,8 +204,20 @@ async def _resolve_extraction_config(
         # sent the previous invoice's chart (another entity's, possibly) and
         # neighbours as this one's hints whenever this one had none of its own
         # to overwrite them.
-        return dict(byok)
-    return platform_extraction_config(announce=announce)
+        config = dict(byok)
+    else:
+        config = platform_extraction_config(announce=announce)
+    return with_inference_geo(config, org_settings)
+
+
+def with_inference_geo(config: dict, org_settings: dict | None) -> dict:
+    """``config`` carrying the tenant's own `inference_geo`, and no other."""
+    from app.services.inference_geo import inference_geo_for
+
+    out = {key: value for key, value in config.items() if key != "inference_geo"}
+    if geo := inference_geo_for(org_settings):
+        out["inference_geo"] = geo
+    return out
 
 
 def platform_extraction_config(*, announce: bool = True) -> dict:
@@ -202,6 +227,7 @@ def platform_extraction_config(*, announce: bool = True) -> dict:
     Split out of :func:`_resolve_extraction_config` so a caller that wants only
     the platform path — the post-deploy smoke (``scripts/smoke_extraction.py``)
     — never handles the BYOK branch's dict, which carries a tenant's opened key.
+    There is no tenant here, so no `inference_geo` either.
     """
     from app.services.claude_client import platform_claude_configured
 
@@ -311,6 +337,67 @@ async def adapter_input(config: dict, file_bytes: bytes, file_key: str) -> tuple
 AI_READING_PAUSED_TYPE = "ai_reading_paused"
 
 
+class _OutsideChecks:
+    """What the invoice's checks need from outside, for a worker that must land
+    the invoice either way (decisions §981).
+
+    ``outside_answers.with_outside_answers`` ends in a refusal, which suits a
+    person who can press Save again. A read has nobody to refuse, and it was
+    paid for, so this ends in answers that say the check was not done.
+    """
+
+    def __init__(self, org_settings: dict | None) -> None:
+        self.org_settings = org_settings
+        self.answers = NOTHING_ASKED
+        self.asked = 0
+        #: An answer never settled. The invoice must land with a person.
+        self.unsettled = False
+
+    async def ready(self, db: AsyncSession, invoice: Invoice) -> bool:
+        """Whether ``answers`` fit ``invoice`` as it is about to be saved.
+
+        True: go on in this transaction. False: the transaction was rolled back
+        and the questions asked with nothing open, so the caller starts again
+        from its lock. Call it where ``settle`` belongs: every field set,
+        nothing audited or sent.
+        """
+        try:
+            self.answers = await settle(
+                db, invoice, org_settings=self.org_settings, known=self.answers
+            )
+            return True
+        except OutsideAnswerNeeded as needed:
+            if self.asked >= OUTSIDE_ASK_ATTEMPTS:
+                self.answers = unsettled_answers(needed)
+                self.unsettled = True
+                logger.warning("[extraction] Outside checks never settled; left for a person")
+                return True
+            questions = needed.questions
+        await db.rollback()
+        # The rollback expired the row. The task keeping this job's lease reads
+        # its status off the instance (`extraction_dispatch._Progress`), so load
+        # it again, then end that transaction too before anything is asked.
+        await db.refresh(invoice)
+        await db.commit()
+        self.asked += 1
+        try:
+            # One at a time, so a question that cannot be put does not lose the
+            # answer to the other.
+            for question in (
+                replace(questions, anomaly_facts=None),
+                replace(questions, rate_pair=None),
+            ):
+                self.answers = await ask_outside(
+                    question, org_settings=self.org_settings, known=self.answers
+                )
+        except Exception as exc:  # noqa: BLE001 — recorded on the invoice; the read is kept
+            # Not even asked (the model's settings could not be read, say).
+            # The next pass finds the answer still missing and lands without it.
+            logger.warning("[extraction] Outside checks not asked: %s", type(exc).__name__)
+            self.asked = OUTSIDE_ASK_ATTEMPTS
+        return False
+
+
 async def _pause_ai_reading(
     db: AsyncSession,
     invoice: Invoice,
@@ -318,6 +405,7 @@ async def _pause_ai_reading(
     *,
     actor_id: uuid.UUID | None,
     org_settings: dict | None,
+    still_this_read: Callable[[], Awaitable[bool]],
 ) -> None:
     """Land an invoice for manual entry because AI reading is paused.
 
@@ -331,6 +419,9 @@ async def _pause_ai_reading(
 
     An invoice not in ``pending`` (a re-extraction the GL re-code drives on an
     already-triaged invoice) keeps its status; only the warning is added.
+
+    ``still_this_read`` locks the row and says whether it is still the one this
+    pass began on. If not, nothing is written: someone has moved it on.
     """
     from app.services.billing.ai_invoice_meter import PAUSE_SPEND_CAP_REACHED
     from app.services.invoice_warnings import refresh_warnings
@@ -339,6 +430,7 @@ async def _pause_ai_reading(
     # an async lazy-load afterwards.
     invoice_id = invoice.id
     organization_id = invoice.organization_id
+    started_status = invoice.status
 
     if decision.reason == PAUSE_SPEND_CAP_REACHED:
         finding = warning("ai_spend_cap_reached", "warning")
@@ -346,11 +438,24 @@ async def _pause_ai_reading(
         finding = warning(
             "ai_allowance_reached", "warning", included=decision.allowance.included or 0
         )
-    kept = [w for w in (invoice.warnings or []) if w.get("type") != AI_READING_PAUSED_TYPE]
-    invoice.warnings = [*kept, finding]
+    checks = _OutsideChecks(org_settings)
+    while True:
+        current = await still_this_read()
+        if current and checks.asked:
+            # The rollback expired the row; read it again under its lock.
+            await db.refresh(invoice)
+            current = invoice.status == started_status
+        if not current:
+            await db.rollback()
+            logger.warning("[extraction] Pause superseded for invoice %s", invoice_id)
+            return
+        kept = [w for w in (invoice.warnings or []) if w.get("type") != AI_READING_PAUSED_TYPE]
+        invoice.warnings = [*kept, finding]
+        if await checks.ready(db, invoice):
+            break
     # The same pass an extraction-disabled upload gets, so missing-field and
     # duplicate warnings are in place for the person keying it.
-    await refresh_warnings(db, invoice, org_settings=org_settings)
+    await refresh_warnings(db, invoice, org_settings=org_settings, ahead=checks.answers)
 
     if invoice.status == InvoiceStatus.pending:
         await transition_invoice(
@@ -467,6 +572,9 @@ AUTO_APPROVE_SUPPRESSED_WORKFLOW_CREATED_LATE = "workflow_created_late"
 #: An admin replaced the invoice's own steps and they do not apply again
 #: (``approval_steps_repair.steps_were_replaced``, decisions §945).
 AUTO_APPROVE_SUPPRESSED_STEPS_REPLACED = "approval_steps_replaced"
+#: The exchange rate or the anomaly check never settled (:class:`_OutsideChecks`,
+#: decisions §981): a check nobody finished never ends in an unattended approval.
+AUTO_APPROVE_SUPPRESSED_CHECKS_UNSETTLED = "outside_checks_unsettled"
 
 
 async def _locked_auto_approve_suppression(
@@ -1047,7 +1155,8 @@ async def run_extraction(
     # (`failed → new`, decisions §697). The pass writes nothing unless the row
     # is still `pending` from this same entry into it (`_still_this_read`).
     read_pending_since = getattr(invoice, "pending_since", None)
-    read_started_pending = invoice.status == InvoiceStatus.pending
+    read_started_status = invoice.status
+    read_started_pending = read_started_status == InvoiceStatus.pending
     # The provider's token usage for this attempt, once the adapter has
     # answered. Held outside the `try` so the FAILURE meter row can carry it
     # too: a refused or unparseable read was still billed by the provider.
@@ -1056,6 +1165,15 @@ async def run_extraction(
     try:
         if draft_version is None and invoice.status == InvoiceStatus.new:
             draft_version = await read_draft_version(db, invoice_id)
+        # Locks the row, so it opens every transaction that writes the invoice.
+        still_this_read = functools.partial(
+            _still_this_read,
+            db,
+            invoice_id,
+            read_pending_since,
+            started_pending=read_started_pending,
+            draft_version=draft_version,
+        )
 
         # An invoice with a payment row, a voided one included, is never read
         # again: the payment records what was sent against these figures, and
@@ -1065,13 +1183,7 @@ async def run_extraction(
         # only a hint until it is asked again under the row lock, and a pass
         # that is no longer this read does nothing at all.
         if await _has_payment_row(db, invoice_id):
-            if not await _still_this_read(
-                db,
-                invoice_id,
-                read_pending_since,
-                started_pending=read_started_pending,
-                draft_version=draft_version,
-            ):
+            if not await still_this_read():
                 await db.rollback()
                 logger.warning(
                     "[extraction] Read superseded for invoice %s before it began", invoice_id
@@ -1137,7 +1249,12 @@ async def run_extraction(
         )
         if not decision.allowed:
             await _pause_ai_reading(
-                db, invoice, decision, actor_id=actor_id, org_settings=org_settings
+                db,
+                invoice,
+                decision,
+                actor_id=actor_id,
+                org_settings=org_settings,
+                still_this_read=still_this_read,
             )
             return
 
@@ -1216,221 +1333,244 @@ async def run_extraction(
         if itemised_shipping is not None and suppression_reason is None:
             suppression_reason = AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING
 
-        if not await _still_this_read(
-            db,
-            invoice_id,
-            read_pending_since,
-            started_pending=read_started_pending,
-            draft_version=draft_version,
-        ):
-            raise _ReadSuperseded(result.provider)
-
-        # Asked again under the lock just taken: a payment row written while
-        # the model was reading still keeps the read off the invoice (§853).
-        # The provider billed the call, so the meter row is kept.
-        if await _has_payment_row(db, invoice_id):
-            await _leave_paid_invoice_unread(db, invoice, actor_id=actor_id)
-            await _record_superseded_usage(
-                db, invoice_id, invoice_org_id, org_settings, result.provider, token_usage
-            )
-            return
-
-        # Apply extracted fields to invoice.
-        _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
-
-        # A read that ran supersedes an earlier pause notice. `refresh_warnings`
-        # carries `ai_reading_paused` forward as an upstream type, so nothing
-        # else would ever clear it.
-        if invoice.warnings:
-            invoice.warnings = [
-                w for w in invoice.warnings if w.get("type") != AI_READING_PAUSED_TYPE
-            ] or None
-
-        if skip_vendor_match:
-            # Restore the bound payee's identity immediately: `_apply_extraction`
-            # writes `vendor_name` straight off the document, and that field is
-            # what `PATCH /api/invoices/{id}` re-resolves a stale vendor link
-            # from. Pinning it here is what makes preserving `vendor_id` below
-            # actually hold — otherwise the re-link just happens on the
-            # reviewer's next save. Everything else the document says (numbers,
-            # dates, money, line items) is re-read, which is the whole point.
-            invoice.vendor_name = preserved_vendor_name
-            invoice.vendor_id = preserved_vendor_id
-
         # Self-correction pass — verify arithmetic, date ordering, line-item
-        # math.  Lowers confidence on suspect fields and adds warnings.
+        # math. Lowers confidence on suspect fields and names the violations.
+        # Before the loop below: it docks `result` in place, so it runs once.
+        from app.models.money_grid import round_money_on
+        from app.models.vendor import Vendor as _Vendor
         from app.services.extraction_self_correction import run_self_correction
+        from app.services.vendor_matching import match_and_link_vendor
+        from app.services.vendor_priors import apply_priors_to_invoice
 
         correction_report = await run_self_correction(
             result, org_settings, itemised_shipping=itemised_shipping
         )
-        if correction_report.corrected:
-            # Re-apply cleaned values after confidence adjustments
-            existing_warnings = list(invoice.warnings or [])
-            for v in correction_report.violations:
-                # A violation already IS a catalogue-built warning (see
-                # `extraction_self_correction`), carrying `check` for the modal.
-                # `fields_affected` is confidence-penalty bookkeeping and has
-                # never ridden the warning.
-                existing_warnings.append({k: val for k, val in v.items() if k != "fields_affected"})
-            invoice.warnings = existing_warnings
-            logger.info(
-                "[extraction] Self-correction: %s violation(s)",
-                len(correction_report.violations),
-            )
 
-        # Save line items if extracted. Drop GL codes that aren't in the
-        # active chart of accounts so the invoice can still post but the
-        # rejected codes don't end up in the ERP push.
-        #
-        # REPLACE, never append. Extraction is re-runnable on any `new` or
-        # `failed` invoice, and `PUT /api/invoices/{id}/line-items` is open until
-        # approval — so a clerk who hand-keys lines onto a manually-created (or
-        # extraction-disabled) invoice and then hits "Extract" used to end up
-        # with BOTH sets on the row. The summed lines then disagree with the
-        # header amount nothing recomputed, which raises a `line_total_mismatch`
-        # exception, and that type BLOCKS the payment run — so a duplicated line
-        # set silently strands the invoice, and any ERP push carries it.
-        # Extraction's read of the document is authoritative for the lines it
-        # produces, exactly as `_apply_extraction` already is for the header
-        # fields, and `PUT .../line-items` (itself delete-then-insert) is how a
-        # human re-asserts theirs afterwards.
-        #
-        # Guarded on a NON-EMPTY result: an extraction that found no lines at all
-        # is not evidence there are none, so it must not delete a human's work.
-        if result.line_items:
-            await db.execute(
-                sa_delete(InvoiceLineItem).where(InvoiceLineItem.invoice_id == invoice.id)
-            )
-        invalid_gl_codes: list[str] = []
-        for li in result.line_items:
-            li_gl = li.gl_account.value if li.gl_account.value else None
-            if li_gl and await gl_code_refused(li_gl):
-                invalid_gl_codes.append(li_gl)
-                li_gl = None  # don't persist a code that doesn't exist
+        # Put the read on the invoice, then compare what its checks need from
+        # outside (an exchange rate, the anomaly model's answer) with the
+        # invoice as it now stands. An answer that is missing rolls all of this
+        # back, is asked for with no lock and no transaction, and the SAME
+        # `result` is applied again: the document is never read, or billed,
+        # twice (decisions §981). Until the loop ends nothing is audited or sent.
+        checks = _OutsideChecks(org_settings)
+        while True:
+            if not await still_this_read():
+                raise _ReadSuperseded(result.provider)
+            if checks.asked:
+                # A later pass: the rollback expired the row, so it is read again
+                # under its lock. An invoice of any other starting status
+                # (`_still_this_read` asks nothing about those) that was moved while
+                # the answer was awaited is not this pass's to write.
+                await db.refresh(invoice)
+                if invoice.status != read_started_status:
+                    raise _ReadSuperseded(result.provider)
+                currency_before = invoice.currency
 
-            line_item = InvoiceLineItem(
-                invoice_id=invoice.id,
-                **extracted_line_values(li, amount_convention),
-                gl_account=li_gl,
-            )
-            db.add(line_item)
-
-        # Apply AI-suggested GL coding. Validate against the invoice's active
-        # chart of accounts when one is configured — the AI is constrained
-        # via the prompt but can still hallucinate, especially without
-        # sufficient examples in the prompt's context window — and against
-        # the other entities' charts when it is not.
-        suggested_gl = result.suggested_gl_account.value
-        suggested_gl_conf = result.suggested_gl_account.confidence
-        if suggested_gl and suggested_gl_conf >= 0.7:
-            if await gl_code_refused(suggested_gl):
-                invalid_gl_codes.append(suggested_gl)
-            else:
-                invoice.gl_account = suggested_gl
-
-        if result.suggested_cost_center.value and result.suggested_cost_center.confidence >= 0.7:
-            invoice.cost_center = result.suggested_cost_center.value
-
-        # Surface invalid GL codes as a single aggregated warning so the
-        # reviewer sees the problem in the modal and can pick the right
-        # code from the dropdown.
-        if invalid_gl_codes:
-            existing_warnings = list(invoice.warnings or [])
-            existing_warnings.append(
-                {
-                    # GL codes are identifiers, not prose, so the join stays an
-                    # ASCII `", "` on this side (`decisions.md` §148) and the
-                    # whole list travels as one opaque `text` param.
-                    **warning(
-                        "gl_codes_not_in_chart",
-                        "warning",
-                        codes=", ".join(sorted(set(invalid_gl_codes))),
-                    ),
-                    "codes": sorted(set(invalid_gl_codes)),
-                }
-            )
-            invoice.warnings = existing_warnings
-            logger.info(
-                "[extraction] GL validation: rejected %s unknown code(s)",
-                len(set(invalid_gl_codes)),
-            )
-
-        # Vendor matching
-        if skip_vendor_match:
-            # Re-extraction of an already-bound invoice: read the existing link
-            # rather than re-deriving one. See this function's docstring.
-            from app.models.vendor import Vendor as _Vendor
-
-            vendor = (
-                (
-                    await db.execute(sa_select(_Vendor).where(_Vendor.id == preserved_vendor_id))
-                ).scalar_one_or_none()
-                if preserved_vendor_id
-                else None
-            )
-            vendor_action = "preserved"
-        else:
-            from app.services.vendor_matching import match_and_link_vendor
-
-            vendor, vendor_action = await match_and_link_vendor(
-                db,
-                invoice,
-                invoice.organization_id,
-            )
-
-        # Per-vendor correction cache: overlay cached priors (currency, tax
-        # rate, payment terms, etc.) onto low-confidence extracted fields
-        # for this vendor. No-op if the vendor is new or has no priors yet.
-        from app.services.vendor_priors import apply_priors_to_invoice
-
-        applied_priors = await apply_priors_to_invoice(db, invoice, result)
-        if applied_priors:
-            # Log the field NAMES overlaid, not their values (a prior value can
-            # be a sensitive field like tax_id). Mirrors audit_access field-diff
-            # discipline (names, never values).
-            logger.info("[extraction] Applied vendor priors: %s", sorted(applied_priors))
-
-        # Priors can overwrite the AI-validated gl_account with a cached
-        # value that was valid at the time of prior caching but has since
-        # been deactivated in the chart — or that was learned on another
-        # entity's invoice. Re-check once after the overlay, by the same rule.
-        if (
-            "gl_account" in applied_priors
-            and invoice.gl_account
-            and await gl_code_refused(invoice.gl_account)
-        ):
-            stale_code = invoice.gl_account
-            invoice.gl_account = None
-            existing_warnings = list(invoice.warnings or [])
-            existing_warnings.append(
-                {
-                    **warning("gl_code_stale_prior", "warning", code=stale_code),
-                    "codes": [stale_code],
-                }
-            )
-            invoice.warnings = existing_warnings
-            logger.info("[extraction] GL validation: rejected stale prior '%s'", stale_code)
-
-        # The read (or a vendor prior) re-coded the invoice. The flush hook
-        # re-rounds the lines it can see, but a line a clerk hand-keyed is not
-        # in this session when the read found no lines of its own, and would
-        # keep a figure off its new grid (a KWD 10.005 line under USD). Load
-        # every line, then round each on the invoice's code (decisions §823).
-        if invoice.currency != currency_before:
-            from app.models.money_grid import round_money_on
-
-            kept_lines = (
-                (
-                    await db.execute(
-                        sa_select(InvoiceLineItem).where(InvoiceLineItem.invoice_id == invoice.id)
-                    )
+            # Asked again under the lock just taken: a payment row written while
+            # the model was reading still keeps the read off the invoice (§853).
+            # The provider billed the call, so the meter row is kept.
+            if await _has_payment_row(db, invoice_id):
+                await _leave_paid_invoice_unread(db, invoice, actor_id=actor_id)
+                await _record_superseded_usage(
+                    db, invoice_id, invoice_org_id, org_settings, result.provider, token_usage
                 )
-                .scalars()
-                .all()
-            )
-            for kept_line in kept_lines:
-                round_money_on(kept_line, all_money=True)
+                return
+
+            # Apply extracted fields to invoice.
+            _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
+
+            # A read that ran supersedes an earlier pause notice. `refresh_warnings`
+            # carries `ai_reading_paused` forward as an upstream type, so nothing
+            # else would ever clear it.
+            if invoice.warnings:
+                invoice.warnings = [
+                    w for w in invoice.warnings if w.get("type") != AI_READING_PAUSED_TYPE
+                ] or None
+
+            if skip_vendor_match:
+                # Restore the bound payee's identity immediately: `_apply_extraction`
+                # writes `vendor_name` straight off the document, and that field is
+                # what `PATCH /api/invoices/{id}` re-resolves a stale vendor link
+                # from. Pinning it here is what makes preserving `vendor_id` below
+                # actually hold — otherwise the re-link just happens on the
+                # reviewer's next save. Everything else the document says (numbers,
+                # dates, money, line items) is re-read, which is the whole point.
+                invoice.vendor_name = preserved_vendor_name
+                invoice.vendor_id = preserved_vendor_id
+
+            if correction_report.corrected:
+                existing_warnings = list(invoice.warnings or [])
+                for v in correction_report.violations:
+                    # A violation already IS a catalogue-built warning (see
+                    # `extraction_self_correction`), carrying `check` for the modal.
+                    # `fields_affected` is confidence-penalty bookkeeping and has
+                    # never ridden the warning.
+                    existing_warnings.append(
+                        {k: val for k, val in v.items() if k != "fields_affected"}
+                    )
+                invoice.warnings = existing_warnings
+                logger.info(
+                    "[extraction] Self-correction: %s violation(s)",
+                    len(correction_report.violations),
+                )
+
+            # Save line items if extracted. Drop GL codes that aren't in the
+            # active chart of accounts so the invoice can still post but the
+            # rejected codes don't end up in the ERP push.
+            #
+            # REPLACE, never append. Extraction is re-runnable on any `new` or
+            # `failed` invoice, and `PUT /api/invoices/{id}/line-items` is open until
+            # approval — so a clerk who hand-keys lines onto a manually-created (or
+            # extraction-disabled) invoice and then hits "Extract" used to end up
+            # with BOTH sets on the row. The summed lines then disagree with the
+            # header amount nothing recomputed, which raises a `line_total_mismatch`
+            # exception, and that type BLOCKS the payment run — so a duplicated line
+            # set silently strands the invoice, and any ERP push carries it.
+            # Extraction's read of the document is authoritative for the lines it
+            # produces, exactly as `_apply_extraction` already is for the header
+            # fields, and `PUT .../line-items` (itself delete-then-insert) is how a
+            # human re-asserts theirs afterwards.
+            #
+            # Guarded on a NON-EMPTY result: an extraction that found no lines at all
+            # is not evidence there are none, so it must not delete a human's work.
+            if result.line_items:
+                await db.execute(
+                    sa_delete(InvoiceLineItem).where(InvoiceLineItem.invoice_id == invoice.id)
+                )
+            invalid_gl_codes: list[str] = []
+            for li in result.line_items:
+                li_gl = li.gl_account.value if li.gl_account.value else None
+                if li_gl and await gl_code_refused(li_gl):
+                    invalid_gl_codes.append(li_gl)
+                    li_gl = None  # don't persist a code that doesn't exist
+
+                line_item = InvoiceLineItem(
+                    invoice_id=invoice.id,
+                    **extracted_line_values(li, amount_convention),
+                    gl_account=li_gl,
+                )
+                db.add(line_item)
+
+            # Apply AI-suggested GL coding. Validate against the invoice's active
+            # chart of accounts when one is configured — the AI is constrained
+            # via the prompt but can still hallucinate, especially without
+            # sufficient examples in the prompt's context window — and against
+            # the other entities' charts when it is not.
+            suggested_gl = result.suggested_gl_account.value
+            suggested_gl_conf = result.suggested_gl_account.confidence
+            if suggested_gl and suggested_gl_conf >= 0.7:
+                if await gl_code_refused(suggested_gl):
+                    invalid_gl_codes.append(suggested_gl)
+                else:
+                    invoice.gl_account = suggested_gl
+
+            if (
+                result.suggested_cost_center.value
+                and result.suggested_cost_center.confidence >= 0.7
+            ):
+                invoice.cost_center = result.suggested_cost_center.value
+
+            # Surface invalid GL codes as a single aggregated warning so the
+            # reviewer sees the problem in the modal and can pick the right
+            # code from the dropdown.
+            if invalid_gl_codes:
+                existing_warnings = list(invoice.warnings or [])
+                existing_warnings.append(
+                    {
+                        # GL codes are identifiers, not prose, so the join stays an
+                        # ASCII `", "` on this side (`decisions.md` §148) and the
+                        # whole list travels as one opaque `text` param.
+                        **warning(
+                            "gl_codes_not_in_chart",
+                            "warning",
+                            codes=", ".join(sorted(set(invalid_gl_codes))),
+                        ),
+                        "codes": sorted(set(invalid_gl_codes)),
+                    }
+                )
+                invoice.warnings = existing_warnings
+                logger.info(
+                    "[extraction] GL validation: rejected %s unknown code(s)",
+                    len(set(invalid_gl_codes)),
+                )
+
+            # Vendor matching
+            if skip_vendor_match:
+                # Re-extraction of an already-bound invoice: read the existing link
+                # rather than re-deriving one. See this function's docstring.
+                vendor = (
+                    (
+                        await db.execute(
+                            sa_select(_Vendor).where(_Vendor.id == preserved_vendor_id)
+                        )
+                    ).scalar_one_or_none()
+                    if preserved_vendor_id
+                    else None
+                )
+                vendor_action = "preserved"
+            else:
+                vendor, vendor_action = await match_and_link_vendor(
+                    db,
+                    invoice,
+                    invoice.organization_id,
+                )
+
+            # Per-vendor correction cache: overlay cached priors (currency, tax
+            # rate, payment terms, etc.) onto low-confidence extracted fields
+            # for this vendor. No-op if the vendor is new or has no priors yet.
+            applied_priors = await apply_priors_to_invoice(db, invoice, result)
+            if applied_priors:
+                # Log the field NAMES overlaid, not their values (a prior value can
+                # be a sensitive field like tax_id). Mirrors audit_access field-diff
+                # discipline (names, never values).
+                logger.info("[extraction] Applied vendor priors: %s", sorted(applied_priors))
+
+            # Priors can overwrite the AI-validated gl_account with a cached
+            # value that was valid at the time of prior caching but has since
+            # been deactivated in the chart — or that was learned on another
+            # entity's invoice. Re-check once after the overlay, by the same rule.
+            if (
+                "gl_account" in applied_priors
+                and invoice.gl_account
+                and await gl_code_refused(invoice.gl_account)
+            ):
+                stale_code = invoice.gl_account
+                invoice.gl_account = None
+                existing_warnings = list(invoice.warnings or [])
+                existing_warnings.append(
+                    {
+                        **warning("gl_code_stale_prior", "warning", code=stale_code),
+                        "codes": [stale_code],
+                    }
+                )
+                invoice.warnings = existing_warnings
+                logger.info("[extraction] GL validation: rejected stale prior '%s'", stale_code)
+
+            # The read (or a vendor prior) re-coded the invoice. The flush hook
+            # re-rounds the lines it can see, but a line a clerk hand-keyed is not
+            # in this session when the read found no lines of its own, and would
+            # keep a figure off its new grid (a KWD 10.005 line under USD). Load
+            # every line, then round each on the invoice's code (decisions §823).
+            if invoice.currency != currency_before:
+                kept_lines = (
+                    (
+                        await db.execute(
+                            sa_select(InvoiceLineItem).where(
+                                InvoiceLineItem.invoice_id == invoice.id
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for kept_line in kept_lines:
+                    round_money_on(kept_line, all_money=True)
+
+            if await checks.ready(db, invoice):
+                break
+
+        if checks.unsettled and suppression_reason is None:
+            suppression_reason = AUTO_APPROVE_SUPPRESSED_CHECKS_UNSETTLED
 
         # Semantic duplicate detection — reuses invoice_embeddings. Catches
         # near-duplicates that the rule-based (vendor_name + invoice_number)
@@ -1487,7 +1627,7 @@ async def run_extraction(
         # exceptions surfaced in the queue) the moment extraction lands.
         from app.services.invoice_warnings import refresh_warnings
 
-        await refresh_warnings(db, invoice, org_settings=org_settings)
+        await refresh_warnings(db, invoice, org_settings=org_settings, ahead=checks.answers)
 
         # Save extraction result with priors metadata (what the UI will show
         # for transparency — which cache overrides and RAG neighbors shaped
@@ -1657,6 +1797,9 @@ async def run_extraction(
                 "confidence": result.overall_confidence,
                 "auto_approved": auto_approved,
                 "auto_approve_suppressed": recorded_suppression,
+                # Said whatever the gates decided: an amount nobody could convert
+                # stops them first, and the line above is then empty.
+                "outside_checks_unsettled": checks.unsettled,
                 "vendor_action": vendor_action,
                 "vendor_id": str(vendor.id) if vendor else None,
                 "gl_suggested": result.suggested_gl_account.value,

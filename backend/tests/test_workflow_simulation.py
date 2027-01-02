@@ -1,10 +1,9 @@
-"""Coverage for workflow simulation (dry-run, no side effects).
+"""The dry run says what the engine would do, and nothing it would not.
 
-- A condition-branching workflow takes the true branch for a high amount and
-  the false branch for a low amount.
-- /simulate accepts either an inline SimInvoice or a real invoice_id.
-- webhook/email/delay steps are recorded (dry-run) — never executed for real.
-- the simulate() service is pure: same input → same path.
+- A step nothing runs is listed as ``not_run``, and takes no branch
+  (``docs/decisions.md`` §990).
+- The approval step is answered by the engine's own amount rule.
+- /simulate accepts an inline sample or a real invoice's id.
 """
 
 from __future__ import annotations
@@ -12,217 +11,179 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
+import pytest
+
 from app.models.invoice import Invoice, InvoiceStatus
-
-# A workflow that routes on amount: >= 1000 → approval (4); else a notice first (3).
-_BRANCHING_STEPS = [
-    {"number": 1, "type": "extraction", "name": "Extract", "enabled": True, "config": {}},
-    {
-        "number": 2,
-        "type": "condition",
-        "name": "High value?",
-        "enabled": True,
-        "config": {
-            "rules": [{"field": "amount", "operator": "gte", "value": 1000}],
-            "match": "all",
-            "on_true_goto": 4,
-            "on_false_goto": 3,
-        },
-    },
-    {"number": 3, "type": "delay", "name": "Wait", "enabled": True, "config": {}},
-    {"number": 4, "type": "approval", "name": "Approve", "enabled": True, "config": {}},
-    {"number": 5, "type": "erp_export", "name": "ERP", "enabled": True, "config": {}},
-]
+from app.services.approval_chain import GateAmount
+from app.services.workflow_simulation import simulate
+from tests.test_workflow_approval_schema import _stored
 
 
-async def _create_branching(c):
-    return (
-        await c.post(
-            "/api/workflows",
-            json={"name": "Branching", "description": "d", "steps": _BRANCHING_STEPS},
-        )
-    ).json()["id"]
+def _step(number: int, kind: str, *, enabled: bool = True, **config) -> dict:
+    return {
+        "number": number,
+        "type": kind,
+        "name": f"Step {number}",
+        "enabled": enabled,
+        "config": config,
+    }
 
 
-def _step_numbers(path):
-    return [s["step_number"] for s in path]
+# The old "Auto-approve small invoices" template: the condition says to skip the
+# approval step under 500, and no invoice ever skipped it.
+SKIPS = {
+    "steps": [
+        _step(1, "extraction"),
+        _step(
+            2,
+            "condition",
+            rules=[{"field": "amount", "operator": "lt", "value": 500}],
+            match="all",
+            on_true_goto=4,
+            on_false_goto=3,
+        ),
+        _step(3, "approval"),
+        _step(4, "erp_export"),
+    ]
+}
+LIMIT = {
+    "steps": [
+        _step(1, "extraction"),
+        _step(2, "approval", auto_approve_below="500", require_cfo_above="10000"),
+        _step(3, "erp_export"),
+    ]
+}
+
+
+def _outcomes(result: dict) -> list[tuple[int, str]]:
+    return [(s["step_number"], s["outcome"]) for s in result["path"]]
+
+
+@pytest.mark.parametrize("amount", ["100", "5000"])
+def test_a_condition_skips_no_approval(amount):
+    result = simulate(SKIPS, Decimal(amount))
+    assert _outcomes(result) == [
+        (1, "extracted"),
+        (2, "not_run"),
+        (3, "approval_required"),
+        (4, "exported"),
+    ]
+    assert result["terminal_state"] == "sent_to_erp"
+
+
+def test_a_condition_pointing_at_itself_is_only_a_step_not_run():
+    looping = {"steps": [_step(1, "condition", rules=[], on_true_goto=1)]}
+    result = simulate(looping, Decimal("1"))
+    assert _outcomes(result) == [(1, "not_run")]
+    assert result["terminal_state"] == "new"
+
+
+@pytest.mark.parametrize("kind", ["webhook", "email", "delay", "parallel"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_every_other_step_nothing_runs_says_so(kind, enabled):
+    steps = {"steps": [_step(1, "approval"), _step(2, kind, enabled=enabled)]}
+    result = simulate(steps, Decimal("1"))
+    assert _outcomes(result) == [(1, "approval_required"), (2, "not_run")]
+    # The last step that RUNS decides where the invoice ends.
+    assert result["terminal_state"] == "approved"
+
+
+def test_a_step_after_the_first_of_its_kind_is_not_run():
+    steps = {"steps": [_step(1, "approval"), _step(2, "approval"), _step(3, "erp_push")]}
+    assert _outcomes(simulate(steps, Decimal("1"))) == [
+        (1, "approval_required"),
+        (2, "not_run"),
+        (3, "exported"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("amount", "outcome"),
+    [
+        ("499.99", "auto_approved"),
+        ("500", "approval_required"),
+        # No amount was read: never approved by a limit (decisions §308).
+        ("0", "approval_required"),
+    ],
+)
+def test_the_approval_limit_reads_as_the_engine_reads_it(amount, outcome):
+    result = simulate(LIMIT, Decimal(amount))
+    assert _outcomes(result)[1] == (2, outcome)
+    assert result["warnings"] == []
+
+
+def test_an_amount_in_no_known_reporting_amount_is_asked_for_and_said():
+    result = simulate(LIMIT, GateAmount(Decimal("100"), currency="USD", expressible=False))
+    assert _outcomes(result)[1] == (2, "approval_required")
+    assert "USD" in result["warnings"][0]
+
+
+def test_a_disabled_approval_is_skipped():
+    steps = {"steps": [_step(1, "approval", enabled=False), _step(2, "erp_export")]}
+    assert _outcomes(simulate(steps, Decimal("1"))) == [(1, "skipped"), (2, "exported")]
 
 
 # ---------------------------------------------------------------------------
-# endpoint — inline SimInvoice
+# endpoint
 # ---------------------------------------------------------------------------
 
 
-async def test_simulate_high_amount_takes_the_true_branch(realdb):
+async def test_simulate_a_sample(realdb):
+    stored, limit = await _stored(realdb, SKIPS), await _stored(realdb, LIMIT)
+    sample = {"invoice": {"amount": "100", "currency": "USD"}}
     async with realdb.client(key="a", role="admin") as c:
-        wf_id = await _create_branching(c)
-        resp = await c.post(
-            f"/api/workflows/{wf_id}/simulate",
-            json={"invoice": {"amount": "5000", "currency": "USD"}},
+        skips = await c.post(f"/api/workflows/{stored}/simulate", json=sample)
+        small = await c.post(f"/api/workflows/{limit}/simulate", json=sample)
+        foreign = await c.post(
+            f"/api/workflows/{limit}/simulate",
+            json={"invoice": {"amount": "100", "currency": "JPY"}},
         )
-    assert resp.status_code == 200
-    body = resp.json()
-    # Condition matched → jumps to step 4, skipping step 3.
-    nums = _step_numbers(body["path"])
-    assert nums == [1, 2, 4, 5]
-    assert body["terminal_state"] == "sent_to_erp"
-    cond = next(s for s in body["path"] if s["type"] == "condition")
-    assert cond["outcome"] == "matched"
-
-
-async def test_simulate_low_amount_takes_the_false_branch(realdb):
-    async with realdb.client(key="a", role="admin") as c:
-        wf_id = await _create_branching(c)
-        resp = await c.post(
-            f"/api/workflows/{wf_id}/simulate",
-            json={"invoice": {"amount": "100", "currency": "USD"}},
-        )
-    assert resp.status_code == 200
-    body = resp.json()
-    nums = _step_numbers(body["path"])
-    # Condition false → goes to step 3, then ERP.
-    assert nums == [1, 2, 3, 4, 5] or nums == [1, 2, 3, 5]
-    cond = next(s for s in body["path"] if s["type"] == "condition")
-    assert cond["outcome"] == "not_matched"
+    assert skips.status_code == 200, skips.text
+    assert _outcomes(skips.json())[2] == (3, "approval_required")
+    assert _outcomes(small.json())[1] == (2, "auto_approved")
+    # A sample carries no locked rate, so the limit is not applied to it.
+    assert _outcomes(foreign.json())[1] == (2, "approval_required")
+    assert len(foreign.json()["warnings"]) == 1
 
 
 async def test_simulate_requires_invoice_or_id(realdb):
+    wf_id = await _stored(realdb, LIMIT)
     async with realdb.client(key="a", role="admin") as c:
-        wf_id = await _create_branching(c)
         resp = await c.post(f"/api/workflows/{wf_id}/simulate", json={})
     assert resp.status_code == 422
 
 
-# ---------------------------------------------------------------------------
-# endpoint — real invoice_id
-# ---------------------------------------------------------------------------
-
-
 async def test_simulate_with_invoice_id(realdb):
-    org_id = realdb.info("a").org_id
-    mk = realdb.sessionmaker("a")
-    async with mk() as s:
-        inv = Invoice(
-            invoice_number="SIM-1",
-            vendor_name="V",
-            amount=Decimal("9999.00"),
-            currency="USD",
-            status=InvoiceStatus.new,
-            organization_id=org_id,
-        )
-        s.add(inv)
+    wf_id = await _stored(realdb, LIMIT)
+    ids = []
+    async with realdb.sessionmaker("a")() as s:
+        for amount in ("100.00", "9999.00"):
+            invoice = Invoice(
+                invoice_number=f"SIM-{amount}",
+                vendor_name="V",
+                amount=Decimal(amount),
+                currency="USD",
+                status=InvoiceStatus.new,
+                organization_id=realdb.info("a").org_id,
+            )
+            s.add(invoice)
+            await s.flush()
+            ids.append(str(invoice.id))
         await s.commit()
-        inv_id = str(inv.id)
-
     async with realdb.client(key="a", role="admin") as c:
-        wf_id = await _create_branching(c)
-        resp = await c.post(f"/api/workflows/{wf_id}/simulate", json={"invoice_id": inv_id})
-    assert resp.status_code == 200
-    # amount 9999 >= 1000 → true branch.
-    assert _step_numbers(resp.json()["path"]) == [1, 2, 4, 5]
+        got = [
+            (await c.post(f"/api/workflows/{wf_id}/simulate", json={"invoice_id": i})).json()
+            for i in ids
+        ]
+    assert [_outcomes(r)[1][1] for r in got] == ["auto_approved", "approval_required"]
 
 
-async def test_simulate_unknown_invoice_id_404(realdb):
+async def test_simulate_unknown_ids_404(realdb):
+    wf_id = await _stored(realdb, LIMIT)
+    sample = {"invoice": {"amount": "1", "currency": "USD"}}
     async with realdb.client(key="a", role="admin") as c:
-        wf_id = await _create_branching(c)
-        resp = await c.post(
+        no_invoice = await c.post(
             f"/api/workflows/{wf_id}/simulate", json={"invoice_id": str(uuid.uuid4())}
         )
-    assert resp.status_code == 404
-
-
-async def test_simulate_unknown_workflow_404(realdb):
-    async with realdb.client(key="a", role="admin") as c:
-        resp = await c.post(
-            f"/api/workflows/{uuid.uuid4()}/simulate",
-            json={"invoice": {"amount": "1", "currency": "USD"}},
-        )
-    assert resp.status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# custom step types are recorded, never executed
-# ---------------------------------------------------------------------------
-
-
-async def test_simulate_records_webhook_email_delay(realdb):
-    steps = [
-        {"number": 1, "type": "extraction", "name": "Extract", "enabled": True, "config": {}},
-        {
-            "number": 2,
-            "type": "webhook",
-            "name": "Hook",
-            "enabled": True,
-            "config": {
-                "url": "https://example.invalid/x",
-                "method": "POST",
-                "headers": {},
-                "body_template": None,
-                "timeout_seconds": 5,
-            },
-        },
-        {
-            "number": 3,
-            "type": "delay",
-            "name": "Wait",
-            "enabled": True,
-            "config": {"duration_seconds": 3600, "until_field": None},
-        },
-        {"number": 4, "type": "erp_export", "name": "ERP", "enabled": True, "config": {}},
-    ]
-    async with realdb.client(key="a", role="admin") as c:
-        wf_id = (
-            await c.post(
-                "/api/workflows",
-                json={"name": "Custom", "description": "d", "steps": steps},
-            )
-        ).json()["id"]
-        resp = await c.post(
-            f"/api/workflows/{wf_id}/simulate",
-            json={"invoice": {"amount": "10", "currency": "USD"}},
-        )
-    assert resp.status_code == 200
-    path = resp.json()["path"]
-    delay = next(s for s in path if s["type"] == "delay")
-    # Delay never slept — it recorded intent.
-    assert "not slept" in delay["detail"].lower() or delay["outcome"] == "ok"
-
-
-# ---------------------------------------------------------------------------
-# the pure service
-# ---------------------------------------------------------------------------
-
-
-async def test_simulate_service_is_deterministic():
-    from app.services.workflow_builder import build_invoice_context
-    from app.services.workflow_simulation import simulate
-
-    ctx = build_invoice_context({"amount": "2000", "currency": "USD"})
-    cfg = {"steps": _BRANCHING_STEPS}
-    a = await simulate(cfg, ctx)
-    b = await simulate(cfg, ctx)
-    assert a == b
-    assert _step_numbers(a["path"]) == [1, 2, 4, 5]
-
-
-async def test_simulate_service_flags_goto_loop():
-    from app.services.workflow_simulation import simulate
-
-    looping = {
-        "steps": [
-            {
-                "number": 1,
-                "type": "condition",
-                "name": "Loop",
-                "enabled": True,
-                "config": {
-                    "rules": [{"field": "amount", "operator": "gte", "value": 0}],
-                    "match": "all",
-                    "on_true_goto": 1,  # points at itself → infinite loop
-                    "on_false_goto": None,
-                },
-            },
-        ]
-    }
-    result = await simulate(looping, {"amount": Decimal("1"), "currency": "USD"})
-    assert any("loop" in w.lower() for w in result["warnings"])
+        no_workflow = await c.post(f"/api/workflows/{uuid.uuid4()}/simulate", json=sample)
+    assert (no_invoice.status_code, no_workflow.status_code) == (404, 404)

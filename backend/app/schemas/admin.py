@@ -105,6 +105,11 @@ class AdminUserResponse(BaseModel):
     #: (``POST /api/organization/owner/rehome``, decisions §949): a partner
     #: brought them in, and they no longer work for it.
     can_rehome: bool = False
+    #: The invitation of the owner a partner named, while the workspace waits
+    #: for them, and the caller may only re-send it: withdrawing, deactivating,
+    #: re-addressing it or changing its roles is ``409
+    #: workspace_owner_invitation_protected`` (decisions §1003).
+    owner_invitation_held: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -145,6 +150,10 @@ class ResetUserPasswordResponse(AdminUserResponse):
     # committed — the user's existing sessions may still be live, and the admin
     # should run the standalone force-logout.
     sessions_revoked: bool | None = True
+    # Whether this request mailed anything. False: a client owner's invitation
+    # went within the last hour and is left to be used; the expiry above is
+    # that link's (decisions §986).
+    sent: bool = True
 
 
 class UpdateUserRequest(BaseModel):

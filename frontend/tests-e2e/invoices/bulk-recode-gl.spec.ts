@@ -66,11 +66,14 @@ test.describe('/api/invoices/bulk-recode-gl', () => {
 		// reads to render its summary panel.
 		for (const key of [
 			'immutable_status',
+			'still_extracting',
 			'no_vendor',
 			'no_change',
 			'no_prior_no_ai',
 			'ai_failed',
-			'invalid_code'
+			'invalid_code',
+			'changed_during_run',
+			'not_saved'
 		]) {
 			expect(typeof body.skipped[key]).toBe('number');
 		}

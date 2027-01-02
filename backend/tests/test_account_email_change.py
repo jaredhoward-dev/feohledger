@@ -1038,3 +1038,104 @@ async def test_a_partners_leaver_invited_under_the_old_address_is_not_left_waiti
         assert again.status_code == 404, again.text
     async with realdb.control_sessionmaker()() as s:
         assert (await s.get(MembershipInvitation, invitation_id)).revoked_at is not None
+
+
+# --- Re-sending an invitation that names the old address (decisions §986) ----
+
+
+async def _invited_before_the_change(realdb, f, *, via: str) -> uuid.UUID:
+    """``b`` invited the person under the address they still have: its own
+    admin, or ``a`` as its partner."""
+    a, b = f["a"], f["b"]
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(Membership).where(Membership.id == f["membership_b"]))
+        clerk = await s.scalar(
+            select(Role.id).where(Role.name == "ap_clerk", Role.organization_id.is_(None))
+        )
+        invitation = MembershipInvitation(
+            organization_id=b.org_id,
+            email=f["email"],
+            invited_user_id=f["user_id"],
+            full_name="Ada",
+            role_ids=[str(clerk)],
+            token_hash=uuid.uuid4().hex,
+            via=via,
+            partner_org_id=a.org_id if via == "partner" else None,
+            expires_at=datetime.now(UTC) + timedelta(days=1),
+        )
+        s.add(invitation)
+        await s.commit()
+        return invitation.id
+
+
+async def _link_state(realdb, invitation_id) -> tuple:
+    async with realdb.control_sessionmaker()() as s:
+        row = await s.get(MembershipInvitation, invitation_id)
+        return row.token_hash, row.expires_at, row.mail_sent_at, row.revoked_at
+
+
+async def _resend_rows(realdb, key, invitation_id) -> list[str]:
+    async with realdb.sessionmaker(key)() as s:
+        rows = await s.execute(select(AuditLog.action).where(AuditLog.entity_id == invitation_id))
+        return [a for a in rows.scalars() if "resen" in a]
+
+
+@pytest.mark.parametrize("via", ["admin", "partner"])
+async def test_a_resend_to_an_address_the_person_left_is_refused_without_saying_why(
+    realdb, person, outbox, via
+):
+    """Neither the workspace nor the partner is told that the address changed,
+    or what to; nothing is mailed to either address, the row stays as it was
+    and no trail claims a re-send. A stranger who has since taken the old
+    address changes nothing about the answer, and is mailed nothing."""
+    from tests.test_membership_invitations import _b_child_of_a
+
+    key, path = {
+        "admin": ("b", "/api/admin/users/{}/reset-password"),
+        "partner": ("a", "/api/partner/invitations/{}/resend"),
+    }[via]
+    invitation_id = await _invited_before_the_change(realdb, person, via=via)
+    async with _b_child_of_a(realdb, provisioned=True):
+        async with realdb.client(key=key, role="admin") as c:
+            works = await c.post(path.format(invitation_id))
+            assert works.status_code == 200, works.text
+            assert outbox[-1].to == person["email"]
+
+            await _changed(realdb, person, outbox)
+            before = await _link_state(realdb, invitation_id)
+            rows = {k: await _resend_rows(realdb, k, invitation_id) for k in ("a", "b")}
+            outbox.clear()
+            refused = await c.post(path.format(invitation_id))
+
+            async with realdb.control_sessionmaker()() as s:
+                s.add(
+                    User(
+                        email=person["email"],
+                        full_name="Somebody Else",
+                        organization_id=person["a"].org_id,
+                    )
+                )
+                await s.commit()
+            taken = await c.post(path.format(invitation_id))
+        assert (refused.status_code, _code(refused)) == (409, "invitation_needs_replacing")
+        assert person["new"] not in refused.text and person["email"] not in refused.text
+        assert (taken.status_code, taken.json()) == (409, refused.json())
+        assert outbox == []
+        assert await _link_state(realdb, invitation_id) == before
+        assert {k: await _resend_rows(realdb, k, invitation_id) for k in ("a", "b")} == rows
+
+
+async def test_the_refusal_comes_after_the_authority_check(realdb, person, outbox):
+    """A caller who may not manage the row, or whose workspace does not hold
+    it, gets the answer they always did."""
+    invitation_id = await _invited_before_the_change(realdb, person, via="admin")
+    await _changed(realdb, person, outbox)
+    url = f"/api/admin/users/{invitation_id}/reset-password"
+    async with realdb.client(key="b", role="ap_manager") as c:
+        assert (await c.post(url)).status_code == 403
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post(url)).status_code == 404
+        assert (await c.post(f"/api/partner/invitations/{invitation_id}/resend")).status_code in (
+            403,
+            404,
+        )

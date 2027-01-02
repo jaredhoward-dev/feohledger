@@ -72,6 +72,9 @@ export interface AdminUser {
 	 *  partner brought them in and they no longer work for it (decisions
 	 *  §949). */
 	can_rehome?: boolean;
+	/** The waiting invitation of the owner a partner named, which this caller
+	 *  may only send again (decisions §1003). */
+	owner_invitation_held?: boolean;
 }
 
 /**

@@ -14,6 +14,7 @@ right vendor / contract / catalog line before raising a requisition.
 """
 
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
@@ -263,7 +264,9 @@ class PunchoutSessionResponse(BaseModel):
 
     id: str
     catalog_id: str
-    buyer_cookie: str
+    # The correlation token, and the start URL that carries it: only for the
+    # buyer who started the session, ``null`` for anyone else (decisions §991).
+    buyer_cookie: str | None
     status: str
     requested_by_user_id: str
     start_url: str | None
@@ -308,6 +311,28 @@ class PunchoutSessionSummary(BaseModel):
     returned_at: str | None = None
 
 
+class PunchoutTestResponse(BaseModel):
+    """An administrator's test of a supplier's returns (decisions §991)."""
+
+    id: str
+    catalog_id: str
+    # ``pending`` until a verified return ends it (``returned``) or it expires.
+    status: str
+    # The supplier page to check out on: only for the administrator who started
+    # the test, and only while it is waiting.
+    start_url: str | None
+    started_at: str
+    # What the last return came to; ``null`` while none has arrived.
+    # ``cart_refused`` was signed correctly, ``not_verified`` was not.
+    outcome: Literal["verified", "cart_refused", "not_verified"] | None
+    outcome_at: str | None
+    # Why, unless ``verified``.
+    problem: CodedRefusal | None
+    # No return yet, long enough to say what to check
+    # (``catalog_service.CART_OVERDUE_AFTER``, the server's clock).
+    overdue: bool
+
+
 class PunchoutConvertResponse(BaseModel):
     """Result of converting a returned session's cart into a requisition.
 
@@ -339,5 +364,6 @@ __all__ = [
     "PunchoutCartItemResponse",
     "PunchoutSessionResponse",
     "PunchoutSessionSummary",
+    "PunchoutTestResponse",
     "PunchoutConvertResponse",
 ]

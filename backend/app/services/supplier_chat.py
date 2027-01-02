@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -23,13 +24,17 @@ from app.models.invoice import Invoice
 from app.models.notification import EVENT_CHAT_MESSAGE
 from app.models.organization import Organization
 from app.models.supplier_chat import (
+    ChatAuthorRole,
     ChatThreadStatus,
     SupplierChatMessage,
     SupplierChatThread,
 )
 from app.models.vendor import Vendor
+from app.models.vendor_user import VendorUser
+from app.models.workflow import AuditLog
 from app.services.notification_dispatch import notify_event, resolve_role_user_ids
 from app.services.notification_templates import InvoiceContext
+from app.services.vendor_row_locks import with_merge_survivors
 from app.utils.tenant_urls import tenant_base_url
 
 logger = logging.getLogger(__name__)
@@ -145,6 +150,117 @@ async def list_messages(db: AsyncSession, thread_id: uuid.UUID) -> list[Supplier
         .scalars()
         .all()
     )
+
+
+# ---------------------------------------------------------------------------
+# Which messages a supplier may read
+# ---------------------------------------------------------------------------
+
+#: Audit actions whose ``details.vendor_id`` is the vendor the invoice was
+#: linked to from then on: the supplier portal's own doors, and the AI read,
+#: which matches the vendor again. An edit records a link change as
+#: ``details.changes.vendor_id`` instead, whatever its action.
+_VENDOR_STATING_ACTIONS = (
+    "invoice.submitted_by_vendor",
+    "invoice.resubmitted_by_vendor",
+    "invoice.created_from_po",
+    "invoice.extraction_completed",
+    "invoice.auto_approved",
+)
+
+
+def _uuid_or_none(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+async def _vendor_history(
+    db: AsyncSession, invoice: Invoice
+) -> list[tuple[datetime, uuid.UUID | None, uuid.UUID | None]]:
+    """``(when, vendor before, vendor from then on)`` for each time the
+    invoice's trail names its vendor. "Before" is ``None`` where the row does
+    not say."""
+    change = AuditLog.details["changes"]["vendor_id"]
+    rows = await db.execute(
+        select(AuditLog.created_at, AuditLog.action, AuditLog.details).where(
+            AuditLog.correlation_id == invoice.correlation_id,  # indexed
+            AuditLog.entity_type == "invoice",
+            AuditLog.entity_id == invoice.id,
+            or_(change.is_not(None), AuditLog.action.in_(_VENDOR_STATING_ACTIONS)),
+        )
+    )
+    history = []
+    for at, action, details in rows.all():
+        changed = (details.get("changes") or {}).get("vendor_id")
+        if changed:
+            history.append((at, _uuid_or_none(changed["old"]), _uuid_or_none(changed["new"])))
+        elif action in _VENDOR_STATING_ACTIONS and details.get("vendor_id"):
+            history.append((at, None, _uuid_or_none(details["vendor_id"])))
+    return history
+
+
+def _vendor_at(
+    history: list[tuple[datetime, uuid.UUID | None, uuid.UUID | None]], when: datetime
+) -> uuid.UUID | None:
+    """The vendor ``history`` (oldest first) has the invoice linked to at
+    ``when``; ``None`` when it was linked to none, or nothing says."""
+    vendor_id = None
+    for n, (at, before, after) in enumerate(history):
+        if at > when:
+            return before if n == 0 else vendor_id
+        vendor_id = after
+    return vendor_id
+
+
+async def list_supplier_messages(
+    db: AsyncSession, invoice: Invoice, thread: SupplierChatThread, vendor_id: uuid.UUID
+) -> list[SupplierChatMessage]:
+    """The thread's messages the supplier ``vendor_id`` may read (decisions
+    §1024).
+
+    A thread belongs to its invoice, and AP can correct the invoice's vendor
+    after chatting with the wrong one. A message belongs to the supplier it was
+    exchanged with, so what an earlier supplier wrote, and what AP wrote while
+    the invoice was linked to them, is not the next one's to read.
+
+    A supplier's own message is placed by its author's login (a merge moves
+    logins to the survivor), an AP message by the vendor the invoice was linked
+    to when it was posted: read from the trail, and from the supplier messages
+    around it. One posted while no vendor was linked was meant for whoever
+    turned out to be the supplier, and is shown.
+    """
+    messages = await list_messages(db, thread.id)
+    authors = {m.author_user_id for m in messages if m.author_role == ChatAuthorRole.supplier}
+    if not messages:
+        return []
+    login_vendor: dict[uuid.UUID, uuid.UUID] = {}
+    if authors:
+        login_vendor = dict(
+            (
+                await db.execute(
+                    select(VendorUser.id, VendorUser.vendor_id).where(VendorUser.id.in_(authors))
+                )
+            ).all()
+        )
+
+    def written_by(message: SupplierChatMessage) -> uuid.UUID | None:
+        if message.author_role != ChatAuthorRole.supplier:
+            return None
+        return login_vendor.get(message.author_user_id)
+
+    history = await _vendor_history(db, invoice)
+    history += [(m.created_at, v, v) for m in messages if (v := written_by(m)) is not None]
+    history.sort(key=lambda entry: entry[0])
+
+    owners = [written_by(m) or _vendor_at(history, m.created_at) for m in messages]
+    mine: set[uuid.UUID | None] = {None, vendor_id}
+    for other in set(owners) - mine:
+        # A record since merged into this supplier's is the same supplier.
+        if vendor_id in await with_merge_survivors(db, invoice.organization_id, [other]):
+            mine.add(other)
+    return [m for m, owner in zip(messages, owners, strict=True) if owner in mine]
 
 
 # ---------------------------------------------------------------------------

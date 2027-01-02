@@ -125,24 +125,20 @@ def test_bc_status_never_reads_a_closed_invoice_as_cash(bc, status, expected):
         assert _run(bc.get_invoice_status("pi-1")) == expected
 
 
-def test_bc_does_not_report_status_back(bc):
-    """Status sync-back needs a bill's open amount and a way to post our
-    payment against it; BC's standard API v2.0 has neither (decisions §546).
-    A BC tenant stays on the push-closes-at-``done`` path and the §528 poll,
-    and a write-back is refused before any call."""
+def test_bc_reports_status_back_only_for_a_tenant_that_opted_in(bc):
+    """Status sync-back is a per-tenant opt-in (decisions §1027), and even then
+    our own payment is refused before any call: Microsoft documents no way to
+    post a vendor payment, so FeohLedger never pays a Business Central bill."""
     from datetime import date
     from decimal import Decimal
 
     from app.services.erp_adapters.base import PaymentPayload, reports_status_back
 
-    assert BusinessCentralAdapter.supports_status_sync is False
     assert reports_status_back(bc) is False
-    assert (
-        reports_status_back(
-            BusinessCentralAdapter({**bc.config, "dynamics_365_bc_status_sync": "on"})
-        )
-        is False
-    )
+    for value, on in (("on", True), (True, True), ("off", False), ("yes", False), (None, False)):
+        adapter = BusinessCentralAdapter({**bc.config, "dynamics_365_bc_status_sync": value})
+        assert reports_status_back(adapter) is on, value
+    assert BusinessCentralAdapter.accepts_payment_writeback is False
     payload = PaymentPayload(
         payment_id="p-1",
         bill_id="pi-1",

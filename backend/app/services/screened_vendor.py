@@ -13,6 +13,13 @@ A check stored before that column has none. It is never guessed:
 * otherwise its origin is UNKNOWN. It is never shown or adjudicated as the
   vendor's own, and while it is the newest candidate nothing older stands in for
   it: the vendor has no screen to review until it is screened again.
+
+**A check can also be about inputs the vendor no longer has** (decisions §1012):
+its name or tax id changed while the provider was called. The insert marks it
+(:data:`SUPERSEDED_KEY`). It stays in the trail and is never the vendor's own
+newest screen. One that changed nothing on the vendor is passed over. One whose
+hit holds the vendor hides what is older, as an unknown origin does: judging
+another screen would lift a hold nobody has looked at.
 """
 
 from __future__ import annotations
@@ -29,6 +36,13 @@ from sqlalchemy.orm import aliased
 from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
 from app.services.merge_history import no_merge_into_since
+
+#: The ``raw_response`` key on a check whose screened inputs were superseded
+#: before it was stored. Ours, not the provider's, and kept by an erasure.
+SUPERSEDED_KEY = "_screened_inputs_superseded"
+#: Its values: the result changed nothing on the vendor, or its hit holds it.
+SUPERSEDED_IGNORED = "ignored"
+SUPERSEDED_HOLDS = "holds"
 
 #: The vendor a check counts for until its origin is examined.
 _CANDIDATE_VENDOR = func.coalesce(SanctionsCheck.screened_vendor_id, SanctionsCheck.vendor_id)
@@ -93,7 +107,8 @@ async def unattributed_checks(db: AsyncSession, checks: Iterable[SanctionsCheck]
 @dataclass(frozen=True)
 class LatestScreen:
     """``check`` is the vendor's own newest screen, or None. ``unattributed``
-    says why there is none: the newest candidate may be another vendor's."""
+    says why there is none though one was stored: the newest candidate may be
+    another vendor's, or is a hit on superseded inputs. Screen it again."""
 
     check: SanctionsCheck | None = None
     unattributed: bool = False
@@ -117,7 +132,8 @@ async def latest_own_screens(
                     SanctionsCheck.screened_vendor_id.is_(None),
                     SanctionsCheck.vendor_id.in_(list(out)),
                 ),
-            )
+            ),
+            SanctionsCheck.raw_response[SUPERSEDED_KEY].astext.is_distinct_from(SUPERSEDED_IGNORED),
         )
         .distinct(_CANDIDATE_VENDOR)
         .order_by(_CANDIDATE_VENDOR, SanctionsCheck.checked_at.desc(), SanctionsCheck.id.desc())
@@ -129,7 +145,9 @@ async def latest_own_screens(
     for check in rows:
         vendor_id = check.screened_vendor_id or check.vendor_id
         out[vendor_id] = (
-            LatestScreen(unattributed=True) if check.id in unknown else LatestScreen(check=check)
+            LatestScreen(unattributed=True)
+            if check.id in unknown or SUPERSEDED_KEY in (check.raw_response or {})
+            else LatestScreen(check=check)
         )
     return out
 

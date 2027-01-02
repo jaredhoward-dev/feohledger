@@ -291,17 +291,14 @@ async def test_a_failed_assignment_records_nobody_and_the_file_still_imports(rea
     definition = await _definition(realdb)
     earlier = str(uuid.uuid4())
     experiment = await _experiment(realdb, definition, assignments={earlier: VARIANT_A})
-    calls = 0
-    real = runtime.dispatch_audit
+    real = runtime.dispatch_audit_batch
 
-    async def failing(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 3:
-            raise RuntimeError("audit queue unavailable")
-        return await real(*args, **kwargs)
+    async def failing(db, *, organization_id, events):
+        # Two rows are written, then the audit path fails on the third.
+        await real(db, organization_id=organization_id, events=events[:2])
+        raise RuntimeError("audit queue unavailable")
 
-    monkeypatch.setattr(runtime, "dispatch_audit", failing)
+    monkeypatch.setattr(runtime, "dispatch_audit_batch", failing)
     result = await _import(realdb, _file(6))
     assert result["imported"] == 6, result
 

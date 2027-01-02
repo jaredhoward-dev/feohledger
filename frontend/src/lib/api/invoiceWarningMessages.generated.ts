@@ -80,6 +80,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'amount_above_vendor_mean': 'invoices.warning.amountAboveVendorMean',
 	// AI-flagged anomaly: {reason}
 	'llm_anomaly': 'invoices.warning.llmAnomaly',
+	// The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones
+	'anomaly_check_unfinished': 'invoices.warning.anomalyCheckUnfinished',
 	// Line items total {lineItemsTotal} {currency} but the invoice amount is {headerAmount} {currency}
 	'line_total_mismatch': 'invoices.warning.lineTotalMismatch',
 	// Unit price {deltaPct}% over this vendor's baseline for {item} ({unitPrice} {currency} vs {baselineUnitPrice} {currency})
@@ -356,6 +358,12 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.approval_chain_conflict': 'exceptions.description.approvalChainConflict',
 	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.
 	'exception.approval_chain_cfo_shortfall': 'exceptions.description.approvalChainCfoShortfall',
+	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.
+	'exception.approval_chain_open_level_no_cfo': 'exceptions.description.approvalChainOpenLevelNoCfo',
+	// Approval chain cannot clear at {levels}: each approval this invoice needs there has to come from a different CFO, and too few people in this workspace have the CFO role. Give the CFO role to more people who were not involved in this invoice; once enough of them have approved, the invoice moves on.
+	'exception.approval_chain_open_level_too_few_cfos': 'exceptions.description.approvalChainOpenLevelTooFewCfos',
+	// Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.
+	'exception.approval_chain_open_level_cfos_refused': 'exceptions.description.approvalChainOpenLevelCfosRefused',
 	// Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
 	'exception.compliance_hold_findings': 'exceptions.description.complianceHoldFindings',
 	// no screenable vendor on invoice
@@ -444,6 +452,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'remit_to_changed': {},
 	'amount_above_vendor_mean': { amount: 'money', sigma: 'number', mean: 'money', currency: 'currency' },
 	'llm_anomaly': { reason: 'text' },
+	'anomaly_check_unfinished': {},
 	'line_total_mismatch': { lineItemsTotal: 'money', headerAmount: 'money', currency: 'currency' },
 	'price_variance_over': { deltaPct: 'percent', item: 'text', unitPrice: 'money', baselineUnitPrice: 'money', currency: 'currency' },
 	'price_variance_under': { deltaPct: 'percent', item: 'text', unitPrice: 'money', baselineUnitPrice: 'money', currency: 'currency' },
@@ -582,6 +591,9 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.payee_unrecorded_after_merge': {},
 	'exception.approval_chain_conflict': { levels: 'list' },
 	'exception.approval_chain_cfo_shortfall': { levels: 'list' },
+	'exception.approval_chain_open_level_no_cfo': { levels: 'list' },
+	'exception.approval_chain_open_level_too_few_cfos': { levels: 'list' },
+	'exception.approval_chain_open_level_cfos_refused': { levels: 'list' },
 	'exception.compliance_hold_findings': { count: 'count' },
 	'exception.compliance_no_screenable_vendor': {},
 	'exception.compliance_provider_unavailable': { provider: 'text' },

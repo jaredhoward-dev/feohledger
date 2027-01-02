@@ -87,7 +87,7 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 | `invoice_once_approved_not_to_draft` | `→ new` for an invoice ever approved (§379) | — |
 | `invoice_once_approved_not_closed_from_draft` | `new → done` for an invoice ever approved (§379) | — |
 
-`POST /api/invoices/bulk/status` carries the code and `params` on the row's skip beside its English `reason` (`api/invoices._refused_skip`), as it does for every coded refusal a row meets (the approval gates, resubmit, the close rule of §357). The web registry is `frontend/src/lib/api/codedRefusals.ts`, whose vitest reads these constants from the engine and fails on one with no sentence.
+`POST /api/invoices/bulk/status` carries the code and `params` on the row's skip beside its English `reason` (`api/invoices._refused_skip`), as it does for every coded refusal a row meets (the approval gates, resubmit, the close rule of §357). The door judges every row first (`_bulk_status_refusal`), asks what the moved rows' checks need with nothing locked, judges again, then moves each row in a savepoint of its own (`_bulk_status_move`) and commits once (decisions §980). The web registry is `frontend/src/lib/api/codedRefusals.ts`, whose vitest reads these constants from the engine and fails on one with no sentence.
 
 ## Every invoice carries its workflow
 
@@ -132,8 +132,9 @@ reads the trail for all of them,
 invoices (decisions §955).
 
 **The escalation sweep creates it for an invoice in review** (decisions §941).
-Only under a workflow whose approval step is a chain: without one nothing can
-be passed on, and the invoice gets its instance from its first approval.
+Only under a workflow whose governing approval step, the first, is a chain
+(`_has_chain_step`, the reading the approval makes; decisions §997): otherwise
+nothing can be passed on, and the invoice gets its instance from its first approval.
 The sweep selects instances, so a chain level's waiting time was not counted on
 such an invoice until its first approval, and an overdue approval was not passed
 on. Each sweep now starts by reading the invoices at `ready_for_review` with no
@@ -148,11 +149,16 @@ written. An invoice outside review is not touched: no level is waiting on it.
 
 **The approval step such an instance opens is dated to when the invoice entered
 review**, not to the write that created it, since that step's `created_at` is
-level 0's clock. `workflow_engine._entered_review_at` takes the audit trail's
-latest move to `ready_for_review`; where the trail holds none, the invoice row's
-`updated_at`, which is never earlier than the move (the move wrote the row, and a
-later write only moves it forward), so a level can be passed on late on it and
-never early. A first sweep therefore passes on only what the record says is
+level 0's clock. `workflow_engine._entered_review_at` takes the later of two
+records: the audit trail's latest move to `ready_for_review`, and the row's own
+`invoices.entered_review_at` (migration 0209, decisions §978), which every status
+assignment into review stamps in its own transaction. The trail alone could name
+an earlier round of review where a queue worker writes it
+(`FEOH_AUDIT_MODE=lambda`) and its newest row has not landed. The column is NULL
+on a row that has not entered review since 0209, and the trail is then read
+alone. Where neither holds anything it is the row's `updated_at`, which is never
+earlier than the move (the move wrote the row, and a later write only moves it
+forward), so a level can be passed on late on it and never early. A first sweep therefore passes on only what the record says is
 overdue. Pinned by `tests/test_approval_escalation_reviews_without_instance.py`.
 
 ## Stage 1: Upload & Extraction
@@ -378,6 +384,19 @@ the adaptive threshold. A definition already stored opens in the editor, which
 names each such step above the canvas and does not send a save until it is
 removed. If it was active it stays active, and an invoice on it keeps being
 approved by its first approval step alone.
+
+**A step nothing runs is not taken anew** (decisions §990,
+`services/workflow_unrun_steps.py`). A `condition`, `webhook`, `email` or
+`delay` step does nothing on an invoice, so adding one answers 422
+`workflow_step_not_run` (`params.step`) on create, edit, import (`errors` lists
+every one), and when an experiment is created or edited. "Adding" is counted by
+kind against what is stored: the workflow's own steps for an edit and for a new
+experiment's arms, the experiment's arms for an edit of one. So a stored step can
+be moved, renamed, edited, switched off or saved as it is. Stored steps are never
+refused: a workflow holding one switches on, starts as an experiment, takes the
+adaptive threshold and is restored from a version as before. The editor marks
+each one "Not run on invoices", shows its settings without editing them, and
+offers to remove them all.
 
 **Levels nobody could complete are refused at the same doors** (decisions §921,
 `services/workflow_signability.py`). Every value can be sound and the chain
@@ -607,8 +626,10 @@ an admin has: reject the invoice and have it entered again by someone with no
 seat on the level, and fix the level in the workflow definition for future
 invoices. One row per conflict set: it is not re-opened while a live one
 exists, nor after a person resolved or dismissed one recording the same
-stranded levels and seats (`description_params.conflict_set`, an opaque
-digest); a changed set opens a new row. The check and the insert run under the
+stranded levels and seats for the same reason (`description_params.conflict_set`,
+an opaque digest); a changed set, or another reason for it (decisions §997),
+opens a new row. A row stored before the reason was in the digest is matched by
+its old digest and its sentence. The check and the insert run under the
 invoice's row lock (decisions §806), so two callers at once (two sweep
 replicas, or the sweep beside an approval) open one row, with one audit row and
 one `exception.raised` webhook: the second waits for the first to commit, then
@@ -636,18 +657,43 @@ invoice, and the segregation text otherwise. The two kinds are separate rows,
 each deduplicated against its own kind. It is reported with
 `require_segregation: false` as well. Who may approve does not change.
 
-**A level that names nobody is short of a CFO when the workspace has none**
-(decisions §940). Such a level is open to everyone who may approve, so past the
-limit it is open to the workspace's CFOs. `cfo_shortfalls` counts it as open to
-one, unless nobody active in the workspace holds the `cfo` role and may approve
-(`approval_chain.workspace_has_active_cfo`, the reading `active_cfos` makes of a
+**A level that names nobody is short of a CFO when too few of the workspace's
+CFOs can sign it** (decisions §940, §971). Such a level is open to everyone who
+may approve, so past the limit it is open to the workspace's active CFOs
+(`approval_chain.workspace_active_cfos`, the reading `active_cfos` makes of a
 named person, asked of every member: a CFO whose membership or account is
-switched off counts as none). The level is then reported at the same moments,
-under the same description code, while it still waits for a signature; a level
-at or below the limit, or already signed, is not. `find_conflicts` asks only
-when the gate applies and the chain has such a level. The report closes by a
-person, as every row of this type: once somebody active holds the role, the
-level is open to them and the invoice moves with no further step.
+switched off counts as none). `find_conflicts` reads them only when the gate
+applies and the chain has such a level, and hands them to `cfo_shortfalls`
+(`workspace_cfos`). While the level still waits for a signature it is counted
+against the CFOs the approval path would take there: not those segregation
+refuses on this invoice (`escalation_ineligible`: the uploader and
+`segregation_actor_ids`, receipt and inspection recorders), not anyone who has
+signed, or been signed for, on a level of the chain, and not one a later level
+cannot do without (`later_level_needing`). With fewer of them than the
+signatures it still needs (one for an `all` level, `required` less the seats
+filled for an `any` level) it is short. A level with enough of them by itself is
+then counted together with the rest of the chain, since one person signs one
+level (`_open_levels_short_together`, decisions §997): the named levels are
+seated first, then the open ones in order, and one left without enough is short
+too. It is reported at the same moments and under the same exception type, with
+a sentence of its own, because no approver is named there to appoint a delegate:
+
+| Why it is short | `description_code` | Way out the sentence gives |
+|-----------------|--------------------|----------------------------|
+| Nobody active holds the CFO role (`open_level: "no_cfo"`) | `exception.approval_chain_open_level_no_cfo` | Give someone the CFO role; the invoice then moves |
+| Fewer people hold the CFO role than the level needs signatures, whoever is involved in the invoice (`open_level: "too_few_cfos"`) | `exception.approval_chain_open_level_too_few_cfos` | Give the CFO role to more people not involved in the invoice |
+| Enough CFOs exist and too few can sign this invoice's level (`open_level: "cfos_refused"`) | `exception.approval_chain_open_level_cfos_refused` | Give the CFO role to someone else who can |
+
+A level at or below the limit, or already signed, is not reported. Each sentence
+is a row of its own kind (`approval_chain_conflict.sentence_of`), deduplicated
+as the others are. Nothing is entered again and nobody's approval changes: the
+CFO who entered the invoice is refused as before. When the reason for an open
+level changes (nobody was a CFO, somebody is appointed, this invoice refuses
+them), the live row whose reason is gone is closed with its own audit row, whether
+or not a row opens for the present reason; a live row for that one takes over its
+escalation, assignee and deadline (`_close_answered`, decisions §997). Otherwise the report closes by a person, as
+every row of this type: once somebody free to sign holds the role, the level
+is open to them and the invoice moves with no further step.
 
 **A signature a later level needs is refused** (decisions §885). One person
 signs one level of a chain, and only a recall takes a signature back. So
@@ -707,7 +753,13 @@ level has escalated, then approve. It refuses only when both halves are certain:
 - the sweep will reach the invoice (`review._escalation_will_come`): it is
   switched on (`FEOH_APPROVAL_ESCALATION_ENABLED`), the invoice is stored with an
   active workflow whose steps are a chain, and the approval carries no correction
-  to a figure or a routing input, which the refusal would take back.
+  to a figure or a routing input, which the refusal would take back. An invoice
+  with its workflow instance answers from its own frozen steps. One still
+  without an instance (§ Every invoice carries its workflow) answers from the
+  active workflow of its entity, as `review.resolve_approval_config` reads it,
+  while it is in review: the sweep's next tick freezes those steps onto it and
+  sweeps it (decisions §941), so the signature is refused before that tick too
+  (decisions §972). The refusal leaves no instance behind; the sweep creates it.
 
 Otherwise the signature is accepted as before, and the conflict report says so
 when the level is then stuck. The refusals of `advance_approval_chain` win over
@@ -745,10 +797,16 @@ in those steps and that action is not open, as on an approved invoice whose
 recall is refused; the invoice is deleted and entered again. Null:
 the invoice has no steps of its own yet, so correcting the workflow is enough, or
 only the chain started from sound steps is unreadable, which a rejection clears.
-Because of the first case an approval is not recalled into it: `recall-approval`
-and its verdict answer the same 409 when an approval starting again from the
-steps would be refused for one of these values on the invoice as it stands
-(`approval_chain.refuse_unapprovable_step`).
+**An approval is recalled into such steps only when an admin could then replace
+them** (decisions §1006, `approval_steps_repair.recall_can_be_repaired`): the
+active workflow passes the checks below, and its approval can be completed by
+people other than the recaller and some admin of the workspace, who both join the
+segregation set (one person when an admin recalls it and replaces the steps
+themselves). Otherwise `recall-approval` and its verdict answer the same 409, as
+they do where the invoice has no steps of its own. An allowed one carries
+`recall_needs_new_steps: true` on `GET /review-actions`, and the recall dialog
+says that nobody can approve the invoice until an admin replaces its steps. The
+recall itself replaces nothing and approves nothing.
 
 **An admin can replace steps that cannot be read** (decisions §945,
 `POST /api/invoices/{id}/replace-approval-steps`,
@@ -776,7 +834,9 @@ instance and the definition's `FOR SHARE` lock. Then:
   level are notified;
 - the old steps stay on `state_data.replaced_steps`. When an edit makes them
   apply again (the amount goes back below the bad level), they are put back and
-  the approval starts over (`invoice.approval_steps_restored`), whoever edited;
+  the approval starts over (`invoice.approval_steps_restored`), whoever edited.
+  An approval or a submit that finds them due puts them back before its own
+  gates and writes that row once those have passed (decisions §1008);
 - the `auto_approve_below` floor never approves the invoice.
 
 **Level 0 escalates before anyone approves.** Chain state is still created
@@ -1141,7 +1201,8 @@ step type the platform recognises, and for what may be done with each:
 | Name | Meaning |
 |------|---------|
 | `CANONICAL_STEP_TYPES` | The four pipeline steps that drive the invoice state machine. **Order is load-bearing** — a `WorkflowStep.step_number` is this tuple's 1-based index, and `complete_current_step` finds the open step by ordering on that number. Nothing may be appended, reordered, or removed without migrating the rows already carrying those numbers. |
-| `BUILDER_STEP_TYPES` | The five no-code builder types below. Orchestration config only: they have **no** step number and are never persisted as a `WorkflowStep`. |
+| `BUILDER_STEP_TYPES` | The five no-code builder types below. Nothing runs them: they have **no** step number and are never persisted as a `WorkflowStep`. |
+| `UNRUN_STEP_TYPES` | Four of those five, all but `parallel`: no door takes a new one (decisions §990). |
 | `KNOWN_STEP_TYPES` | The union — everything a persisted `steps_config` may legally name. |
 | `STEP_TYPE_ALIASES` | The three legacy names, resolved before persisting so a query filtering on `"approval"` can never miss an alias-named row. |
 | `is_known_step_type()` | The gate the definition-save chokepoint runs. |
@@ -1235,29 +1296,30 @@ At most one `is_default = true` definition may exist per `(organization_id, enti
 
 ## No-Code Builder step types
 
-The visual **No-Code Workflow Builder** lets an admin compose a workflow out of
-the four canonical pipeline steps above plus five NEW builder step types. They are
-stored in the **same** `steps_config` JSONB (`{ "steps": [ <step>, ... ] }`) — no
-enum migration is needed. Each step keeps the standard shape:
+The visual **No-Code Workflow Builder** offers the three steps an admin
+configures: extraction, approval and ERP export. Five more types are stored in
+the **same** `steps_config` JSONB (`{ "steps": [ <step>, ... ] }`), in workflows
+saved while the builder still offered them. Each step has the standard shape:
 
 ```json
 { "number": 1, "type": "<type>", "name": "...", "enabled": true, "config": { ... } }
 ```
 
-The builder types **orchestrate and branch**; they do **not** alter the invoice
-state machine (`VALID_TRANSITIONS` is unchanged). The engine recognises them via
-`workflow_engine.KNOWN_STEP_TYPES` / `is_known_step_type()` so a definition that
-contains them is accepted rather than rejected. All builder logic lives in
-`services/workflow_builder.py` and is consumed by the simulation service and the
-import/create validation path.
+**No code runs any of the five on an invoice**, and they do not alter the state
+machine. The engine recognises them (`is_known_step_type()`), so a definition
+that holds one is used as if the step were not there.
 
-| Type | What it does |
-|------|--------------|
-| `condition` | Branch the path on invoice field rules — jump (`goto`) to another step or fall through. |
-| `parallel` | Fan an approval out to multiple branches. **Not enforced, so refused at every save** (decisions §944) and not in the step library: use approval levels. Only a workflow stored before can hold one. |
-| `webhook` | Call an external URL. **Recorded-not-sent by default** (local-first). |
-| `email` | Send a notification through the existing email adapter (`console` default). |
-| `delay` | Wait for a duration / until an invoice date field. **Never sleeps** — records intent. |
+| Type | What it says | What happens |
+|------|--------------|--------------|
+| `condition` | Go to another step, by a rule on the invoice. | Nothing: no step is skipped, so approval is still asked for. For small invoices use the approval step's `auto_approve_below`; for large ones, `require_cfo_above` or a chain level's amounts. |
+| `parallel` | Fan an approval out to several groups. | Nobody is asked. Refused at every save (decisions §944): use approval levels. |
+| `webhook` | Call an external URL. | Nothing is sent. The workspace's outbound webhooks (`/admin/webhooks`) report invoice events. |
+| `email` | Send an email. | Nothing is sent. |
+| `delay` | Wait. | Nothing waits. |
+
+A new one of these is refused (above, decisions §944 and §990). The shape of a
+stored one's config is still checked when it is saved
+(`workflow_builder.validate_builder_steps`), as it always was.
 
 ### Config shapes
 
@@ -1291,66 +1353,27 @@ import/create validation path.
   { "duration_seconds": 3600, "until_field": "due_date|null" }
   ```
 
-### Condition goto / branching semantics
+A `goto` must name a step in the workflow. The editor keeps it on the same step
+when steps are renumbered, and clears it when that step is removed.
 
-`evaluate_condition(config, ctx)` evaluates every rule against the invoice
-context, then combines them with `match`:
+### The dry run
 
-- `match: "all"` (default) — every rule must pass (a rule-less condition is
-  vacuously **true**).
-- `match: "any"` — at least one rule must pass (a rule-less condition is
-  vacuously **false**).
+`POST /api/workflows/{id}/simulate` says what the engine would do with an invoice
+of an amount, and nothing it would not (`services/workflow_simulation.py`,
+decisions §990). It changes nothing and sends nothing.
 
-`amount` rules compare on `Decimal` (so `"100"` equals `100.00`); every other
-field compares as a string. Numeric operators (`gt`/`gte`/`lt`/`lte`) always
-coerce both sides to `Decimal`. The result carries the resolved branch target:
-`goto = on_true_goto` when matched, else `on_false_goto`. A `null` goto means
-"fall through to the next step." `validate_builder_steps` rejects a `goto` that
-points at a step number not present in the workflow.
-
-### Parallel join semantics
-
-`resolve_parallel(config)` turns the join rule into a concrete `required`
-approval count:
-
-- `join: "all"` → every branch must approve (`required == len(branches)`).
-- `join: "any"` → one approval clears the join (`required == 1`).
-- `min_approvals` (when set) overrides the join, clamped to `[1, len(branches)]`.
-
-The returned dict — `{branches, join, min_approvals, required}` — is what the
-simulation describes. Nothing at runtime collects a branch's approvals, which is
-why no save takes a `parallel` step (decisions §944); a dry run of a stored one
-says so in `warnings`.
-
-### Local-first executor behavior
-
-`execute_custom_step(step, ctx, *, dry_run=False)` runs the `webhook` / `email` /
-`delay` steps and returns `{"type", "status": "ok"|"skipped"|"error", "detail"}`.
-**`dry_run=True` (simulation) has zero side effects.** Per rail 7 (local-first),
-every executor runs on a dev laptop with no cloud and no network:
-
-- **webhook** — defaults to a no-network **recorded** result; the actual HTTP
-  send belongs to deployed orchestration. Even when `config.enabled` is set, the
-  engine records intent rather than calling out from the dev/simulation path. A
-  missing `url` returns `status: "error"`.
-- **email** — sends via the existing email adapter (`console` by default). A link
-  in the rendered subject or body is defanged (`https[://]pay[.]example`), since
-  `to_addresses` may name anyone and `{vendor_name}` is a supplier's text
-  (decisions §882). The simulation shows the subject the mail would carry, so the
-  admin sees the brackets before anyone else does.
-  `to: "custom"` with no addresses returns `skipped`; `approver`/`vendor`
-  recipients are resolved by the caller at runtime (the engine records the kind
-  only, never an address — PII-free). Adapter failures degrade to `error`,
-  never raise.
-- **delay** — **never sleeps**; it records the intended wait (`duration_seconds`
-  or `until_field`). A deployed scheduler consumes the intent; dev + simulation
-  proceed immediately.
-
-`condition` and `parallel` are **not** executed through `execute_custom_step` —
-they branch the path, so they're resolved via `evaluate_condition` /
-`resolve_parallel` instead. `build_invoice_context(invoice)` maps an Invoice ORM
-object (or a plain dict / SimInvoice) to the evaluation context, keeping `amount`
-as a `Decimal` (never float).
+- Each step is listed in order. One the engine does not run is `not_run`: the five
+  types above, and a step after the first of its kind.
+- The approval step is answered by `extraction.decide_auto_approve`, the rule the
+  engine asks, on the amount in the reporting currency: `auto_approved` under
+  `auto_approve_below` when no CFO or maximum amount stops it, else
+  `approval_required`.
+- A real invoice uses the rate locked on it. A sample in another currency has
+  none, so the limit is not applied and `warnings` says so.
+- Not asked, because each depends on more than the steps and an amount: the
+  confidence trigger, segregation of duties, an open PO or quality hold, and the
+  same vendor's other recent invoices. Any of them can still send an invoice shown
+  as `auto_approved` to a person.
 
 ### WorkflowInstance
 

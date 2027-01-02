@@ -172,6 +172,8 @@ async def test_put_residency_updates_and_audits(realdb):
             .all()
         )
     assert rows
+    # Nothing had been chosen before, so the trail does not claim a region was.
+    assert [r.details["region"] for r in rows] == [{"old": None, "new": "eu"}]
     assert rows[-1].details["region"]["new"] == "eu"
 
 

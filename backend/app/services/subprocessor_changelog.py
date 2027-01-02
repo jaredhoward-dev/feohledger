@@ -194,6 +194,17 @@ CHANGELOG: tuple[ChangelogEntry, ...] = (
             "they receive less than this page said."
         ),
     ),
+    # Not a notice: the provider is still optional and off, so nobody's data
+    # changes hands (decisions §1029).
+    ChangelogEntry(
+        id="2026-12-26-firebase-workspace-identifier",
+        published_on=date(2026, 12, 26),
+        change=(
+            "Google (Firebase Cloud Messaging, § 3.11), still not switched on: a phone notice "
+            "would also carry your workspace's internal identifier, never its name, so the app "
+            "can tell which workspace a notice belongs to. Nothing is sent to it today."
+        ),
+    ),
 )
 
 

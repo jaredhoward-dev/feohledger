@@ -376,6 +376,11 @@ async def flag_repayment_payee_change(
     runs second sees the first: the void reads the new details, or the approval
     sees an `approved` invoice.
 
+    The vendor is the LAST row the void locks: it holds the payment, the invoice
+    and the card, and has already asked the processor. So a path that holds a
+    vendor must not wait for any of those: ``vendor_merge._claim_rows`` and
+    ``vendor_card_revocation`` do not (decisions §1005).
+
     Opens the ``fraud_flag`` :func:`payee_changes_since` finds, once per person
     who changed the payee. For a payment with no stamp, also runs the
     bank-change re-flag that predates the stamp (decisions §286); a stamped

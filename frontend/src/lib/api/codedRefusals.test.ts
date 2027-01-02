@@ -7,6 +7,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { voidCardOutcomeLabelKey } from '#lib/types/payment.ts';
 import { en as enMain } from '../i18n/locales/en';
 import { enRefusal } from '../i18n/locales/refusal/en';
 import { EN_ALL } from '#lib/i18n/allMessages.ts';
@@ -231,11 +232,14 @@ describe('codedRefusalText', () => {
 		['credit_memo_vendor_unresolved', 'refusal.creditMemoVendorUnresolved'],
 		['credit_memo_entity_mismatch', 'refusal.creditMemoEntityMismatch'],
 		['credit_memo_currency_mismatch', 'refusal.creditMemoCurrencyMismatch'],
+		['credit_memo_payment_released', 'refusal.creditMemoPaymentReleased'],
+		['credit_memo_live_card', 'refusal.creditMemoLiveCard'],
 		['discount_offer_invoice_currency_unknown', 'refusal.discountOfferInvoiceCurrencyUnknown'],
 		['invoice_currency_has_payments', 'refusal.invoiceCurrencyHasPayments'],
 		['invoice_amounts_have_payments', 'refusal.invoiceAmountsHavePayments'],
 		['invoice_payee_has_payments', 'refusal.invoicePayeeHasPayments'],
 		['discount_offer_invoice_currency_mismatch', 'refusal.discountOfferInvoiceCurrencyMismatch'],
+		['discount_tiers_invalid', 'refusal.discountTiersInvalid'],
 		['discount_offer_vendor_currency_required', 'refusal.discountOfferVendorCurrencyRequired'],
 		['discount_bulk_no_open_invoices', 'refusal.discountBulkNoOpenInvoices'],
 		['discount_bulk_currency_unknown', 'refusal.discountBulkCurrencyUnknown'],
@@ -282,6 +286,7 @@ describe('codedRefusalText', () => {
 		['credential_block_unopenable', 'refusal.credentialBlockUnopenable'],
 		['card_webhook_secret_format', 'refusal.cardWebhookSecretFormat'],
 		['catalog_not_punchout', 'refusal.punchoutNotPunchout'],
+		['catalog_inactive', 'refusal.punchoutCatalogInactive'],
 		['no_punchout_url', 'refusal.punchoutNoUrl'],
 		['punchout_not_configured', 'refusal.punchoutNotConfigured'],
 		['punchout_provider_not_configured', 'refusal.punchoutProviderUnavailable'],
@@ -292,6 +297,15 @@ describe('codedRefusalText', () => {
 		['invalid_cart_line', 'refusal.punchoutCartLine'],
 		['unreadable_cart', 'refusal.punchoutCartUnreadable'],
 		['punchout_cart_not_returned', 'refusal.punchoutCartNotReturned'],
+		['punchout_session_not_open', 'refusal.punchoutSessionNotOpen'],
+		['catalog_has_punchout_sessions', 'refusal.catalogHasPunchoutSessions'],
+		['catalog_items_in_use', 'refusal.catalogItemsInUse'],
+		['catalog_item_in_use', 'refusal.catalogItemInUse'],
+		['punchout_test_not_signed', 'refusal.punchoutTestNotSigned'],
+		['punchout_test_wrong_signature', 'refusal.punchoutTestWrongSignature'],
+		['punchout_test_too_large', 'refusal.punchoutTestTooLarge'],
+		['punchout_test_cookie_mismatch', 'refusal.punchoutTestCookieMismatch'],
+		['punchout_test_secret_not_set', 'refusal.punchoutTestSecretNotSet'],
 		['signup_slug_held', 'refusal.signupSlugHeld'],
 		['expense_report_not_owner', 'refusal.expenseReportNotOwner'],
 		['expense_report_self_reject', 'refusal.expenseReportSelfReject'],
@@ -679,6 +693,9 @@ describe('codedRefusalText', () => {
 	});
 
 	it('names a status by its label, and an unknown one verbatim', () => {
+		expect(
+			codedRefusalText('credit_memo_duplicate_number', { memo_number: 'CN-77' }, enT)
+		).toContain('CN-77');
 		expect(codedRefusalText('credit_memo_invoice_settled', { status: 'paid' }, enT)).toContain(
 			`The invoice is ${EN_ALL['invoices.status.paid']}:`
 		);
@@ -812,8 +829,10 @@ describe('codedRefusalText', () => {
 		}
 	});
 
-	it('states a parallel approval step nobody would be asked for (decisions §944)', () => {
-		const code = 'workflow_parallel_approval_step';
+	it.each([
+		'workflow_parallel_approval_step', // decisions §944
+		'workflow_step_not_run' // decisions §990
+	])('names the step %s is about, in all six locales', (code) => {
 		for (const [loc, catalogue] of Object.entries({ en, de, es, fr, ja, 'pt-BR': ptBR })) {
 			const text = codedRefusalText(code, { step: 7 }, translator(catalogue as typeof en, loc));
 			expect(text, loc).toContain('7');
@@ -1182,6 +1201,7 @@ describe('codedRefusalText', () => {
 			gateParams({ recent_spend: '1.00', aggregate_amount: '2.00' })
 		],
 		['a status that is not a string', 'credit_memo_invoice_settled', { status: 7 }],
+		['a duplicate credit naming no memo', 'credit_memo_duplicate_number', {}],
 		['an empty field list', INVOICE_REQUIRED_FIELDS_MISSING, { fields: [] }],
 		['a balance with a malformed currency', 'credit_memo_exceeds_balance', { remaining: '1.00', currency: 'x' }]
 	])('is null for %s, so the server sentence renders', (_label, code, params) => {
@@ -1975,6 +1995,7 @@ describe('the vendor merge refusals (`services/vendor_merge.py`)', () => {
 		['vendor_merge_cross_entity', 'refusal.vendorMergeCrossEntity'],
 		['vendor_merge_blocked_duplicate', 'refusal.vendorMergeBlockedDuplicate'],
 		['vendor_merge_unresolved_screen', 'refusal.vendorMergeUnresolvedScreen'],
+		['vendor_merge_busy', 'refusal.vendorMergeBusy'],
 		['vendor_merge_erp_link_conflict', 'refusal.vendorMergeErpLinkConflict']
 	];
 
@@ -2003,6 +2024,34 @@ describe('the vendor merge refusals (`services/vendor_merge.py`)', () => {
 		);
 		expect(localizeApiDetail(raw, deT)).toBe(de['refusal.vendorMergeBlockedDuplicate']);
 		expect(localizeApiDetail(raw, deT)).not.toContain('payments-blocked');
+	});
+});
+
+describe('the refusals that name the other vendor of a merge (decisions §988)', () => {
+	const CODES = ['vendor_screen_merged', 'vendor_unblock_merged_screen'];
+
+	it.each(CODES)('%s names the vendor in every shipped locale', (code) => {
+		expect(CODED_REFUSAL_CODES).toContain(code);
+		for (const [locale, messages] of [
+			['en', en],
+			['de', de],
+			['fr', fr],
+			['es', es],
+			['pt-BR', ptBR],
+			['ja', ja]
+		] as const) {
+			const t = translator(messages, locale);
+			const text = codedRefusalText(code, { vendor_id: 'v1', vendor_name: 'Northwind' }, t);
+			expect(text, locale).toContain('Northwind');
+			expect(text, locale).not.toMatch(/[{}]/);
+		}
+	});
+
+	it.each(CODES)("%s without a name leaves the server's sentence", (code) => {
+		const t = translator(en, 'en');
+		for (const params of [{}, { vendor_name: null }, { vendor_name: ' ' }]) {
+			expect(codedRefusalText(code, params, t)).toBeNull();
+		}
 	});
 });
 
@@ -2053,8 +2102,9 @@ describe('a merge refused while a duplicate holds approved unpaid invoices (deci
 });
 
 describe.each([
-	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 6, 'punchout_secret_host_mismatch'],
-	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned']
+	['PUNCHOUT_START_MESSAGES', 'punchout_start_refusal_detail', 7, 'punchout_secret_host_mismatch'],
+	['PUNCHOUT_CART_MESSAGES', 'punchout_cart_refusal_detail', 5, 'punchout_cart_not_returned'],
+	['PUNCHOUT_TEST_MESSAGES', 'punchout_test_problem_detail', 5, 'punchout_test_not_signed']
 ])('the punch-out refusals in `api/refusals.py` %s', (name, detailFn, count, viaConstant) => {
 	// The route passes `coded_refusal` a run-time code, which the registry-wide
 	// reverse pin cannot see, so the family is read from its own table.
@@ -2469,6 +2519,24 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		);
 	});
 
+	it('names the issuer of a card the configured provider did not make, in every locale', () => {
+		const code = /^CARD_ISSUER_CHANGED = "([a-z_]+)"/m.exec(
+			backendSource('services/card_issuance.py')
+		)?.[1];
+		expect(code).toBe('card_issuer_changed');
+		for (const [locale, messages] of LOCALES) {
+			const t = translator(messages as Record<string, string>, locale);
+			const out = localizeApiDetail(detail('card_issuer_changed', { provider: 'lithic' }), t);
+			expect(out, locale).toContain('lithic');
+			expect(out, locale).not.toContain('{');
+			// The void dialog states the same tag as a card outcome.
+			expect(voidCardOutcomeLabelKey('card_issuer_changed')).toBe(
+				'payments.void.card.outcome.issuerChanged'
+			);
+			expect(t('payments.void.card.outcome.issuerChanged'), locale).toBeTruthy();
+		}
+	});
+
 	it('states every leave-workspace refusal the backend defines, in every shipped locale', () => {
 		const codes = [
 			...backendSource('api/memberships.py').matchAll(
@@ -2528,8 +2596,19 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				`${code.toUpperCase()} = "${code}"`
 			);
 		}
+		expect(backendSource('api/admin.py')).toContain(
+			'OWN_EMAIL_CHANGE_ELSEWHERE = "own_email_change_elsewhere"'
+		);
+		expect(backendSource('api/admin.py')).toContain(
+			'MEMBER_EMAIL_CHANGE_UNAVAILABLE = "member_email_change_unavailable"'
+		);
+		expect(backendSource('api/admin.py')).toContain(
+			'MEMBER_REACTIVATION_UNAVAILABLE = "member_reactivation_unavailable"'
+		);
 		for (const code of [
 			...emailChange,
+			'member_email_change_unavailable',
+			'member_reactivation_unavailable',
 			'membership_ended',
 			'account_proof_required',
 			'mfa_enroll_sign_in_again',
@@ -2975,6 +3054,8 @@ describe('the expense report and card reconciliation refusals (decisions §348, 
 	it.each([
 		['expense_fx_source_missing', 'refusal.expenseFxSourceMissing'],
 		['expense_card_reconciled', 'refusal.expenseCardReconciled'],
+		['expense_card_matched_field', 'refusal.expenseCardMatchedField'],
+		['card_txn_not_a_charge', 'refusal.cardTxnNotACharge'],
 		['expense_not_creator', 'refusal.expenseNotCreator'],
 		['expense_report_foreign_line', 'refusal.expenseReportForeignLine'],
 		['card_txn_expense_already_matched', 'refusal.cardTxnExpenseAlreadyMatched'],
@@ -3094,11 +3175,11 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 		const codes = [...source.matchAll(/^INVOICE_[A-Z_]+ = "(invoice_[a-z_]+)"/gm)].map(
 			(x) => x[1]
 		);
-		// Five bulk-status skips, plus the delete door's claim (decisions §577),
+		// Four bulk-status skips, plus the delete door's claim (decisions §577),
 		// its ERP-reversal and PEPPOL refusals (§580), its open-exception
 		// refusal (§810), its possibly-posted push refusal and its standing-bill
 		// refusal (§812).
-		expect(codes).toHaveLength(11);
+		expect(codes).toHaveLength(10);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}
@@ -3107,6 +3188,8 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 			'invoice_entry_window_closed',
 			// A bulk approve of a row not in review (decisions §418).
 			'invoice_not_in_review',
+			// An invoice an AI read is under way for (decisions §996).
+			'invoice_still_extracting',
 			INVOICE_STALE_APPROVAL,
 			INVOICE_REQUIRED_FIELDS_MISSING
 		]) {

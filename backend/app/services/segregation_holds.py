@@ -730,6 +730,7 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
     ``GET /api/vendors/screening/review-queue`` can list them
     (``docs/decisions.md`` §835)."""
     from app.models.vendor import Vendor
+    from app.services.merged_vendor_screen import carried_match_adjudicators
     from app.services.sanctions_adjudication import (
         ADJUDICABLE_SCREENING_STATUSES,
         load_contexts,
@@ -762,6 +763,17 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
                 tally.add(person, KIND_OPEN_VENDOR_REVIEWS, record=vendor.id)
             elif vendor.payments_blocked and await unblock_refusal(session, vendor, person):
                 tally.add(person, KIND_OPEN_VENDOR_REVIEWS, record=vendor.id)
+    # A vendor blocked by the match of one merged into it: whoever cleared that
+    # match may not lift the block (decisions §988). Counted on the merged
+    # vendor, which is the one in the review queue.
+    blocked = (
+        (await session.execute(select(Vendor).where(Vendor.payments_blocked.is_(True))))
+        .scalars()
+        .all()
+    )
+    for vendor in blocked:
+        for merged_id, person in (await carried_match_adjudicators(session, vendor)).items():
+            tally.add(person, KIND_OPEN_VENDOR_REVIEWS, record=merged_id)
     session.expunge_all()
 
 

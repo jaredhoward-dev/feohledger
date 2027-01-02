@@ -141,11 +141,8 @@ class ErpExportStepConfig(BaseModel):
 
 # ---------- no-code builder step config shapes ----------
 #
-# These mirror the canonical config keys in reviews/workflow-builder-spec.md
-# (§ "config shapes per NEW type"). Worker A's workflow_builder consumes the
-# exact same keys; do not rename. Stored inside the `steps_config` JSONB — no
-# enum migration: the new types live alongside the canonical
-# extraction/approval/erp_export/done types.
+# Nothing runs these on an invoice, and no save takes a new one (decisions §944,
+# §990). The shapes stay so that a workflow stored with one still saves.
 
 ConditionField = Literal[
     "amount", "currency", "vendor_id", "gl_account", "cost_center", "department"
@@ -223,7 +220,7 @@ STEP_CONFIG_MODELS: dict[str, type[BaseModel]] = {
 class WorkflowStepConfig(BaseModel):
     number: StrictInt
     # extraction | approval | erp_export | done (canonical) +
-    # condition | parallel | webhook | email | delay (builder)
+    # condition | parallel | webhook | email | delay (builder, run by nothing)
     type: Literal[
         "extraction",
         "approval",

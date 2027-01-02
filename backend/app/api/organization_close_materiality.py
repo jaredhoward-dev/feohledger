@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL
 from app.api.refusals import coded_refusal
 from app.config import settings
@@ -155,7 +156,13 @@ async def get_close_materiality(
     return _out(org.settings)
 
 
-@router.put("/close-materiality", response_model=CloseMaterialityOut)
+@router.put(
+    "/close-materiality",
+    response_model=CloseMaterialityOut,
+    responses=refusal_responses(
+        {409: "The reporting currency has changed since the figure was entered."}
+    ),
+)
 async def put_close_materiality(
     body: CloseMaterialityBody,
     org: Organization = Depends(get_tenant),

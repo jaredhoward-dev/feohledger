@@ -2,7 +2,8 @@
 	/**
 	 * Organization → Data residency (`settings.residency.region`, see
 	 * docs/data-residency.md). Nothing here blocks; the region never moves
-	 * data by itself.
+	 * data by itself. A saved United States does limit where Claude processes
+	 * requests, which is why it can be saved while it is only the default.
 	 *
 	 * `region` is the page's bound select value, so an unsaved choice survives
 	 * a panel switch; everything else is what the server last served. The
@@ -14,17 +15,19 @@
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
-	import type { ResidencyAlignment } from './panelState.ts';
+	import type { AiProcessing, ResidencyAlignment } from './panelState.ts';
 
 	let {
 		region = $bindable(),
 		intro,
 		loading,
 		savedRegion,
+		chosen,
 		defaultRegion,
 		regions,
 		placement,
 		alignment,
+		aiProcessing,
 		saving,
 		onsave
 	}: {
@@ -34,10 +37,13 @@
 		loading: boolean;
 		/** The last persisted effective region. */
 		savedRegion: string;
+		/** False while `savedRegion` is only the platform default. */
+		chosen: boolean;
 		defaultRegion: string;
 		regions: string[];
 		placement: Record<string, string>;
 		alignment: ResidencyAlignment | null;
+		aiProcessing: AiProcessing | null;
 		saving: boolean;
 		onsave: () => void;
 	} = $props();
@@ -77,6 +83,15 @@
 			? m('org.residency.alignment.unknownUnrecognised')
 			: m('org.residency.alignment.unknownUnset');
 	});
+
+	// A reason this build does not know still reads as "not limited".
+	const aiMessage = $derived.by(() => {
+		if (!aiProcessing) return '';
+		if (aiProcessing.status === 'pinned') return m('org.residency.ai.pinned');
+		if (aiProcessing.reason === 'no_region_chosen') return m('org.residency.ai.noRegionChosen');
+		if (aiProcessing.reason === 'model_unsupported') return m('org.residency.ai.modelUnsupported');
+		return m('org.residency.ai.regionNotOffered', { region: regionLabel(savedRegion) });
+	});
 </script>
 
 <section class="card org-panel">
@@ -114,6 +129,7 @@
 				class="residency-alignment"
 				class:ok={alignment.status === 'aligned'}
 				class:warn={alignment.status === 'misaligned'}
+				data-testid="residency-deployment"
 			>
 				<strong>{m('org.residency.alignment.title')}</strong>
 				<p>{alignmentMessage}</p>
@@ -121,10 +137,23 @@
 			</div>
 		{/if}
 
+		{#if aiProcessing}
+			<div
+				class="residency-alignment"
+				class:ok={aiProcessing.status === 'pinned'}
+				class:warn={aiProcessing.status !== 'pinned' && aiProcessing.reason !== 'no_region_chosen'}
+				data-testid="residency-ai"
+			>
+				<strong>{m('org.residency.ai.title')}</strong>
+				<p>{aiMessage}</p>
+				<p class="residency-advisory">{m('org.residency.ai.scope')}</p>
+			</div>
+		{/if}
+
 		<div class="section-footer">
 			<button
 				class="btn-save-section"
-				disabled={saving || region === savedRegion}
+				disabled={saving || (chosen && region === savedRegion)}
 				onclick={onsave}
 			>
 				{saving ? m('org.common.saving') : m('org.residency.save')}

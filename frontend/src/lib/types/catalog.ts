@@ -222,7 +222,9 @@ export interface PunchoutCartItem {
 export interface PunchoutSession {
 	id: string;
 	catalog_id: string;
-	buyer_cookie: string;
+	/** The correlation token, and the start URL that carries it: only for the
+	 *  buyer who started the session (decisions §991). */
+	buyer_cookie: string | null;
 	status: string;
 	requested_by_user_id: string;
 	start_url: string | null;
@@ -272,6 +274,54 @@ export function resumablePunchoutSessions(
 	sessions: PunchoutSessionSummary[]
 ): PunchoutSessionSummary[] {
 	return sessions.filter((s) => s.status === 'pending' || s.status === 'returned');
+}
+
+/** An administrator's test of whether a supplier's returns arrive signed
+ *  (decisions §991). Never a buyer's session: no list shows it and it cannot
+ *  be converted. */
+export interface PunchoutTest {
+	id: string;
+	catalog_id: string;
+	status: string;
+	/** Only for the administrator who started it, and only while it waits. */
+	start_url: string | null;
+	started_at: string;
+	/** What the last return came to; `null` while none has arrived. */
+	outcome: 'verified' | 'cart_refused' | 'not_verified' | null;
+	outcome_at: string | null;
+	/** Why, unless verified. */
+	problem: ActionRefusal;
+	/** Nothing has arrived for long enough to say what to check. */
+	overdue: boolean;
+}
+
+const PUNCHOUT_TEST_OUTCOME_KEYS: Record<NonNullable<PunchoutTest['outcome']>, MessageKey> = {
+	verified: 'catalogs.punchout.test.verified',
+	cart_refused: 'catalogs.punchout.test.cartRefused',
+	not_verified: 'catalogs.punchout.test.notVerified'
+};
+
+/** The sentence that says where a test stands. A return that arrived is stated
+ *  even after the test expired. */
+export function punchoutTestMessageKey(test: PunchoutTest): MessageKey {
+	if (test.outcome) return PUNCHOUT_TEST_OUTCOME_KEYS[test.outcome];
+	if (test.status !== 'pending') return 'catalogs.punchout.test.expired';
+	return test.overdue ? 'catalogs.punchout.test.notArrived' : 'catalogs.punchout.test.waiting';
+}
+
+/** A session's supplier page when it is http(s), else `null`. It is built from
+ *  the catalog's URL, which the API refuses unless it is http(s); a row stored
+ *  before that check could still hold a `javascript:` / `data:` one, so the
+ *  panels open nothing else. (`utils/workspaces.ts::httpUrl` also refuses a URL
+ *  carrying a user name, which a supplier's may.) */
+export function supplierPageUrl(value: string | null | undefined): string | null {
+	if (!value) return null;
+	try {
+		const { protocol } = new URL(value);
+		return protocol === 'https:' || protocol === 'http:' ? value : null;
+	} catch {
+		return null;
+	}
 }
 
 export interface PunchoutConvertResponse {

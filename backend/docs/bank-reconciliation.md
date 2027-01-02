@@ -384,6 +384,18 @@ Three strategies, in order:
 
 Credits are skipped entirely — they're not payments we made.
 
+**Every line's reference is tried before any heuristic runs** (decisions
+§1018), so the result does not depend on the order the bank printed the lines:
+
+- An unreferenced debit cannot take, by amount + date, a payment a later line
+  names.
+- When two lines name one payment (a wire and its fee under one trace number),
+  the one that clears it is linked, whichever comes first.
+- A line whose reference names a payment that **already has its bank line**, in
+  this file or an earlier import, stays unmatched. It is a second debit for the
+  same payment, or an overlapping export. Strategies 2 and 3 never see it: they
+  would clear a different payment of the same amount with it.
+
 ### The settlement pair — what a bank line is compared against
 
 The account is debited in the currency the money *leaves* in, and `Payment`

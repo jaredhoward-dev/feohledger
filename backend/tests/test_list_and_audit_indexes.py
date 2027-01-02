@@ -46,7 +46,12 @@ What this file pins:
    ``enable_seqscan = off`` — that tests the SHAPE of the index against the
    shape of the query, which is deterministic, rather than "would the planner
    pick it", which at the harness's handful of rows would be a fiction (the
-   real-volume choice is the measurement above).
+   real-volume choice is the measurement above). Each plan is taken after
+   rewriting the table inside the same rolled-back transaction: test (4)
+   rebuilds these indexes, and Postgres ignores an index built over dead row
+   versions while any older transaction is open anywhere on the server, another
+   pytest process's included. ``tests/index_probe.py`` explains the mechanism
+   and ``test_a_transaction_in_another_database_cannot_hide_an_index`` stages it.
 
 `ix_audit_log_shipped_at_null` turned out to be one instance of a class of 20.
 The rest are closed by migration 0093, and
@@ -64,13 +69,18 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import re
+import uuid
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.models.base import Base
+from app.models.invoice import Invoice
 from app.services.tenant_provisioning import CONTROL_TABLES
+from tests.index_probe import rewrite_without_hot_chains
 
 TENANT = "a"
 
@@ -339,6 +349,14 @@ _PLAN_CASES = [
 ]
 
 
+async def _ordered_index_plan(session, sql: str) -> str:
+    """EXPLAIN ``sql`` with the seq scan, the bitmap scan and the sort ruled out,
+    for the rest of the caller's transaction."""
+    for knob in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        await session.execute(text(f"SET LOCAL {knob} = off"))
+    return "\n".join((await session.execute(text(f"EXPLAIN {sql}"))).scalars().all())
+
+
 @pytest.mark.parametrize(("index_name", "sql"), _PLAN_CASES)
 async def test_index_serves_its_query(realdb, index_name, sql):
     """Postgres can answer the caller's own query from this index, ordered,
@@ -352,12 +370,67 @@ async def test_index_serves_its_query(realdb, index_name, sql):
     bitmap scan (which discards ordering) and the sort leaves exactly one way to
     produce the requested order: an ordered scan of an index that carries it.
     """
+    table = next(t for t, name, _body in ALL_INDEXES if name == index_name)
     async with realdb.sessionmaker(TENANT)() as session:
-        for knob in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
-            await session.execute(text(f"SET LOCAL {knob} = off"))
-        plan = "\n".join((await session.execute(text(f"EXPLAIN {sql}"))).scalars().all())
+        try:
+            await rewrite_without_hot_chains(session, table)
+            plan = await _ordered_index_plan(session, sql)
+        finally:
+            await session.rollback()
     assert index_name in plan, f"plan did not use {index_name}:\n{plan}"
     assert "Sort" not in plan, f"{index_name} did not supply the order:\n{plan}"
+
+
+async def test_a_transaction_in_another_database_cannot_hide_an_index(realdb):
+    """Stages what made these tests fail beside other pytest runs, and shows the
+    rewrite answers it.
+
+    A transaction with an xid is open in ANOTHER database while an invoice is
+    updated (HOT: ``notes`` is unindexed) and deleted, as the harness reset
+    does, and the list index is rebuilt. Postgres flags that index and the
+    planner ignores it: the first plan is the false alarm. If that assertion
+    ever fails, Postgres no longer does this and the rewrite can go."""
+    index_name = "ix_invoices_created_at_id"
+    sql = "SELECT id FROM invoices ORDER BY created_at DESC, id DESC LIMIT 20"
+    create = next(s for _t, s in MIGRATION._UPGRADE if s.split()[5] == index_name)
+    mk = realdb.sessionmaker(TENANT)
+    elsewhere = create_async_engine(realdb.control_db_url())
+    try:
+        async with elsewhere.connect() as other, mk() as session:
+            await other.execute(text("SELECT pg_current_xact_id()"))  # assigns an xid
+            session.add(
+                Invoice(
+                    id=uuid.uuid4(),
+                    invoice_number="HOT-CHAIN-1",
+                    vendor_name="Index Probe Supply",
+                    amount=Decimal("10.00"),
+                    currency="USD",
+                    status="new",
+                    organization_id=realdb.info(TENANT).org_id,
+                )
+            )
+            await session.commit()
+            await session.execute(text("UPDATE invoices SET notes = 'edited'"))
+            await session.commit()
+            await session.execute(text("DELETE FROM invoices"))
+            await session.commit()
+            try:
+                await session.execute(text(f"DROP INDEX {index_name}"))
+                await session.execute(text(create))
+                hidden = await _ordered_index_plan(session, sql)
+                await rewrite_without_hot_chains(session, "invoices")
+                answered = await _ordered_index_plan(session, sql)
+                # The rewrite must not hide a genuinely missing index.
+                await session.execute(text(f"DROP INDEX {index_name}"))
+                await rewrite_without_hot_chains(session, "invoices")
+                missing = await _ordered_index_plan(session, sql)
+            finally:
+                await session.rollback()
+    finally:
+        await elsewhere.dispose()
+    assert index_name not in hidden, hidden
+    assert index_name in answered and "Sort" not in answered, answered
+    assert index_name not in missing, missing
 
 
 # The shipper's query needs its own case for the same reason the signature
@@ -389,6 +462,7 @@ async def test_shipper_tail_is_served_by_the_partial_index(realdb):
                 await session.execute(text(f"SET LOCAL {knob} = off"))
             await session.execute(text("DROP INDEX ix_audit_log_created_at"))
             await session.execute(text("DROP INDEX ix_audit_log_action_created_at"))
+            await rewrite_without_hot_chains(session, "audit_log")
             rows = await session.execute(text(f"EXPLAIN {_SHIPPER_SQL}"))
             plan = "\n".join(rows.scalars().all())
         finally:
@@ -425,6 +499,7 @@ async def test_signature_sweep_matches_action_as_an_index_condition(realdb):
             for knob in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
                 await session.execute(text(f"SET LOCAL {knob} = off"))
             await session.execute(text("DROP INDEX ix_audit_log_created_at"))
+            await rewrite_without_hot_chains(session, "audit_log")
             rows = await session.execute(text(f"EXPLAIN {_SIGNATURE_SWEEP_SQL}"))
             plan = "\n".join(rows.scalars().all())
         finally:

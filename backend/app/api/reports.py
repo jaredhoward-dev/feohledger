@@ -34,6 +34,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import MAX_PAGE
 from app.models.organization import Organization
 from app.models.report_definition import ReportDefinition
@@ -220,7 +221,11 @@ async def create_report(
 # --------------------------------------------------------------------------- #
 # Saved-definition detail / update / delete
 # --------------------------------------------------------------------------- #
-@router.get("/{report_id}", response_model=ReportDefinitionResponse)
+@router.get(
+    "/{report_id}",
+    response_model=ReportDefinitionResponse,
+    responses=refusal_responses({404: "No such report."}),
+)
 async def get_report(
     report_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -231,7 +236,11 @@ async def get_report(
     return ReportDefinitionResponse.from_db(row)
 
 
-@router.patch("/{report_id}", response_model=ReportDefinitionResponse)
+@router.patch(
+    "/{report_id}",
+    response_model=ReportDefinitionResponse,
+    responses=refusal_responses({404: "No such report."}),
+)
 async def update_report(
     report_id: uuid.UUID,
     body: ReportUpdateRequest,
@@ -278,7 +287,11 @@ async def update_report(
     return ReportDefinitionResponse.from_db(row)
 
 
-@router.delete("/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{report_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such report."}),
+)
 async def delete_report(
     report_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -305,7 +318,11 @@ async def delete_report(
 # --------------------------------------------------------------------------- #
 # Run a saved report
 # --------------------------------------------------------------------------- #
-@router.post("/{report_id}/run", response_model=ReportResult)
+@router.post(
+    "/{report_id}/run",
+    response_model=ReportResult,
+    responses=refusal_responses({404: "No such report."}),
+)
 async def run_saved(
     report_id: uuid.UUID,
     page: int = Query(1, ge=1, le=MAX_PAGE),
@@ -325,7 +342,7 @@ async def run_saved(
 # --------------------------------------------------------------------------- #
 # Export a saved report (branded CSV / PDF)
 # --------------------------------------------------------------------------- #
-@router.get("/{report_id}/export")
+@router.get("/{report_id}/export", responses=refusal_responses({404: "No such report."}))
 async def export_report(
     report_id: uuid.UUID,
     format: str = Query("csv", pattern="^(csv|pdf)$"),

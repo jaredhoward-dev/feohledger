@@ -15,6 +15,7 @@ orchestrator runs the full suite sequentially (the realdb fixture truncates
 shared tables).
 """
 
+import asyncio
 import uuid
 from decimal import Decimal
 
@@ -635,3 +636,70 @@ async def test_patch_rejects_an_unknown_budget_id(realdb):
         rid = (await c.post("/api/requisitions", json=_payload(_num()))).json()["id"]
         resp = await c.patch(f"/api/requisitions/{rid}", json={"budget_id": str(uuid.uuid4())})
     assert resp.status_code == 404, resp.text
+
+
+# ---------------------------------------------------------------------------
+# The converted PO's number is its own (decisions §1020)
+# ---------------------------------------------------------------------------
+
+
+async def _approved_with_number(realdb, number: str) -> str:
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/requisitions", json=_payload(number))).json()["id"]
+        await c.post(f"/api/requisitions/{rid}/submit")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        await c.post(f"/api/requisitions/{rid}/approve")
+    return rid
+
+
+async def test_two_requisitions_sharing_a_number_convert_to_differently_numbered_pos(realdb):
+    """A requisition number is typed by hand and not unique, but the PO number
+    built from it is how an invoice finds its PO: the matcher takes the newest
+    PO of that number, so two POs sharing one sent the first order's invoice to
+    the second."""
+    number = _num()
+    rids = [await _approved_with_number(realdb, number) for _ in range(3)]
+    async with realdb.client(key="a", role="ap_manager") as c:
+        numbers = [
+            (await c.post(f"/api/requisitions/{rid}/convert-to-po")).json()["po_number"]
+            for rid in rids
+        ]
+        # A replay still answers with the PO the first call made.
+        replay = (await c.post(f"/api/requisitions/{rids[1]}/convert-to-po")).json()
+    assert numbers == [f"PO-{number}", f"PO-{number}-2", f"PO-{number}-3"]
+    assert replay["created"] is False
+    assert replay["po_number"] == f"PO-{number}-2"
+
+
+async def test_a_converted_po_steps_past_a_number_another_source_already_holds(realdb):
+    """An ERP-synced or contract PO may hold the number too. `%` and `_` in a
+    requisition number are literal, not wildcards."""
+    number = f"R_%{uuid.uuid4().hex[:6]}"
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        for taken in (f"PO-{number}", f"PO-{number}-2", f"PO-RXX{number[3:]}-3"):
+            s.add(
+                PurchaseOrder(
+                    po_number=taken,
+                    total=Decimal("1.00"),
+                    currency="USD",
+                    organization_id=realdb.info("a").org_id,
+                )
+            )
+        await s.commit()
+    rid = await _approved_with_number(realdb, number)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        body = (await c.post(f"/api/requisitions/{rid}/convert-to-po")).json()
+    assert body["po_number"] == f"PO-{number}-3"
+
+
+async def test_concurrent_conversions_of_same_numbered_requisitions_get_two_numbers(realdb):
+    """The two rows are different, so the requisition row lock does not
+    serialise them; the number's own lock does."""
+    number = _num()
+    rids = [await _approved_with_number(realdb, number) for _ in range(2)]
+    async with realdb.client(key="a", role="ap_manager") as c:
+        answers = await asyncio.gather(
+            *(c.post(f"/api/requisitions/{rid}/convert-to-po") for rid in rids)
+        )
+    assert sorted(a.json()["po_number"] for a in answers) == [f"PO-{number}", f"PO-{number}-2"]

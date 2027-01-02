@@ -691,3 +691,17 @@ def test_every_tier_window_call_site_resolves_the_reference_from_the_offer():
     # A scan that finds nothing proves nothing — pin that the call sites are
     # still where this guard thinks they are.
     assert seen >= 9, f"expected the tier-window call sites to still exist, found {seen}"
+
+
+@pytest.mark.parametrize("percent", ["0.001", "0.004", "99.995", "99.999"])
+def test_normalize_tier_refuses_a_percent_that_rounds_onto_a_bound(percent):
+    """The bounds hold on what is STORED. The check ran before the rounding, so
+    99.999 passed and was stored as "100.00" (a discount of the whole bill) and
+    0.001 as "0.00" (decisions §1016)."""
+    with pytest.raises(ValueError):
+        do.normalize_tier({"days": 5, "percent": percent})
+
+
+@pytest.mark.parametrize(("percent", "stored"), [("0.005", "0.01"), ("99.994", "99.99")])
+def test_normalize_tier_keeps_a_percent_that_rounds_inside_the_bounds(percent, stored):
+    assert do.normalize_tier({"days": 5, "percent": percent})["percent"] == stored

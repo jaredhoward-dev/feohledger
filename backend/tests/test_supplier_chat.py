@@ -710,3 +710,137 @@ async def test_portal_attachment_upload_and_download(realdb):
         foreign = f"{uuid.uuid4()}/chat/{invoice_id}/x/inv.pdf"
         bad = await c.get(f"/api/portal/invoices/{invoice_id}/chat/file/{foreign}")
         assert bad.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# a corrected vendor link: the thread stays, each supplier reads its own part
+# (decisions §1024)
+# ---------------------------------------------------------------------------
+
+_FIRST = "Northwind Paper Mills"
+_SECOND = "Zenith Harbour Freight"
+
+
+async def _portal_bodies(realdb, vu_id, vendor_id, invoice_id) -> list[str]:
+    async with _portal_client(realdb, vu_id, vendor_id) as c:
+        resp = await c.get(f"/api/portal/invoices/{invoice_id}/chat")
+    assert resp.status_code == 200, resp.text
+    return [m["body"] for m in resp.json()["messages"]]
+
+
+async def _ap_post(realdb, invoice_id, body: str) -> None:
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        resp = await c.post(f"/api/invoices/{invoice_id}/chat", json={"body": body})
+    assert resp.status_code == 201, resp.text
+
+
+async def _relink(realdb, mk, invoice_id, name: str, vendor_id) -> None:
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        resp = await c.patch(f"/api/invoices/{invoice_id}", json={"vendor": name})
+    assert resp.status_code == 200, resp.text
+    async with mk() as s:
+        assert (await s.get(Invoice, invoice_id)).vendor_id == vendor_id
+
+
+async def _two_suppliers(realdb):
+    """An invoice linked to the first of two suppliers, each with a login."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    first = await _add_vendor(mk, org_id, name=_FIRST)
+    second = await _add_vendor(mk, org_id, name=_SECOND)
+    vu_first = await _add_vendor_user(mk, first)
+    vu_second = await _add_vendor_user(mk, second)
+    invoice_id = await _add_invoice(mk, org_id, vendor_id=first)
+    return mk, first, vu_first, second, vu_second, invoice_id
+
+
+async def test_a_relinked_invoice_keeps_the_first_suppliers_chat_from_the_second(realdb):
+    """AP corrects the invoice's vendor after chatting with the wrong one. The
+    portal scoped the thread by the invoice's CURRENT vendor alone, so the
+    second supplier read, and could download, everything the first had sent and
+    everything AP had answered it."""
+    mk, first, vu_first, second, vu_second, invoice_id = await _two_suppliers(realdb)
+
+    async with _portal_client(realdb, vu_first, first) as c:
+        up = await c.post(
+            f"/api/portal/invoices/{invoice_id}/chat/attachments",
+            files={"file": ("bank.pdf", b"%PDF-1.4 first", "application/pdf")},
+            data={"body": "from the first supplier"},
+        )
+        assert up.status_code == 201, up.text
+        file_url = up.json()["attachments"][0]["file_url"]
+        assert (await c.get(file_url)).status_code == 200
+    await _ap_post(realdb, invoice_id, "answer to the first supplier")
+
+    await _relink(realdb, mk, invoice_id, _SECOND, second)
+    assert await _portal_bodies(realdb, vu_second, second, invoice_id) == []
+    async with _portal_client(realdb, vu_second, second) as c:
+        assert (await c.get(file_url)).status_code == 404
+
+    await _ap_post(realdb, invoice_id, "to the second supplier")
+    assert await _portal_bodies(realdb, vu_second, second, invoice_id) == ["to the second supplier"]
+    async with _portal_client(realdb, vu_first, first) as c:
+        assert (await c.get(f"/api/portal/invoices/{invoice_id}/chat")).status_code == 404
+
+    # AP keeps the whole conversation.
+    async with realdb.client(key=TENANT, role="ap_manager") as c:
+        thread = (await c.get(f"/api/invoices/{invoice_id}/chat")).json()
+    assert len(thread["messages"]) == 3
+
+    # Linked back, the first supplier has its own part again and not the rest.
+    await _relink(realdb, mk, invoice_id, _FIRST, first)
+    assert await _portal_bodies(realdb, vu_first, first, invoice_id) == [
+        "from the first supplier",
+        "answer to the first supplier",
+    ]
+
+
+async def test_a_reads_relink_is_a_relink_too(realdb):
+    """The AI read re-matches the vendor of a portal submission and records it
+    as `vendor_id` on its own audit row, not as a field change."""
+    mk, first, _, second, vu_second, invoice_id = await _two_suppliers(realdb)
+
+    async def _audit(action: str, vendor_id) -> None:
+        async with mk() as s:
+            inv = await s.get(Invoice, invoice_id)
+            inv.vendor_id = vendor_id
+            s.add(
+                AuditLog(
+                    correlation_id=inv.correlation_id,
+                    organization_id=inv.organization_id,
+                    action=action,
+                    entity_type="invoice",
+                    entity_id=inv.id,
+                    details={"vendor_id": str(vendor_id)},
+                )
+            )
+            await s.commit()
+
+    await _audit("invoice.submitted_by_vendor", first)
+    await _ap_post(realdb, invoice_id, "to the first supplier")
+    await _audit("invoice.extraction_completed", second)
+    await _ap_post(realdb, invoice_id, "to the second supplier")
+
+    assert await _portal_bodies(realdb, vu_second, second, invoice_id) == ["to the second supplier"]
+
+
+async def test_a_merged_suppliers_chat_reads_whole_on_the_survivor(realdb):
+    """A merge joins two records of one supplier: the survivor's logins read
+    what the duplicate's did, a link corrected onto it before that included."""
+    mk, first, vu_first, second, vu_second, invoice_id = await _two_suppliers(realdb)
+    await _relink(realdb, mk, invoice_id, _SECOND, second)
+    await _relink(realdb, mk, invoice_id, _FIRST, first)
+    async with _portal_client(realdb, vu_first, first) as c:
+        resp = await c.post(f"/api/portal/invoices/{invoice_id}/chat", json={"body": "question"})
+        assert resp.status_code == 201, resp.text
+    await _ap_post(realdb, invoice_id, "answer")
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        merged = await c.post(
+            "/api/enrichment/vendors/consolidation/merge",
+            json={"canonical_vendor_id": str(second), "duplicate_vendor_ids": [str(first)]},
+        )
+    assert merged.status_code == 200, merged.text
+
+    for login in (vu_first, vu_second):
+        assert await _portal_bodies(realdb, login, second, invoice_id) == ["question", "answer"]

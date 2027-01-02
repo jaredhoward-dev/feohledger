@@ -165,7 +165,7 @@ test.describe('no-code workflow builder management', () => {
 			data: {
 				steps: ['Alpha', 'Beta', 'Gamma'].map((n, i) => ({
 					number: i + 1,
-					type: ['extraction', 'approval', 'delay'][i],
+					type: ['extraction', 'approval', 'erp_export'][i],
 					name: `Step ${n}`,
 					enabled: true,
 					config: {},
@@ -246,7 +246,7 @@ test.describe('no-code workflow builder management', () => {
 	test('the step library adds by click and is not draggable', async ({ page }) => {
 		const name = await openWorkflowWithSteps(page, 'Palette WF');
 		try {
-			const item = page.locator('.palette-item[data-palette-type="delay"]');
+			const item = page.locator('.palette-item[data-palette-type="extraction"]');
 			await expect(item).not.toHaveAttribute('draggable', 'true');
 			await item.click();
 			await expect(page.locator('.canvas .node')).toHaveCount(4);

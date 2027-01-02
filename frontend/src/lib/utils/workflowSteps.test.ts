@@ -6,6 +6,7 @@ import {
 	approversShort,
 	bandIsEmpty,
 	chainProblem,
+	notRun,
 	patchedLevel,
 	renumberSteps,
 	stepToMend,
@@ -13,6 +14,7 @@ import {
 	storedList,
 	withHiddenValuesReset,
 	withoutApprover,
+	withoutNotRun,
 } from './workflowSteps.ts';
 
 const step = (number: number, name: string): WorkflowStep => ({
@@ -31,7 +33,7 @@ const condition = (
 	type: 'condition',
 	name: 'Branch',
 	enabled: true,
-	config: { rules: [], match: 'all', on_true_goto: onTrue, on_false_goto: onFalse },
+	config: { on_true_goto: onTrue, on_false_goto: onFalse },
 });
 const gotos = (s: WorkflowStep) => {
 	const c = s.config as ConditionStepConfig;
@@ -295,5 +297,23 @@ describe('approvals nobody would be asked for (decisions §944)', () => {
 		];
 		expect(unenforcedGates([other(1, 'parallel')])).toEqual(found);
 		expect(unenforcedGates([other(1, 'parallel'), step(2, 'A')])).toEqual(found);
+	});
+});
+
+describe('steps nothing runs (decisions §990)', () => {
+	const kinds = (types: WorkflowStep['type'][]) =>
+		types.map((type, i): WorkflowStep => ({ ...step(i + 1, type), type }));
+
+	it('are the condition, webhook, email and delay, and no other', () => {
+		const steps = kinds([
+			'extraction', 'condition', 'approval', 'webhook', 'email', 'delay', 'parallel', 'erp_export',
+		]);
+		expect(steps.filter(notRun).map((s) => s.type)).toEqual([
+			'condition', 'webhook', 'email', 'delay',
+		]);
+		const left = withoutNotRun(steps);
+		expect(left.map((s) => [s.number, s.type])).toEqual([
+			[1, 'extraction'], [2, 'approval'], [3, 'parallel'], [4, 'erp_export'],
+		]);
 	});
 });

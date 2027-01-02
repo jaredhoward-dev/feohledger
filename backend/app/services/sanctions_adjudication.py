@@ -42,7 +42,7 @@ from app.models.sanctions_check import SanctionsCheck
 from app.models.vendor import Vendor
 from app.services.applied_bank_changes import AppliedBankChange, bank_changes_behind_account
 from app.services.audit_dispatch import dispatch_audit
-from app.services.screened_vendor import latest_own_screens
+from app.services.screened_vendor import SUPERSEDED_KEY, latest_own_screens
 
 #: Results an adjudication can clear. `clear` needs none; anything else is a
 #: provider answer we do not understand and stays a hold (compliance.py).
@@ -111,7 +111,9 @@ def screen_fingerprint(
         basis: object = declared
     else:
         basis = {
-            k: v for k, v in raw.items() if k not in VOLATILE_RAW_KEYS and k != SCREENED_INPUTS_KEY
+            k: v
+            for k, v in raw.items()
+            if k not in VOLATILE_RAW_KEYS and k not in (SCREENED_INPUTS_KEY, SUPERSEDED_KEY)
         }
     payload = json.dumps(
         {
@@ -217,8 +219,9 @@ async def latest_stored_screen(db: AsyncSession, vendor_id: uuid.UUID) -> Sancti
     """The screen `vendors.screening_status` reflects: the newest trail row
     written by `screen_vendor_record` (every check type but `pre_payment`,
     which the dispatch gate writes without updating the vendor) that screened
-    THIS vendor. Never one a merge brought over, and None when the newest may
-    have been (`services/screened_vendor`, decisions §946)."""
+    THIS vendor as it is now. Never one a merge brought over or one on inputs it
+    no longer has, and None when the newest may have been moved or is such a hit
+    (`services/screened_vendor`, decisions §946, §1012)."""
     return (await latest_own_screens(db, [vendor_id]))[vendor_id].check
 
 
@@ -368,7 +371,15 @@ async def adjudicate_refusal(
             status.HTTP_409_CONFLICT,
         )
     latest = ctx.latest
-    if latest is None:
+    # A flagged vendor whose newest screen is not itself a hit is held by
+    # something that screen does not show: stamping it would lift a hold nobody
+    # judged. One marked due since (an ERP sync renamed it) has no screen of the
+    # vendor it is now (decisions §1012).
+    if (
+        latest is None
+        or latest.result not in ADJUDICABLE_RESULTS
+        or vendor.last_screened_at is None
+    ):
         return ActionRefusal(
             SANCTIONS_ADJUDICATION_NO_SCREEN,
             "There is no recorded screen to adjudicate. Re-screen the vendor first.",
@@ -416,16 +427,17 @@ async def unblock_refusal(
     While the stored screen is a ``match`` (so the sticky block came from a
     screen) and an adjudication covers it, its adjudicator may not also lift the
     block: clearing a match takes two people, and ``admin`` holds both
-    permissions (decisions §477)."""
-    if vendor.screening_status != "match":
-        return None
-    adj = await active_adjudication(db, vendor)
+    permissions (decisions §477). The same for a block that came from the match
+    of a vendor merged into this one (decisions §988)."""
+    from app.services.merged_vendor_screen import carried_match_adjudicators
+
+    adj = await active_adjudication(db, vendor) if vendor.screening_status == "match" else None
     if adj is None or adj.adjudicated_by_user_id != actor_id:
-        return None
+        if actor_id not in (await carried_match_adjudicators(db, vendor)).values():
+            return None
     return ActionRefusal(
         VENDOR_UNBLOCK_ADJUDICATOR,
-        "You adjudicated this vendor's sanctions match, so another person must "
-        "lift its payment block.",
+        "You adjudicated the sanctions match behind this block, so another person must lift it.",
         status.HTTP_403_FORBIDDEN,
     )
 
@@ -492,7 +504,8 @@ async def adjudicate(
     reviewer's ``sanctions_check_id`` (so the screen stamped here is the one
     they saw) and commits."""
     check = await latest_stored_screen(db, vendor.id)
-    if check is None:  # adjudicate_refusal refuses this first
+    if check is None or check.result not in ADJUDICABLE_RESULTS:
+        # adjudicate_refusal refuses this first
         raise RuntimeError("no stored screen to adjudicate")
     adj = SanctionsAdjudication(
         organization_id=organization_id,
@@ -548,7 +561,9 @@ async def revoke(
     The gates hold again at once. A revoked ``match`` covering the stored
     screen gets back what an uncovered match does, in this transaction: the
     sticky block and the closing of the vendor's live cards (a card issued
-    while the stamp stood would otherwise outlive it)."""
+    while the stamp stood would otherwise outlive it). A vendor merged away
+    since holds the vendor it was merged into as well (decisions §988)."""
+    from app.services.merged_vendor_screen import hold_canonical_if_undecided
     from app.services.vendor_screening import apply_sanctions_match
 
     rows = await active_adjudications(db, vendor.id)
@@ -599,5 +614,14 @@ async def revoke(
                 provider=covered.provider,
                 trigger="vendor.sanctions_adjudication_revoked",
             )
+        await hold_canonical_if_undecided(
+            db,
+            vendor=vendor,
+            organization_id=organization_id,
+            org_settings=org_settings,
+            actor_id=actor_id,
+            matched_list=covered.matched_list,
+            provider=covered.provider,
+        )
     await db.flush()
     return rows

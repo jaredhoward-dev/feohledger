@@ -116,4 +116,13 @@ export const SUBPROCESSOR_CHANGES = [
 		effectiveLabel: null,
 		urgentReason: null,
 	},
+	{
+		id: '2026-12-26-firebase-workspace-identifier',
+		publishedOn: '2026-12-26',
+		publishedLabel: '26 December 2026',
+		change: 'Google (Firebase Cloud Messaging, § 3.11), still not switched on: a phone notice would also carry your workspace\'s internal identifier, never its name, so the app can tell which workspace a notice belongs to. Nothing is sent to it today.',
+		notice: false,
+		effectiveLabel: null,
+		urgentReason: null,
+	},
 ] as const satisfies readonly SubprocessorChange[];

@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.auth import (
     SENSITIVE_STEP_UP_REQUIRED_DETAIL,
-    require_account_step_up,
     require_sensitive_step_up,
 )
 from app.api.deps import (
@@ -24,6 +23,7 @@ from app.api.deps import (
     require_roles,
     require_still_in_force,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import (
     ADMIN_ONLY_SYSTEM_ROLES,
@@ -80,7 +80,6 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
     STEP_UP_OPERATION_USER_DELETE_OVERRIDE,
-    STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     MFAStepUpRequest,
 )
 from app.services import (
@@ -88,12 +87,14 @@ from app.services import (
     config_suspension,
     control_review,
     email_budget,
+    email_change,
     membership_invitations,
     partner_rehoming,
     partner_staff,
     password_reset,
     workspace_owner,
 )
+from app.services.account_address import set_account_email
 from app.services.admin_lockout import (
     LAST_ADMIN_MESSAGE,
     LastAdminLockout,
@@ -238,7 +239,11 @@ async def _standing_ids(db: AsyncSession, org_id: uuid.UUID) -> tuple[set, set]:
 
 
 def _invitation_to_response(
-    invitation: MembershipInvitation, roles: list[Role], *, via_partner: str | None = None
+    invitation: MembershipInvitation,
+    roles: list[Role],
+    *,
+    via_partner: str | None = None,
+    owner_invitation_held: bool = False,
 ) -> AdminUserResponse:
     """A pending invitation as a roster row, in exactly the shape of a member
     just added with a new address (#614 Phase 3, decisions §703).
@@ -260,6 +265,7 @@ def _invitation_to_response(
         pending=True,
         invite_expires_at=invitation.expires_at.isoformat() if invitation.expires_at else None,
         via_partner=via_partner,
+        owner_invitation_held=owner_invitation_held,
     )
 
 
@@ -483,6 +489,7 @@ async def list_users(
                     inv,
                     await membership_invitations.invited_roles(db, inv),
                     via_partner=partner_names.get(inv.id),
+                    owner_invitation_held=await _owner_invitation_held_from(db, inv, user),
                 )
             )
     return AdminUserListResponse(
@@ -540,7 +547,17 @@ async def list_permission_catalog(
     ]
 
 
-@router.post("/roles", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/roles",
+    response_model=RoleResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The role name is empty or reserved, or the second factor did not verify.",
+            409: "The workspace already has a role with this name.",
+        }
+    ),
+)
 async def create_role(
     body: CreateRoleRequest,
     db: AsyncSession = Depends(get_control_db),
@@ -608,7 +625,13 @@ async def create_role(
     return _role_to_response(role)
 
 
-@router.patch("/roles/{role_id}", response_model=RoleResponse)
+@router.patch(
+    "/roles/{role_id}",
+    response_model=RoleResponse,
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "No such custom role in this workspace."}
+    ),
+)
 async def update_role(
     role_id: uuid.UUID,
     body: UpdateRoleRequest,
@@ -680,7 +703,13 @@ async def update_role(
     return _role_to_response(role)
 
 
-@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/roles/{role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such custom role in this workspace.", 409: "Members still hold the role."}
+    ),
+)
 async def delete_role(
     role_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -1096,6 +1125,15 @@ async def _guard_owner(
 #: the reset did NOT happen, not believe it did.
 ADMIN_PASSWORD_FIELD_REMOVED = "admin_password_field_removed"
 
+#: The coded 409 for an administrator changing their OWN sign-in address
+#: through `PATCH /admin/users/{id}` (decisions §973). Their own address is
+#: changed on the Profile page, confirmed from the new mailbox (§952).
+OWN_EMAIL_CHANGE_ELSEWHERE = "own_email_change_elsewhere"
+OWN_EMAIL_CHANGE_ELSEWHERE_MESSAGE = (
+    "Change your own email address from your profile. "
+    "You confirm it from the new address before it takes effect."
+)
+
 #: The coded 422 an invite or a role edit answers when it leaves the person
 #: with no role. An account with no role signs in to a workspace where every
 #: page refuses it, so the invite form and the role editors require one and
@@ -1103,6 +1141,16 @@ ADMIN_PASSWORD_FIELD_REMOVED = "admin_password_field_removed"
 #: resolve to, so a list of names that are not this workspace's roles is no
 #: role either.
 USER_ROLES_REQUIRED = "user_roles_required"
+
+
+#: An address was to be changed and the links already mailed to the old one
+#: could not be ended, so nothing was changed (decisions §1004).
+MEMBER_EMAIL_CHANGE_UNAVAILABLE = "member_email_change_unavailable"
+
+
+#: A member was to be reactivated and the links mailed to an address they were
+#: moved away from could not be ended (decisions §1004).
+MEMBER_REACTIVATION_UNAVAILABLE = "member_reactivation_unavailable"
 
 
 def _require_a_role(roles: list[Role]) -> None:
@@ -1179,7 +1227,19 @@ class _AddressTakenMeanwhile(Exception):
     """A new-account insert lost the race to an account created elsewhere."""
 
 
-@router.post("/users", response_model=CreateUserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/users",
+    response_model=CreateUserResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "The workspace no longer exists.",
+            409: "The address already belongs to a member or a pending invitation of this "
+            "workspace.",
+        }
+    ),
+)
 async def create_user(
     body: CreateUserRequest,
     db: AsyncSession = Depends(get_control_db),
@@ -1512,7 +1572,18 @@ async def _invite_existing_account(
     )
 
 
-@router.patch("/users/{user_id}", response_model=AdminUserResponse)
+@router.patch(
+    "/users/{user_id}",
+    response_model=AdminUserResponse,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such person or pending invitation in this workspace.",
+            409: "The change would leave no administrator, the account or invitation is "
+            "protected, or the address cannot be used.",
+        }
+    ),
+)
 async def update_user(
     user_id: uuid.UUID,
     body: UpdateUserRequest,
@@ -1557,35 +1628,35 @@ async def update_user(
     if body.email is not None or body.is_active is not None or body.role_names is not None:
         _authorize_target_mutation(current_user, target)
 
-    # The owner's sign-in address is the owner's alone to change, with their
-    # own account step-up (decisions §703, Owner model): a new address is
-    # the start of a takeover, and taking over the owner's account carries the
-    # ownership with it. Proved before any lock (a passkey proof commits).
+    # A new address is the start of a takeover, so three refusals come before
+    # any lock: one's own address (changed from the profile, decisions §973),
+    # a claim party's, and the owner's, which is the owner's alone to change
+    # (decisions §703, Owner model: taking over the owner's account carries
+    # the ownership with it).
     email_changes = body.email is not None and normalize_email(body.email) != normalize_email(
         target.email
     )
-    if (
-        email_changes
-        and target.id != current_user.id
-        and await workspace_owner.is_claim_party(db, org_id, target.id)
-    ):
+    if email_changes and target.id == current_user.id:
+        # Nobody changes their OWN address here, the owner included: this
+        # route asks the new mailbox nothing, and an administrator's session is
+        # the one worth most to whoever has borrowed it. The person's own route
+        # (`POST /auth/account/email-change`, decisions §952) takes the step-up
+        # and a confirmation from the new address. Refused before any lookup of
+        # the address, so the answer says nothing about who holds it.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(OWN_EMAIL_CHANGE_ELSEWHERE, OWN_EMAIL_CHANGE_ELSEWHERE_MESSAGE),
+        )
+    if email_changes and await workspace_owner.is_claim_party(db, org_id, target.id):
         # A backed claim's claimant and co-signers too (decisions §709).
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=workspace_owner.ClaimPartyProtected().detail(),
         )
     if email_changes and await workspace_owner.is_owner(db, org_id, target.id):
-        if target.id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=workspace_owner.account_protected_detail(),
-            )
-        await require_account_step_up(
-            current_user,
-            body.step_up,
-            db=db,
-            operation=STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
-            host=host,
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.account_protected_detail(),
         )
 
     # The new role set is looked up and authorized, and a gated role the
@@ -1744,10 +1815,13 @@ async def update_user(
     # rename is applied INSIDE it — `begin_nested()` flushes everything already
     # pending in the outer transaction first, so only a change made after it
     # opens is one the savepoint can roll back.
+    address_moved = False
     try:
         async with db.begin_nested():
             if target_email_new is not None:
-                target.email = target_email_new
+                # Stamped with the change, which ends the approve / reject
+                # links already mailed to the old address (decisions §973).
+                address_moved = set_account_email(target, target_email_new)
             await db.flush()
     except IntegrityError:
         if "email" in changed_fields:
@@ -1769,7 +1843,35 @@ async def update_user(
         except Exception:
             await db.rollback()
             raise HTTPException(status_code=503, detail=_LEAVING_UNRECORDED) from None
+    if address_moved:
+        # The password links, sign-in code and waiting address change of the
+        # old mailbox end with it, or nothing changes (decisions §1004).
+        try:
+            await email_change.end_old_address(db, target)
+        except email_change.LinksNotEnded:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=coded_refusal(
+                    MEMBER_EMAIL_CHANGE_UNAVAILABLE,
+                    "The email address could not be changed just now, so nothing was saved. "
+                    "Try again.",
+                ),
+            ) from None
+    elif not was_active and "is_active" in changed_fields:
+        try:
+            await email_change.end_links_on_reactivation(db, user_id)
+        except email_change.LinksNotEnded:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=coded_refusal(
+                    MEMBER_REACTIVATION_UNAVAILABLE,
+                    "The user could not be reactivated just now, so nothing was saved. Try again.",
+                ),
+            ) from None
     await db.commit()
+    links_ended = not address_moved or await email_change.end_links_minted_meanwhile(user_id)
     await partner_staff.revoke_ended_sessions(ended_elsewhere)
 
     # SOC 2: a role change (elevation or demotion) and deactivation must drop
@@ -1800,6 +1902,7 @@ async def update_user(
                 ),
                 # Only when a gated role was granted (decisions §678).
                 **({"step_up": step_up_proof} if step_up_proof else {}),
+                **({} if links_ended else {"late_links_ended": False}),
             },
         )
 
@@ -1879,7 +1982,17 @@ async def _update_invitation(
     changed: list[str] = []
     previous_role_names = sorted(r.name for r in roles)
     was_active = invitation.is_active
-    if body.role_names is not None and sorted(r.name for r in new_roles) != previous_role_names:
+    roles_change = (
+        body.role_names is not None and sorted(r.name for r in new_roles) != previous_role_names
+    )
+    # Each stops the client's owner from joining, or puts the invitation
+    # outside the hold on its link (decisions §1003). The way back stays open:
+    # reactivating it, and giving it the role it was sent with.
+    if (body.is_active is False and was_active) or (
+        roles_change and not _is_owner_invitation_grant(new_roles)
+    ):
+        await _refuse_owner_invitation(db, invitation, current_user, ends_handover=False)
+    if roles_change:
         invitation.role_ids = [str(r.id) for r in new_roles]
         # Whoever chose these roles is whose authority acceptance re-checks
         # (money-path review 3).
@@ -1921,8 +2034,9 @@ async def _update_invitation(
                 status_code=503,
                 detail="The change could not be recorded in the audit trail, so it was not made.",
             ) from None
+    owner_held = await _owner_invitation_held_from(db, invitation, current_user)
     await db.commit()
-    return _invitation_to_response(invitation, new_roles)
+    return _invitation_to_response(invitation, new_roles, owner_invitation_held=owner_held)
 
 
 async def _invitation_to_account(
@@ -2026,14 +2140,30 @@ async def _resend_invitation(
 ) -> ResetUserPasswordResponse:
     """`POST /admin/users/{id}/reset-password` on a pending invitation: the
     invitation is sent again with a fresh link (the old one stops working),
-    answered in the shape a new account's link re-send has."""
+    answered in the shape a new account's link re-send has.
+
+    * A client owner's invitation mailed within the last hour is left alone,
+      whoever asks (``membership_invitations.owner_resend_held``, the partner
+      route's rule): nothing is sent or replaced, the answer is
+      ``sent: false`` with the live link's expiry, and the trail names who
+      asked (``user.invitation_resend_held``). While a handover waits, the
+      partner's staffer is this workspace's interim admin.
+    * One its person can no longer accept is refused (coded 409
+      ``invitation_needs_replacing``) with nothing changed. The refusal does
+      not say why, and comes after the authority check (decisions §986)."""
     roles = await membership_invitations.invited_roles(db, invitation)
     _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
     org_row = await _load_org(db, org_id)
     require_link_base(org_row.slug, org_row.settings)
-    account = await membership_invitations.account_for_email(db, invitation.email)
-    token = await membership_invitations.reissue(db, invitation)
-    if account is not None:
+    account = await membership_invitations.recipient(db, invitation)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=membership_invitations.needs_replacing_detail(),
+        )
+    held = membership_invitations.owner_resend_held(invitation, org_row)
+    if not held:
+        token = await membership_invitations.reissue(db, invitation)
         await send_set_password_email(
             await membership_invitations.build_email(
                 db, invitation=invitation, token=token, account=account, org=org_row
@@ -2041,58 +2171,87 @@ async def _resend_invitation(
             log_ref=f"invitation={invitation.id}",
         )
         await membership_invitations.note_mailed(db, invitation.id, token)
-    # No account any more (erased or renamed since): the invitation can never
-    # be accepted, and the answer stays the same as for any re-send.
+    owner_held = await _owner_invitation_held_from(db, invitation, current_user)
     await db.commit()
     await dispatch_auth_audit(
         organization_id=org_id,
         actor_id=current_user.id,
-        action="user.invitation_resent",
+        action="user.invitation_resend_held" if held else "user.invitation_resent",
         entity_id=invitation.id,
         details={
-            "delivery": "email_link",
+            "delivery": "none" if held else "email_link",
             "email": invitation.email,
             **restricted(account=ACCOUNT_EXISTING),
         },
     )
-    resp = _invitation_to_response(invitation, roles)
+    resp = _invitation_to_response(invitation, roles, owner_invitation_held=owner_held)
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=invitation.expires_at,
+        sent=not held,
         # Nothing to end: no one has signed in through it (admin review B2).
         sessions_revoked=None,
     )
 
 
-async def _refuse_owner_invitation(
+def _is_owner_invitation_grant(roles: list[Role]) -> bool:
+    """What an owner invitation is sent with: the system ``admin`` role alone
+    (``api/partner._begin_owner_handover``)."""
+    return len(roles) == 1 and _grants_admin(roles)
+
+
+async def _owner_invitation_held_from(
     db: AsyncSession, invitation: MembershipInvitation, current_user: User
+) -> bool:
+    """Whether ``invitation`` is a waiting handover's owner invitation that
+    ``current_user`` may only re-send. The one rule for the refusal
+    (:func:`_refuse_owner_invitation`) and for what the roster offers
+    (``owner_invitation_held``, decisions §1003)."""
+    if not await workspace_owner.handover_invitation_pending(db, invitation):
+        return False
+    org_id = invitation.organization_id
+    parent = (
+        await db.execute(select(Organization.parent_org_id).where(Organization.id == org_id))
+    ).scalar_one_or_none()
+    membership = getattr(current_user, "membership", None)
+    return parent is not None or not await admin_independence.is_owner_or_independent_admin(
+        db, org_id, membership.id if membership is not None else None
+    )
+
+
+async def _refuse_owner_invitation(
+    db: AsyncSession,
+    invitation: MembershipInvitation,
+    current_user: User,
+    *,
+    ends_handover: bool = True,
 ) -> None:
     """The live owner invitation of a pending partner handover is never
-    withdrawn or moved to another address while the workspace is still the
-    partner's child, only re-sent (coded 409
-    ``workspace_owner_invitation_protected``, decisions §703, Owner model).
+    withdrawn, moved to another address, deactivated or given other roles
+    while the workspace is still the partner's child, only re-sent (coded 409
+    ``workspace_owner_invitation_protected``, decisions §703, Owner model,
+    and §1003).
 
     Once the partner has detached it, the workspace's owner-root or one of
-    its independent admins may withdraw or re-address it (money-path review
-    M1a): the partner chose that address, and the client may not want it.
-    Doing so ends the handover: nobody becomes owner by that invitation, and
-    an independent admin claims ownership the usual way."""
+    its independent admins may do all of these (money-path review M1a): the
+    partner chose that address, and the client may not want it. Withdrawing or
+    re-addressing it ends the handover: nobody becomes owner by that
+    invitation, and an independent admin claims ownership the usual way. A
+    deactivation or a change of roles can be undone, so it does not
+    (``ends_handover=False``)."""
     from app.tenant import lock_organization
 
     if not await workspace_owner.handover_invitation_pending(db, invitation):
         return
     org = await lock_organization(db, await _load_org(db, invitation.organization_id))
-    membership = getattr(current_user, "membership", None)
-    if org.parent_org_id is None and await admin_independence.is_owner_or_independent_admin(
-        db, org.id, membership.id if membership is not None else None
-    ):
+    if await _owner_invitation_held_from(db, invitation, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.invitation_protected_detail(),
+        )
+    if ends_handover:
         workspace_owner.end_handover(org)
         invitation.makes_owner = False
-        return
-    raise HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=workspace_owner.invitation_protected_detail(),
-    )
 
 
 async def _withdraw_invitation(
@@ -2126,7 +2285,18 @@ async def _withdraw_invitation(
     )
 
 
-@router.post("/users/{user_id}/reset-password", response_model=ResetUserPasswordResponse)
+@router.post(
+    "/users/{user_id}/reset-password",
+    response_model=ResetUserPasswordResponse,
+    responses=refusal_responses(
+        {
+            400: "The caller's own account.",
+            404: "No such person or pending invitation in this workspace.",
+            409: "The account is protected or shared with another workspace, or the "
+            "pending invitation can no longer be accepted.",
+        }
+    ),
+)
 async def reset_user_password(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -2148,6 +2318,8 @@ async def reset_user_password(
     the caller's own account, revokes every session the target holds, and
     audited `user.password_reset` with no credential in it. Nothing changes
     unless the link was minted and mailed (503 / 502 otherwise).
+
+    On a pending invitation it re-sends that instead (`_resend_invitation`).
     """
     # ACCOUNT-level action (#614 Security item 5): the password is the
     # account's, so a reset here would also lock the person out of every other
@@ -2399,7 +2571,17 @@ class RevokeSessionsResponse(BaseModel):
     revoked: int
 
 
-@router.post("/users/{user_id}/confirm-independent", response_model=AdminUserResponse)
+@router.post(
+    "/users/{user_id}/confirm-independent",
+    response_model=AdminUserResponse,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such person in this workspace.",
+            409: "This person cannot be confirmed as independent, or already is.",
+        }
+    ),
+)
 async def confirm_independent_admin(
     user_id: uuid.UUID,
     body: ConfirmIndependentRequest,
@@ -2506,7 +2688,16 @@ def _already_independent() -> dict:
     )
 
 
-@router.post("/users/{user_id}/revoke-sessions", response_model=RevokeSessionsResponse)
+@router.post(
+    "/users/{user_id}/revoke-sessions",
+    response_model=RevokeSessionsResponse,
+    responses=refusal_responses(
+        {
+            404: "No such person in this workspace.",
+            409: "Only the workspace's owner can end the owner's sessions.",
+        }
+    ),
+)
 async def revoke_user_sessions_endpoint(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -2559,7 +2750,18 @@ async def revoke_user_sessions_endpoint(
     return RevokeSessionsResponse(revoked=len(revoked))
 
 
-@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such person or pending invitation in this workspace.",
+            409: "The caller's own account, a protected account or invitation, the last "
+            "administrator, or a person whose open records or a report being sent hold "
+            "the removal.",
+        }
+    ),
+)
 async def delete_user(
     user_id: uuid.UUID,
     db: AsyncSession = Depends(get_control_db),
@@ -2569,7 +2771,18 @@ async def delete_user(
     await _delete_one_user(db, user_id, current_user=current_user, org_id=org_id)
 
 
-@router.post("/users/{user_id}/delete-override", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/users/{user_id}/delete-override",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            404: "No such person or pending invitation in this workspace.",
+            409: "The caller's own account, a protected account or invitation, the last "
+            "administrator, or a record the override may not pass.",
+        }
+    ),
+)
 async def override_user_delete(
     user_id: uuid.UUID,
     body: UserDeleteOverrideRequest,
@@ -2847,7 +3060,17 @@ class BulkDeleteResponse(BaseModel):
     failed: list[BulkDeleteFailure]
 
 
-@router.post("/users/bulk-delete", response_model=BulkDeleteResponse)
+@router.post(
+    "/users/bulk-delete",
+    response_model=BulkDeleteResponse,
+    responses=refusal_responses(
+        {
+            404: "The workspace no longer exists.",
+            409: "The batch names the workspace's owner or a protected invitation, so nobody "
+            "was removed.",
+        }
+    ),
+)
 async def bulk_delete_users(
     body: BulkDeleteRequest,
     db: AsyncSession = Depends(get_control_db),

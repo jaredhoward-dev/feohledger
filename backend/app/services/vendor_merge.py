@@ -9,7 +9,9 @@ nothing is left pointing at a retired vendor.
 What a merge does, in one tenant transaction:
 
   1. Row-lock the canonical + every duplicate vendor (``SELECT … FOR UPDATE``)
-     so two concurrent merges can't interleave the FK reassignment.
+     so two concurrent merges can't interleave the FK reassignment, then every
+     row it will write (``_claim_rows``). It never waits for one of those while
+     it holds a vendor: it lets go, waits, and starts again (decisions §1005).
   2. Reassign **every** ``vendor_id`` FK on every tenant child table from each
      duplicate → the canonical vendor (one bounded ``UPDATE`` per child table).
      The full child-table set is ``VENDOR_FK_CHILDREN`` below — if a new table
@@ -74,11 +76,16 @@ Refusals (raised as ``VendorMergeError`` → mapped to 4xx by the API layer):
     ``review`` (``VENDOR_MERGE_UNRESOLVED_SCREEN``, decisions §946), whatever
     the canonical's state: its invoices would move to a vendor that hit was
     never about, and the hold would end with nobody having judged it.
-    Adjudicate it, or re-screen it clear, then merge.
+    Adjudicate it, or re-screen it clear, then merge,
+  * a vendor, or a row the merge has to move, stayed locked by another request
+    for the whole of ``settings.payment_invoice_lock_timeout_ms`` (``VENDOR_MERGE_BUSY``,
+    decisions §1005): a payment of a duplicate being voided, say. Nothing was
+    written; send it again.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 
@@ -87,6 +94,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.refusals import coded_refusal
+from app.config import settings
 from app.models.adaptive_suggestion import WorkflowSuggestion
 from app.models.contract import Contract
 from app.models.credit_memo import CreditMemo
@@ -113,11 +121,13 @@ from app.services.applied_bank_changes import never_moved_clause, record_applied
 from app.services.erp_link_realm import names_company
 from app.services.sanctions_adjudication import ADJUDICABLE_SCREENING_STATUSES
 from app.services.screened_vendor import record_screened_vendors
+from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait
 
 __all__ = [
     "VENDOR_FK_CHILDREN",
     "VENDOR_MERGE_APPROVED_UNPAID",
     "VENDOR_MERGE_BLOCKED_DUPLICATE",
+    "VENDOR_MERGE_BUSY",
     "VENDOR_MERGE_CANONICAL_NOT_FOUND",
     "VENDOR_MERGE_CROSS_ENTITY",
     "VENDOR_MERGE_DUPLICATE_NOT_FOUND",
@@ -187,6 +197,9 @@ VENDOR_MERGE_APPROVED_UNPAID = "vendor_merge_approved_unpaid"
 VENDOR_MERGE_PENDING_CHANGE_CONFLICT = "vendor_merge_pending_change_conflict"
 #: A duplicate's own sanctions hit is still waiting for a person (decisions §946).
 VENDOR_MERGE_UNRESOLVED_SCREEN = "vendor_merge_unresolved_screen"
+#: Another request held a vendor, or a row the merge has to move, for the whole wait
+#: (decisions §1005). Nothing was written, and trying again is safe.
+VENDOR_MERGE_BUSY = "vendor_merge_busy"
 #: Raised by the endpoint, not here: a request id that is not a UUID at all.
 VENDOR_MERGE_INVALID_ID = "vendor_merge_invalid_id"
 
@@ -500,46 +513,62 @@ async def _pending_change_request_records(
     ]
 
 
-async def merge_vendors(
-    db: AsyncSession,
-    *,
-    canonical_vendor_id: uuid.UUID,
-    duplicate_vendor_ids: list[uuid.UUID],
-    merged_by_user_id: uuid.UUID | None,
-) -> VendorMergeResult:
-    """Fold ``duplicate_vendor_ids`` into ``canonical_vendor_id``.
+class _RowBusy(Exception):
+    """Internal: another transaction holds ``model`` row ``row_id``. Leaves the
+    savepoint, which lets every lock taken in it go."""
 
-    Reassigns every child ``vendor_id`` FK from each duplicate → canonical,
-    moves the duplicates' ERP links (``_plan_erp_links``), then soft-retires
-    each duplicate (``status="inactive"``). Does NOT commit — the
-    caller owns the transaction (so the audit row commits atomically with the
-    reassignment). Row-locks all involved vendors first.
+    def __init__(self, model: type, row_id: uuid.UUID):
+        super().__init__(model.__tablename__)
+        self.model = model
+        self.row_id = row_id
 
-    Idempotent: a re-run after a completed merge moves zero rows and
-    deactivates nothing. ``merged_by_user_id`` is the steward, recorded on each
-    duplicate retired for the first time (``Vendor.merged_by_user_id``).
+
+#: Child tables the merge also writes on the canonical's own rows
+#: (``record_applied_vendors``, ``record_screened_vendors``).
+_WRITTEN_FOR_EVERY_VENDOR = (VendorChangeRequest, SanctionsCheck)
+
+
+async def _claim_rows(
+    db: AsyncSession, duplicates: list[uuid.UUID], all_ids: list[uuid.UUID]
+) -> None:
+    """Lock every row the merge will write, without waiting for one; raise
+    :class:`_RowBusy` for the first that another transaction holds.
+
+    The vendors are held here, and the paths that pay an invoice take a vendor
+    last: the payment void locks the payment, the invoice and the card, asks the
+    processor, and then reads the vendor ``FOR SHARE``. Waiting for its invoice
+    with the vendor held is a deadlock (decisions §1005). The same goes for any
+    other row here whose holder may still need the vendor.
+
+    The vendors are held ``FOR UPDATE``, so no row naming one can be added
+    meanwhile, and once this returns no write of the merge waits for anybody.
     """
-    # De-dupe the requested duplicates, preserving order, and refuse self-merge /
-    # empty set up front (cheap, before any lock).
-    seen: set[uuid.UUID] = set()
-    duplicates: list[uuid.UUID] = []
-    for d in duplicate_vendor_ids:
-        if d == canonical_vendor_id:
-            raise VendorMergeError(
-                VENDOR_MERGE_SELF,
-                "The canonical vendor cannot also be a duplicate (self-merge).",
-                status_code=422,
-            )
-        if d not in seen:
-            seen.add(d)
-            duplicates.append(d)
-    if not duplicates:
-        raise VendorMergeError(
-            VENDOR_MERGE_NO_DUPLICATES,
-            "At least one duplicate vendor is required.",
-            status_code=422,
-        )
+    for model in (*VENDOR_FK_CHILDREN, VendorExtractionPrior):
+        vendor_ids = all_ids if model in _WRITTEN_FOR_EVERY_VENDOR else duplicates
+        ids = select(model.id).where(model.vendor_id.in_(vendor_ids))
+        claimed = set((await db.execute(ids.with_for_update(skip_locked=True))).scalars())
+        missed = set((await db.execute(ids)).scalars()) - claimed
+        if missed:
+            raise _RowBusy(model, min(missed))
 
+
+async def _wait_for_row(db: AsyncSession, busy: _RowBusy, timeout_ms: int) -> None:
+    """Wait until ``busy``'s holder is done, holding nothing, and keep nothing."""
+    savepoint = await db.begin_nested()
+    try:
+        async with bounded_lock_wait(db, timeout_ms):
+            await db.execute(
+                select(busy.model.id).where(busy.model.id == busy.row_id).with_for_update()
+            )
+    finally:
+        await savepoint.rollback()
+
+
+async def _lock_and_check(
+    db: AsyncSession, canonical_vendor_id: uuid.UUID, duplicates: list[uuid.UUID]
+) -> tuple[dict[uuid.UUID, Vendor], _ErpLinkPlan]:
+    """One pass of :func:`_lock_for_merge`: lock the vendors, refuse what must be
+    refused, then claim the rows the merge will write."""
     # Row-lock the canonical + every duplicate together (deterministic id order
     # avoids a lock-ordering deadlock between two concurrent merges). A vendor id
     # that doesn't resolve in this tenant DB is unknown → refuse (the API maps to
@@ -548,7 +577,12 @@ async def merge_vendors(
     locked = (
         (
             await db.execute(
-                select(Vendor).where(Vendor.id.in_(all_ids)).with_for_update().order_by(Vendor.id)
+                select(Vendor)
+                .where(Vendor.id.in_(all_ids))
+                .with_for_update()
+                .order_by(Vendor.id)
+                # An earlier pass may have loaded them (`_lock_for_merge`).
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -644,6 +678,7 @@ async def merge_vendors(
                 .where(VendorErpLink.vendor_id.in_(all_ids))
                 .order_by(VendorErpLink.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -683,20 +718,103 @@ async def merge_vendors(
             params={"change_types": list(contested)},
         )
 
+    await _claim_rows(db, duplicates, all_ids)
+    return by_id, erp_plan
+
+
+async def _lock_for_merge(
+    db: AsyncSession, canonical_vendor_id: uuid.UUID, duplicates: list[uuid.UUID]
+) -> tuple[dict[uuid.UUID, Vendor], _ErpLinkPlan]:
+    """The merge's locks and its refusals: every vendor and every row it will
+    write is held on return.
+
+    Each pass runs in a savepoint. When a row is busy the savepoint is rolled
+    back, which lets the vendors go, and the merge waits for that row holding
+    nothing. Everything is then read and judged again: the invoice of a voided
+    payment comes back approved and unpaid, which refuses the merge.
+
+    Every lock wait is bounded, the vendors' and their ERP links' too: a card
+    mint holds the vendor through its issuer's call, and a sync holds many. Each
+    wait gets what is left of the bound when its pass began, so one slow request
+    costs at most the bound; past it ``VENDOR_MERGE_BUSY``.
+    """
+    bound_ms = settings.payment_invoice_lock_timeout_ms
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + bound_ms / 1000
+    try:
+        while True:
+            # 0 means no bound, as it does for the invoice lock.
+            left_ms = int((deadline - clock()) * 1000) if bound_ms > 0 else 0
+            if bound_ms > 0 and left_ms <= 0:
+                raise LockWaitTimeout
+            try:
+                # A savepoint of its own, rolled back on any error.
+                async with bounded_lock_wait(db, left_ms):
+                    return await _lock_and_check(db, canonical_vendor_id, duplicates)
+            except _RowBusy as exc:
+                busy = exc
+            await _wait_for_row(db, busy, left_ms)
+    except LockWaitTimeout:
+        raise VendorMergeError(
+            VENDOR_MERGE_BUSY,
+            "A record of one of these vendors is being updated by someone else, a "
+            "payment being voided for example. Nothing was merged. Try again in a "
+            "moment.",
+            status_code=409,
+        ) from None
+
+
+async def merge_vendors(
+    db: AsyncSession,
+    *,
+    canonical_vendor_id: uuid.UUID,
+    duplicate_vendor_ids: list[uuid.UUID],
+    merged_by_user_id: uuid.UUID | None,
+) -> VendorMergeResult:
+    """Fold ``duplicate_vendor_ids`` into ``canonical_vendor_id``.
+
+    Reassigns every child ``vendor_id`` FK from each duplicate → canonical,
+    moves the duplicates' ERP links (``_plan_erp_links``), then soft-retires
+    each duplicate (``status="inactive"``). Does NOT commit — the
+    caller owns the transaction (so the audit row commits atomically with the
+    reassignment). Row-locks all involved vendors and every row it will write
+    first (``_lock_for_merge``); the caller must hold no row lock of its own,
+    since this may wait.
+
+    Idempotent: a re-run after a completed merge moves zero rows and
+    deactivates nothing. ``merged_by_user_id`` is the steward, recorded on each
+    duplicate retired for the first time (``Vendor.merged_by_user_id``).
+    """
+    # De-dupe the requested duplicates, preserving order, and refuse self-merge /
+    # empty set up front (cheap, before any lock).
+    seen: set[uuid.UUID] = set()
+    duplicates: list[uuid.UUID] = []
+    for d in duplicate_vendor_ids:
+        if d == canonical_vendor_id:
+            raise VendorMergeError(
+                VENDOR_MERGE_SELF,
+                "The canonical vendor cannot also be a duplicate (self-merge).",
+                status_code=422,
+            )
+        if d not in seen:
+            seen.add(d)
+            duplicates.append(d)
+    if not duplicates:
+        raise VendorMergeError(
+            VENDOR_MERGE_NO_DUPLICATES,
+            "At least one duplicate vendor is required.",
+            status_code=422,
+        )
+
+    by_id, erp_plan = await _lock_for_merge(db, canonical_vendor_id, duplicates)
+    canonical = by_id[canonical_vendor_id]
+    dup_vendors = [by_id[d] for d in duplicates]
+    all_ids = sorted(by_id)
+
     result = VendorMergeResult(
         canonical_vendor_id=canonical_vendor_id,
         duplicate_vendor_ids=list(duplicates),
         erp_links=erp_plan.records,
-    )
-
-    # Every change request on these vendors, locked in id order before any is
-    # written: an erasure of an earlier duplicate locks the same rows in that
-    # order without holding this canonical (decisions §917).
-    await db.execute(
-        select(VendorChangeRequest.id)
-        .where(VendorChangeRequest.vendor_id.in_(all_ids))
-        .order_by(VendorChangeRequest.id)
-        .with_for_update()
     )
 
     # Change requests: which vendor each was raised for, and which an approved
@@ -711,9 +829,9 @@ async def merge_vendors(
 
     # 1. Reassign every plain vendor_id FK child table duplicate → canonical.
     #    Invoices never move while approved and unpaid, even if one was approved
-    #    after the count above (an approval locks the invoice, not its vendor):
-    #    the UPDATE re-reads each row it waits on, leaves such a row behind, and
-    #    the recount refuses the merge. The caller never commits a refusal.
+    #    between that count and the claim (an approval locks the invoice, not its
+    #    vendor): the UPDATE leaves such a row behind, and the recount refuses
+    #    the merge. The caller never commits a refusal.
     for model in VENDOR_FK_CHILDREN:
         stmt = update(model).where(model.vendor_id.in_(duplicates))
         if model is Invoice:

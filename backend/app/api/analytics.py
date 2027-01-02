@@ -29,6 +29,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.database import get_control_db
 from app.models.exception import Exception as APException
 from app.models.expense import Expense, ExpenseReport
@@ -77,6 +78,7 @@ from app.services.currency_conversion import (
     vendor_rollup_from_grouped_rows,
     vendor_spend_grouped_select,
 )
+from app.services.exception_lifecycle import ACTIONABLE_STATUSES
 from app.services.fx_adapters import get_display_fx_adapter
 from app.tenant import (
     apply_entity_scope,
@@ -305,7 +307,7 @@ async def get_cashflow_whatif(
     }
 
 
-@router.get("/cash_position")
+@router.get("/cash_position", responses=refusal_responses({400: "A parameter is not a number."}))
 async def get_cash_position(
     granularity: str = Query("week", pattern="^(day|week|month)$"),
     horizon_days: int = Query(90, ge=7, le=730),
@@ -1451,12 +1453,14 @@ async def _entity_metrics(
         reporting_currency=reporting_currency,
     )
 
-    # Open-exceptions count (entity-scoped). Fails loudly like the figures
+    # Open-exceptions count (entity-scoped): open or escalated, the
+    # dashboard's population. An escalated one is still undecided and still
+    # holds its payment (decisions §1022). Fails loudly like the figures
     # beside it: the soft-fail to 0 it once had told a CFO an entity had no open
     # exceptions when the count had merely not been taken.
     exc_q = await db.execute(
         apply_entity_scope(
-            select(func.count(APException.id)).where(APException.status == "open"),
+            select(func.count(APException.id)).where(APException.status.in_(ACTIONABLE_STATUSES)),
             APException,
             entity_id,
         )
@@ -1696,7 +1700,7 @@ async def drill_dpo(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/export/{report}")
+@router.get("/export/{report}", responses=refusal_responses({404: "Unknown report."}))
 async def export_report(
     report: str,
     period_days: int = Query(90, ge=1, le=730),

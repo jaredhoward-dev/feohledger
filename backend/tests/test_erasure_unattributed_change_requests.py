@@ -4,7 +4,9 @@ A change request staged before migration 0191 records no vendor it was raised
 for, so once a merge moves it onto the canonical nothing says whether it was the
 duplicate's. Erasing the duplicate leaves it, and names it (ids and codes only)
 in the result, the response and the erasure's audit row, for a person to check.
-Real Postgres throughout.
+The request history row keeps the same list (decisions §963), so an admin who
+comes back to the page still sees which requests to check. Real Postgres, but
+for the database-free cases on the helpers that store and read it.
 """
 
 from __future__ import annotations
@@ -16,11 +18,22 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select, update
 
+from app.models.data_subject_request import (
+    REQUEST_ERASURE,
+    SUBJECT_VENDOR_CONTACT,
+    DataSubjectRequest,
+)
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
 from app.models.workflow import AuditLog
 from app.services.privacy_erasure import erase_subject
-from app.services.unattributed_change_requests import merged_into_chain
+from app.services.unattributed_change_requests import (
+    HISTORY_KEY,
+    UnattributedChangeRequest,
+    history_record_counts,
+    merged_into_chain,
+    recorded_on_history,
+)
 from app.services.vendor_merge import merge_vendors
 
 TENANT = "a"
@@ -265,3 +278,102 @@ async def test_the_route_returns_and_audits_the_list_without_values(realdb, mk):
         )
     assert row.details["unattributed_change_requests"] == [expected]
     assert ACCOUNT not in json.dumps(row.details)
+
+
+@pytest.mark.asyncio
+async def test_the_history_keeps_the_list_after_the_page_is_left(realdb, mk):
+    """Decisions §963: the history row names the requests, not only their count."""
+    dup = await _vendor(realdb, mk, "History Corp")
+    canonical = await _vendor(realdb, mk, "History Ltd")
+    moved = await _request(realdb, mk, dup)
+    await _merge(mk, canonical, dup)
+    await _before_0191(mk, moved)
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        r = await client.post(
+            "/api/privacy/erasure",
+            json={"subject_type": "vendor_contact", "identifier": str(dup), "confirm": True},
+        )
+        assert r.status_code == 200, r.text
+        # The response's counts stay counts: the list is its own field.
+        assert HISTORY_KEY not in r.json()["record_counts"]
+        listed = await client.get("/api/privacy/requests")
+    assert listed.status_code == 200, listed.text
+    (row,) = [q for q in listed.json()["requests"] if q["id"] == r.json()["request_id"]]
+    assert row["unattributed_change_requests"] == [
+        {
+            "request_id": str(moved),
+            "vendor_id": str(canonical),
+            "change_type": "bank_details",
+            "status": "pending",
+        }
+    ]
+    assert row["record_counts"]["change_requests_origin_unknown"] == 1
+    assert HISTORY_KEY not in row["record_counts"]
+    assert ACCOUNT not in listed.text
+
+    # Stored on the row itself, ids and codes only.
+    async with mk() as s:
+        stored = await s.get(DataSubjectRequest, uuid.UUID(row["id"]))
+    assert stored.record_counts[HISTORY_KEY][0]["request_id"] == str(moved)
+    assert ACCOUNT not in json.dumps(stored.record_counts)
+
+
+@pytest.mark.asyncio
+async def test_a_history_row_from_before_keeps_its_count_and_no_list(realdb, mk):
+    async with mk() as s:
+        row = DataSubjectRequest(
+            organization_id=realdb.info(TENANT).org_id,
+            request_type=REQUEST_ERASURE,
+            subject_type=SUBJECT_VENDOR_CONTACT,
+            subject_id=uuid.uuid4(),
+            status="completed",
+            completed_at=datetime.now(UTC),
+            record_counts={"vendors": 1, "change_requests_origin_unknown": 2},
+        )
+        s.add(row)
+        await s.commit()
+        row_id = str(row.id)
+    async with realdb.client(key=TENANT, role="admin") as client:
+        listed = await client.get("/api/privacy/requests")
+    assert listed.status_code == 200, listed.text
+    (item,) = [q for q in listed.json()["requests"] if q["id"] == row_id]
+    assert item["unattributed_change_requests"] is None
+    assert item["record_counts"] == {"vendors": 1, "change_requests_origin_unknown": 2}
+
+
+def test_history_record_counts_adds_the_list_only_when_there_is_one():
+    counts = {"vendors": 1}
+    assert history_record_counts(counts, []) is counts
+    req = UnattributedChangeRequest(
+        request_id=uuid.uuid4(), vendor_id=uuid.uuid4(), change_type="tax_id", status="approved"
+    )
+    stored = history_record_counts(counts, [req])
+    assert stored == {"vendors": 1, HISTORY_KEY: [req.as_detail()]}
+    assert counts == {"vendors": 1}  # the response's counts are not changed
+
+
+def test_recorded_on_history_reads_back_only_the_named_fields():
+    assert recorded_on_history(None) == (None, None)
+    assert recorded_on_history({"vendors": 1}) == ({"vendors": 1}, None)
+    request_id = str(uuid.uuid4())
+    counts, listed = recorded_on_history(
+        {
+            "change_requests_origin_unknown": 1,
+            HISTORY_KEY: [
+                {
+                    "request_id": request_id,
+                    "vendor_id": "v",
+                    "change_type": "email",
+                    "status": "pending",
+                    "extra": "dropped",
+                },
+                {"no_id": True},
+                "not a dict",
+            ],
+        }
+    )
+    assert counts == {"change_requests_origin_unknown": 1}
+    assert listed == [
+        {"request_id": request_id, "vendor_id": "v", "change_type": "email", "status": "pending"}
+    ]

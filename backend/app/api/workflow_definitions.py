@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, get_current_user, get_org_id, require_roles
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.models.organization import Organization
 from app.models.user import User
@@ -55,6 +56,7 @@ from app.services.workflow_step_types import (
     step_enabled,
     with_canonical_types,
 )
+from app.services.workflow_unrun_steps import added_unrun_steps, refuse_added_unrun_steps
 from app.services.workflow_versions import snapshot_version
 from app.tenant import (
     apply_entity_scope,
@@ -309,7 +311,12 @@ async def list_workflows(
     )
 
 
-@router.post("", response_model=WorkflowDefinitionResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=WorkflowDefinitionResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({409: "The steps name an approver who is not an active member."}),
+)
 async def create_workflow(
     body: WorkflowDefinitionCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -325,6 +332,7 @@ async def create_workflow(
     # matching what `_to_decimal` (workflow_engine.py) already coerces back.
     steps_config = {"steps": [s.model_dump(mode="json") for s in body.steps]}
     refuse_unenforced_gates(steps_config)
+    refuse_added_unrun_steps(steps_config)
     refuse_unsignable_levels(steps_config)
     # New workflows start inactive — user must explicitly activate
     # Stamp the caller's entity, like every other entity-scoped create. This
@@ -428,6 +436,7 @@ async def list_workflow_templates(
     "/from-template",
     response_model=WorkflowDefinitionResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such template."}),
 )
 async def create_workflow_from_template(
     body: CreateFromTemplateRequest,
@@ -492,7 +501,8 @@ async def import_workflow(
     rejected with a clear 422: an approval step by the schema create and edit
     use (`workflow_approval_invalid`, naming the step, level and field;
     decisions §883), its levels by whether anyone could complete them (§921),
-    and the whole by whether every approval gate it shows is enforced (§944).
+    and the whole by whether every approval gate it shows is enforced (§944) and
+    every step it has is one that runs (§990).
     What passes is stored as it came, unknown keys included.
     Who it names is asked when it is switched on (decisions §873), not here: an
     import often comes from another workspace, for its approvers to be chosen
@@ -505,9 +515,11 @@ async def import_workflow(
     if not isinstance(steps, list) or not steps:
         raise HTTPException(status_code=422, detail="Definition has no steps")
 
-    errors = validate_builder_steps(steps, complete=True)
+    unrun = added_unrun_steps({"steps": steps})
+    errors = validate_builder_steps(steps, complete=True) + [p["message"] for p in unrun]
     if errors:
-        doubtful = next(iter([*gate_problems(steps), *signability_problems(steps)]), None)
+        found = [*gate_problems(steps), *signability_problems(steps), *unrun]
+        doubtful = next(iter(found), None)
         refusal = step_refusal(steps, complete=True) or doubtful or {"message": "Invalid workflow"}
         raise HTTPException(status_code=422, detail={**refusal, "errors": errors})
 
@@ -539,7 +551,11 @@ async def import_workflow(
     return await _shown(defn)
 
 
-@router.get("/{workflow_id}", response_model=WorkflowDefinitionResponse)
+@router.get(
+    "/{workflow_id}",
+    response_model=WorkflowDefinitionResponse,
+    responses=refusal_responses({404: "No such workflow."}),
+)
 async def get_workflow(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -567,7 +583,17 @@ async def get_workflow(
     return await _shown(defn)
 
 
-@router.patch("/{workflow_id}", response_model=WorkflowDefinitionResponse)
+@router.patch(
+    "/{workflow_id}",
+    response_model=WorkflowDefinitionResponse,
+    responses=refusal_responses(
+        {
+            404: "No such workflow.",
+            409: "The steps name an approver who is not an active member, the stored steps "
+            "cannot be put in force, or this is the last active workflow.",
+        }
+    ),
+)
 async def update_workflow(
     workflow_id: uuid.UUID,
     body: WorkflowDefinitionUpdate,
@@ -602,6 +628,7 @@ async def update_workflow(
     stored = await _steps_put_in_force(db, workflow_id, org_id) if body.is_active else ()
     async with naming_approvers(org_id, new_steps_config, *stored) as approvers:
         defn = await _get_workflow_or_404(db, workflow_id, org_id, for_update=True)
+        refuse_added_unrun_steps(new_steps_config, defn.steps_config)
         if body.is_active and not defn.is_active:
             refuse_stored_step_problems(new_steps_config or defn.steps_config)
             refuse_unsignable_levels(
@@ -747,7 +774,11 @@ async def _apply_update(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{workflow_id}/versions", response_model=WorkflowVersionListResponse)
+@router.get(
+    "/{workflow_id}/versions",
+    response_model=WorkflowVersionListResponse,
+    responses=refusal_responses({404: "No such workflow."}),
+)
 async def list_versions(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -777,6 +808,7 @@ async def list_versions(
     "/{workflow_id}/versions",
     response_model=WorkflowVersionSchema,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such workflow."}),
 )
 async def create_version(
     workflow_id: uuid.UUID,
@@ -812,7 +844,17 @@ async def create_version(
     return WorkflowVersionSchema.from_db(version)
 
 
-@router.post("/{workflow_id}/restore/{version_id}", response_model=WorkflowDefinitionResponse)
+@router.post(
+    "/{workflow_id}/restore/{version_id}",
+    response_model=WorkflowDefinitionResponse,
+    responses=refusal_responses(
+        {
+            404: "No such workflow or version.",
+            409: "The version's steps cannot be put back: a step is not valid, or names an "
+            "approver who is not an active member.",
+        }
+    ),
+)
 async def restore_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
@@ -883,7 +925,11 @@ async def restore_version(
     return await _shown(defn)
 
 
-@router.get("/{workflow_id}/versions/diff", response_model=WorkflowDiff)
+@router.get(
+    "/{workflow_id}/versions/diff",
+    response_model=WorkflowDiff,
+    responses=refusal_responses({404: "No such workflow or version."}),
+)
 async def diff_versions(
     workflow_id: uuid.UUID,
     from_: str = Query(..., alias="from"),
@@ -941,7 +987,11 @@ async def diff_versions(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{workflow_id}/simulate", response_model=SimulationResult)
+@router.post(
+    "/{workflow_id}/simulate",
+    response_model=SimulationResult,
+    responses=refusal_responses({404: "No such workflow or invoice."}),
+)
 async def simulate_workflow(
     workflow_id: uuid.UUID,
     body: SimulateRequest,
@@ -949,8 +999,13 @@ async def simulate_workflow(
     user: User = Depends(get_current_user),
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
-    """Dry-run the workflow against a sample or real invoice (no side effects)."""
+    """Dry-run the workflow against a sample or real invoice (no side effects).
+
+    Says what the engine would do and nothing it would not (decisions §990). A
+    sample in another currency has no locked rate, so the auto-approve limit is
+    not applied to it, and `warnings` says so."""
     await ensure_in_entity_scope(
         db,
         WorkflowDefinition,
@@ -960,7 +1015,7 @@ async def simulate_workflow(
         include_shared=True,
     )
     from app.models.invoice import Invoice
-    from app.services.workflow_builder import build_invoice_context
+    from app.services.approval_chain import reporting_gate_amount
     from app.services.workflow_simulation import simulate
 
     defn = await _get_workflow_or_404(db, workflow_id, org_id)
@@ -975,13 +1030,13 @@ async def simulate_workflow(
         ).scalar_one_or_none()
         if not invoice:
             raise HTTPException(status_code=404, detail="Invoice not found")
-        ctx = build_invoice_context(invoice)
     elif body.invoice is not None:
-        ctx = build_invoice_context(body.invoice.model_dump())
+        invoice = body.invoice
     else:
         raise HTTPException(status_code=422, detail="Provide invoice or invoice_id")
 
-    result = await simulate(defn.steps_config, ctx)
+    amount = reporting_gate_amount(invoice, org_settings=org.settings)
+    result = simulate(defn.steps_config, amount)
     return SimulationResult(**result)
 
 
@@ -990,7 +1045,11 @@ async def simulate_workflow(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{workflow_id}/export", response_model=WorkflowExport)
+@router.get(
+    "/{workflow_id}/export",
+    response_model=WorkflowExport,
+    responses=refusal_responses({404: "No such workflow."}),
+)
 async def export_workflow(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1060,7 +1119,16 @@ async def _audit_workflow_deleted(
     )
 
 
-@router.delete("/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{workflow_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such workflow.",
+            409: "The workflow is the default, active, or in use by invoices.",
+        }
+    ),
+)
 async def delete_workflow(
     workflow_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

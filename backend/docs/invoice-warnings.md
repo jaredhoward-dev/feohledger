@@ -112,15 +112,24 @@ off by default) and the reporting amount, which needs an exchange rate when a
 foreign-currency invoice is not locked at one yet. A caller holding a row lock
 asks for both first and passes the answers in, as
 `refresh_warnings(ahead=OutsideAnswers(…))` (`services/outside_answers.py`,
-`docs/decisions.md` §886, §934). `refresh_warnings` then calls nothing outside:
+`docs/decisions.md` §886, §934, §975–§977, §994). `refresh_warnings` then calls nothing outside:
 it uses an answer, or raises `OutsideAnswerOutdated` when one is missing or was
 given about other facts.
 
 | Door | How it asks |
 |---|---|
 | `PATCH /api/invoices/{id}`, `PUT /api/invoices/{id}/line-items` | `with_outside_answers` runs the edit. After every refusal and before anything is audited, the edit calls `settle` on the invoice as it will be saved. Nothing to ask: the save goes on. Otherwise the attempt is rolled back, the questions are asked with nothing open, and the edit runs again from the top. |
+| `POST /api/invoices`, `POST /api/invoices/{id}/link-contract`, `/unlink-contract` | The same (decisions §975). A create has no row to lock: the attempt that needed an answer is rolled back, invoice and vendor link included, and the create runs again. The two contract doors now lock the invoice row for the save, and ask only when the link changes. |
+| `POST /api/invoices/{id}/complete`, `/resubmit`, `/recall-approval` | The same, around the whole door (§977). `settle` is after the door's own gates (status, entry window, required fields, a live payment or card, the recall's refusals) and before the transition's audit row. A rerun that its gates let through, but in another status or review round than its first attempt, is a 409 `invoice_stale_edit`. A recall leaves its block to ask, which also releases the approver accounts it holds. On `/complete` the amount floor, the PO-match hold and the ERP gates (`exception_blocks_erp_export`, which reads the refresh, and the others asked with it) run after it, in the attempt that had its answers. Steps an admin replaced are put back before the gates, which read them, and audited after the refresh, so an attempt that is refused or stops to ask leaves no row (§1008). |
+| `POST /api/invoices/{id}/approve` with corrections | The same, around the whole door (§994). `settle` is inside `review.approve_invoice`, once the corrections are applied and their own refusals made, and before the correction is learned from or audited. The money gates come after it, because they read the rate. A rerun that finds the invoice changed is a 409 `invoice_stale_approval`, even when the client sent no `expected_updated_at`. Steps put back before `settle` are audited after the last gate, just before the signature (§1008). An approval without corrections, from any door, re-runs no check and asks nothing. |
+| Supplier portal: `POST /api/portal/invoices`, `/{id}/resubmit`, `/purchase-orders/{id}/flip` | The same, on the branch that runs the checks itself, with the extraction step off or a bill once approved (§976). `settle` is after the file's own 400 and before the file is stored, so an attempt that stops to ask leaves no object behind. |
+| `POST /api/invoices/upload` with no extraction step | Passes `NOTHING_ASKED`: a blank row has no vendor link and no currency, so there is nothing to ask. |
 | Recurring generation (sweep, `generate-now`, back-filling `resume`) | `recurring_invoices.ask_ahead` works the bill out from the template before locking it (`recurring-invoices.md`). |
-| Every other caller | Passes no `ahead`, so both are asked inline, inside its own transaction (`docs/followups.md`). |
+| `POST /api/invoices/bulk/status` | Locks and judges the whole selection, rolls back, asks for every row with nothing held (`bulk_outside_answers.BatchAnswers`: one read per currency pair, five calls at a time, 60 seconds and three rounds per request), then judges again and moves. A row with no answer is skipped as `invoice_checks_unsettled`; the rest are saved (`docs/decisions.md` §980). |
+| `POST /api/invoices/import-csv` | Writes the file's rows unsaved, `settle`s every live one, and rolls the file back to ask, with the same `BatchAnswers` limits. The file is then judged again from the top. A row with no answer is left out as the row error `invoice_checks_unsettled`; the rest import (`csv-import.md` § Outside answers are asked for with nothing open, `docs/decisions.md` §995). |
+| AI extraction (`run_extraction`, and `_pause_ai_reading` when AI reading is paused) | Applies the read, then `settle`. A missing answer is asked for with nothing open and the same in-memory read is applied again; the document is never read twice. There is nobody to refuse: after three asks the read lands for review, never auto-approved, with an `anomaly_check_unfinished` finding on a hold of its own, which clearing another flag does not clear (`ai-extraction.md` § What a read asks for after the document). |
+| The exception agents that approve | `missing_po` and `multi_po_split` link the purchase order(s) and call `settle`; `amount_mismatch` and `gl_coding` pass `ahead` to `review.approve_invoice`, which calls it (§994). When an answer is missing, the coordinator rolls the whole run back, asks with nothing held, and judges the exception again from the top. After three asks it escalates to a person instead of answering 503 (`exception-agents.md`, `docs/decisions.md` §982). |
+| A PO re-match: goods receipt recorded or cancelled, inspection typed or synced, ERP purchase-order sync (`refresh_invoices_citing_pos`) | Asks nothing: what these write is in neither question. `refresh_warnings(keep_outside_answers=True)` keeps the invoice's anomaly finding, its hold and its locked rate, and recomputes the rest. An invoice never asked about, or with no rate, waits for its own next save (decisions §983). |
 
 What an answer is about:
 
@@ -132,7 +141,8 @@ What an answer is about:
 
 A save asks `OUTSIDE_ASK_ATTEMPTS` (3) times in all, then answers a coded 503
 `invoice_checks_unsettled` with nothing saved. It is never saved with the check
-skipped. A model error or timeout is unchanged: no finding.
+skipped. The extraction worker, which cannot refuse, saves with a finding that
+says so (§981). A model error or timeout is unchanged: no finding.
 
 A new door that locks an invoice uses `with_outside_answers`. Its edit must
 re-read everything it uses, and must send nothing before `settle`.
@@ -652,6 +662,7 @@ themselves, rather than through `_ensure_exception`, pass a finding's
 | `api/payments._open_compliance_hold_exception` | `payment_compliance_hold` | the `compliance_hold_findings` frame over the hold's reasons, below |
 | `services/payment_reconciler.flag_payment_for_reconciliation` (the reconciler's age-out, and `api/payments`' two in-doubt dispatch paths) | `payment_reconciliation` | `payment_aged_out`, `payment_dispatch_in_doubt`, `payment_dispatch_interrupted_failed`, `payment_dispatch_interrupted_cancelled` |
 | `api/payments.flag_in_flight_void` / `_record_completed_after_terminal` (through `erp_status_sync.open_erp_reconciliation_exception`, deduped by kind + payment) | `payment_reconciliation` | `payment_voided_in_flight`, `payment_completed_after_void`, `payment_completed_after_failure` — `paymentId` |
+| `services/approval_chain_conflict.surface_segregation_conflict` (one row per sentence, deduped per kind and by the conflict set) | `approval_chain_conflict` | `approval_chain_conflict` (segregation strands a level, decisions §606), `approval_chain_cfo_shortfall` (a named level short of a CFO, §922), `approval_chain_open_level_no_cfo` and `approval_chain_open_level_cfos_refused` (a level naming nobody that no CFO, or too few, can sign, §971), `approval_chain_open_level_too_few_cfos` (such a level needing more signatures than the workspace has CFOs, §997) — `levels`, a `list`; chosen by `sentence_of`, by what would mend it |
 | `services/settled_void_hold.flag_settled_void` (deduped by kind + payment; stamped with the voider) | `payment_reconciliation` | `payment_voided_after_settlement` — `paymentId` |
 | `services/payment_settlement_record.open_settlement_mismatch_exception` | `fraud_flag` | `settlement_currency_mismatch`, `settlement_amount_over`, `settlement_amount_under` (`payment_settlement.discrepancy_finding`) |
 

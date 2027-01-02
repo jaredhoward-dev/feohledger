@@ -502,11 +502,63 @@ person types anything:
 
 **What ends with the change:** every other session in every workspace, password
 links, the emailed sign-in code, the links of invitations the person has not
-accepted (the inviting admin sends a new one), a pending signup under the old
-address, and approve / reject links mailed before it (`users.email_changed_at`
-against the link's `iat`). The session that confirmed stays. A store that
+accepted (the inviting admin sends a new one; a re-send of the old one is
+refused with `409 invitation_needs_replacing`, which does not say why, §986), a
+pending signup under the old address, and approve / reject links mailed before
+it (`users.email_changed_at` against the link's `iat`). The session that confirmed stays. A store that
 cannot be reached to end the links answers `503 email_change_unavailable` with
 nothing changed.
+
+**Every change of the address is stamped, whoever makes it** (decisions §973).
+`users.email` is assigned by one function,
+`services/account_address.set_account_email`, which sets
+`users.email_changed_at` when the stored (trimmed, lower-cased) address
+actually differs, and nothing when the same address is resent in any case. The
+person's own confirmation, an administrator's rename of another member
+(`PATCH /api/admin/users/{id}`) and a directory's rename (SCIM `PUT` /
+`PATCH`) all go through it, so approve / reject links mailed to the old address
+are refused after any of them. `tests/
+test_account_address_writer.py` reads the source and fails on any other
+assignment to an `email` attribute under `app/` that is not declared there
+with its reason (the erasure's redaction is the one declared `User` writer),
+and on any statement or setter that writes the column.
+
+**An administrator's or a directory's rename ends the old mailbox's links too**
+(decisions §1004): set-password and reset links, the emailed sign-in code, and
+a change of address the person had asked for. They end before the commit
+(`services/email_change.end_old_address`), so a store that cannot be reached
+changes nothing: `503 member_email_change_unavailable` on the Users page, a
+SCIM `503` the directory retries. They are ended once more after the commit,
+for a link minted in between; a failure there is logged and marked on the
+`user.updated` row (`late_links_ended: false`), because the change is made. The
+same address resent ends nothing. Someone who had not joined yet then shows as
+*Invitation expired*, and needs a new link sent to the new address: a rename sends
+none. The member's sessions stay signed in, unlike after their own change, and
+invitations from other workspaces to the old address stay unusable while the
+account has another (§986).
+
+**A directory's write that also deactivates the member is not held back by
+that.** SCIM `PUT` / `PATCH` with a new `userName` and `active: false`, or a new
+`userName` for a member already inactive, commits everything but the address
+and still answers `503`, so the directory sends it again; the `user.updated`
+row says `address_change_held: true`. The retry changes the address and ends
+the links. Until it does, the mailbox counts as disowned:
+`users.email_changed_at` is stamped, so approve / reject links sent there stay
+refused, and password links open nothing for an account with no membership in
+force. Whatever puts the membership back (SCIM, the Users page, an accepted
+invitation) ends those links first and answers `503` when it cannot
+(`member_reactivation_unavailable` on the Users page). The account still has
+the old address then: a new reset link would go there until the directory
+sends the change again or an administrator makes it.
+
+**An administrator's own address is changed here, not on the Users page.**
+`PATCH /api/admin/users/{id}` naming the caller's own account with a different
+address answers `409 own_email_change_elsewhere`, the workspace owner included,
+before the address is looked up. That route asks the new mailbox nothing; this
+one takes the step-up and the confirmation. The Users page shows the caller's
+own address read-only with a link to the profile. The step-up operation
+`workspace_owner_account`, which the owner's own change on that page used, is
+gone.
 
 **The trail:** `auth.account.email_change_requested` and `_cancelled` in the
 workspace where it was asked, without the address; `auth.account.email_changed`
@@ -2788,7 +2840,8 @@ level, `params.level`, needs this approver, who may sign it only once; decisions
 approval step holds a value no approval can be decided on, with
 `params.way_out` when it is in the invoice's own frozen steps: `replace_steps`
 while an admin can replace them, whoever does joining the segregation set
-(§945), else `reenter`; the recall answers it too; decisions §885), and
+(§945), else `reenter`; the recall answers it too, unless an admin could replace
+them once the invoice is back in review, §1006; decisions §885), and
 the money gates in
 `services/review._enforce_approval_thresholds` — `approval_cfo_required`,
 `approval_max_amount_exceeded` and `approval_max_amount_misconfigured`, whose
@@ -4193,7 +4246,7 @@ behavioural suites cover (`test_slack_approvals`, `test_webhook_security`,
 | `POST /payments/webhook/{tenant_slug}/{provider}`, `POST /billing/webhook/{provider}` | The adapter's `parse_webhook` verifies the processor HMAC, then event-id dedupe. |
 | `POST /email-intake/inbound/{provider}` | Process-level HMAC over `"<t>." + raw body` with a 300 s replay window (`t=<unix>,v2=<hex>`, decisions §832) plus the opaque per-tenant token in the recipient address. |
 | `POST /peppol/inbound/{organization_id}` | Access Point HMAC; dedupe is the DB `uq_peppol_message_id` index. |
-| `POST /catalogs/punchout/return/{tenant_slug}` | Supplier shared-secret HMAC over the cart body, BuyerCookie-correlated to a pending session. |
+| `POST /catalogs/punchout/return/{tenant_slug}` | Supplier shared-secret HMAC over the cart body, BuyerCookie-correlated to a pending session. A return that fails it writes nothing, except a result code and a time on an administrator's own test session, recognised by a MAC in its cookie (decisions §991). |
 | `GET /invoices/email-action/{token}`, `POST .../confirm` | The signed single-action token in the URL IS the credential (re-verified on the acting request, never trusted from the confirm page). |
 | `POST /approvals/slack/interactivity`, `POST /approvals/teams/interactivity` | The provider request signature **and** the signed single-use action token in the button / card action. |
 | `GET /portal/cards/{token}` | Single-use card-reveal token; `consume_reveal_token` claims it atomically before the PAN is fetched. |

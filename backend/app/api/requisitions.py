@@ -33,6 +33,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import refuse_places_beyond, role_not_permitted
 from app.models.contract import Contract
@@ -70,6 +71,7 @@ from app.services.procurement_controls import (
 )
 from app.services.requisition_service import (
     build_line_items,
+    claim_po_number,
     convert_requisition_to_po,
     line_items_differ,
     recompute_total,
@@ -440,7 +442,12 @@ async def requisition_summary(
     )
 
 
-@router.post("", response_model=RequisitionResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=RequisitionResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({400: "A malformed id.", 404: "A linked record does not exist."}),
+)
 async def create_requisition(
     body: RequisitionCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -504,7 +511,11 @@ async def create_requisition(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{req_id}", response_model=RequisitionResponse)
+@router.get(
+    "/{req_id}",
+    response_model=RequisitionResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def get_requisition(
     req_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -531,7 +542,13 @@ def _refuse_places_beyond_requisition_currency(req, body, currency: str | None) 
     )
 
 
-@router.patch("/{req_id}", response_model=RequisitionResponse)
+@router.patch(
+    "/{req_id}",
+    response_model=RequisitionResponse,
+    responses=refusal_responses(
+        {400: "A malformed id.", 404: "No such requisition, or a linked record does not exist."}
+    ),
+)
 async def update_requisition(
     req_id: uuid.UUID,
     body: RequisitionUpdate,
@@ -643,7 +660,13 @@ async def update_requisition(
     return await _respond(db, fresh, user)
 
 
-@router.delete("/{req_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{req_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such requisition.", 409: "The requisition's status does not allow deleting it."}
+    ),
+)
 async def delete_requisition(
     req_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -697,7 +720,11 @@ async def delete_requisition(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{req_id}/submit", response_model=RequisitionResponse)
+@router.post(
+    "/{req_id}/submit",
+    response_model=RequisitionResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def submit_requisition(
     req_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -715,7 +742,11 @@ async def submit_requisition(
     return await _respond(db, await _get_or_404(db, req.id, entity_id), user)
 
 
-@router.post("/{req_id}/approve", response_model=RequisitionResponse)
+@router.post(
+    "/{req_id}/approve",
+    response_model=RequisitionResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def approve_requisition(
     req_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -744,7 +775,11 @@ async def approve_requisition(
     return await _respond(db, await _get_or_404(db, req.id, entity_id), user)
 
 
-@router.post("/{req_id}/reject", response_model=RequisitionResponse)
+@router.post(
+    "/{req_id}/reject",
+    response_model=RequisitionResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def reject_requisition(
     req_id: uuid.UUID,
     body: RequisitionDecision | None = None,
@@ -770,7 +805,11 @@ async def reject_requisition(
     return await _respond(db, await _get_or_404(db, req.id, entity_id), user)
 
 
-@router.post("/{req_id}/cancel", response_model=RequisitionResponse)
+@router.post(
+    "/{req_id}/cancel",
+    response_model=RequisitionResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def cancel_requisition(
     req_id: uuid.UUID,
     body: RequisitionDecision | None = None,
@@ -796,7 +835,11 @@ async def cancel_requisition(
     return await _respond(db, await _get_or_404(db, req.id, entity_id), user)
 
 
-@router.post("/{req_id}/reopen", response_model=RequisitionResponse)
+@router.post(
+    "/{req_id}/reopen",
+    response_model=RequisitionResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def reopen_requisition(
     req_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -834,7 +877,11 @@ async def reopen_requisition(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{req_id}/convert-to-po", response_model=ConvertToPoResponse)
+@router.post(
+    "/{req_id}/convert-to-po",
+    response_model=ConvertToPoResponse,
+    responses=refusal_responses({404: "No such requisition."}),
+)
 async def convert_to_po(
     req_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -874,9 +921,9 @@ async def convert_to_po(
     # referenced PO) is refused here, never rebuilt.
     _raise_if(requisition_convert_refusal(req, po_exists=False))
 
-    # Derive the PO number from the requisition number so the link is traceable
-    # and a retry that somehow reached here would build the same number.
-    po_number = f"PO-{req.requisition_number}"
+    # Built from the requisition number so the link is traceable, and free: the
+    # number is how an invoice finds its PO (`claim_po_number`).
+    po_number = await claim_po_number(db, org_id, req.requisition_number)
     po = convert_requisition_to_po(req, org_id=org_id, po_number=po_number)
     db.add(po)
     await db.flush()

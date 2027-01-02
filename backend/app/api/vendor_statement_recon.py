@@ -463,7 +463,12 @@ async def _detail_response(
 # --------------------------------------------------------------------------- #
 
 
-@router.post("", response_model=ReconciliationResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ReconciliationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def create_reconciliation(
     body: ReconciliationCreate,
     db: AsyncSession = Depends(get_tenant_db),
@@ -780,8 +785,9 @@ async def close_readiness(
     in_force = resolve_materiality(org.settings, materiality)
     threshold, threshold_currency = in_force.amount, in_force.currency
 
-    # Every OPEN run in scope, newest first — we keep only the most recent per
-    # vendor (a vendor's prior runs are superseded by their latest statement).
+    # Every OPEN run in scope, latest statement first (then the latest run of
+    # that statement date): a later statement supersedes an earlier one, however
+    # late the earlier one was loaded.
     runs = list(
         (
             await db.execute(
@@ -791,20 +797,31 @@ async def close_readiness(
                     ),
                     VendorStatementReconciliation,
                     entity_id,
-                ).order_by(VendorStatementReconciliation.created_at.desc())
+                ).order_by(
+                    VendorStatementReconciliation.statement_date.desc(),
+                    VendorStatementReconciliation.created_at.desc(),
+                    VendorStatementReconciliation.id.desc(),
+                )
             )
         )
         .scalars()
         .all()
     )
 
-    # Keep only the most recent run per vendor (runs are already newest-first).
-    seen: set[uuid.UUID | None] = set()
+    # A statement speaks only for the books it was matched against: one vendor,
+    # one currency, one entity. So it supersedes only an earlier run of the
+    # same three; keyed on the vendor alone, a clean EUR statement hid the same
+    # supplier's open USD balance, and in the consolidated view one
+    # subsidiary's hid another's (decisions §1018). A run whose vendor row is
+    # gone can't be told from another such run, so none supersedes any other.
+    seen: set[tuple[uuid.UUID, str, uuid.UUID | None]] = set()
     latest_runs: list[VendorStatementReconciliation] = []
     for run in runs:
-        if run.vendor_id in seen:
-            continue
-        seen.add(run.vendor_id)
+        if run.vendor_id is not None:
+            key = (run.vendor_id, run.currency, run.entity_id)
+            if key in seen:
+                continue
+            seen.add(key)
         latest_runs.append(run)
 
     # Fetch every unresolved line for those runs in ONE query, then group in
@@ -925,7 +942,11 @@ async def close_readiness(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/{recon_id}", response_model=ReconciliationResponse)
+@router.get(
+    "/{recon_id}",
+    response_model=ReconciliationResponse,
+    responses=refusal_responses({404: "No such reconciliation."}),
+)
 async def get_reconciliation(
     recon_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1047,7 +1068,11 @@ async def resolve_line(
     return await _detail_response(db, run)
 
 
-@router.delete("/{recon_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{recon_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such reconciliation."}),
+)
 async def delete_reconciliation(
     recon_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

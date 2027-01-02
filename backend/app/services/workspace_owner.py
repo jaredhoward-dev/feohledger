@@ -103,8 +103,8 @@ HANDOVER_PENDING_MESSAGE = (
     "This workspace is waiting for its named owner to accept. Ownership moves to them when they do."
 )
 INVITATION_PROTECTED_MESSAGE = (
-    "This invitation makes the person the workspace's owner, so it cannot be withdrawn "
-    "or moved to another address. Send it again instead."
+    "This invitation makes the person the workspace's owner, so it cannot be withdrawn, "
+    "deactivated, moved to another address or given other roles. Send it again instead."
 )
 RECOVERY_INVALID_MESSAGE = (
     "This recovery link is no longer valid. Request a new one from the notice in the app."
@@ -508,19 +508,23 @@ def end_handover(org: Organization) -> None:
 
 async def handover_invitation_pending(db: AsyncSession, invitation) -> bool:
     """Whether ``invitation`` is the live owner invitation of a handover its
-    workspace still waits for: it is never withdrawn or moved to another
-    address (``409 workspace_owner_invitation_protected``), only re-sent, so
-    the handover cannot be lost."""
+    workspace still waits for: it is never withdrawn, moved to another
+    address, deactivated or given other roles (``409
+    workspace_owner_invitation_protected``, decisions §1003), only re-sent,
+    so the handover cannot be lost."""
     if not getattr(invitation, "makes_owner", False):
         return False
-    email = (
-        await db.execute(
-            select(Organization.owner_handover_email).where(
-                Organization.id == invitation.organization_id
-            )
-        )
+    return await handover_waits_for(db, invitation.organization_id, invitation.email)
+
+
+async def handover_waits_for(db: AsyncSession, org_id: uuid.UUID, email: str) -> bool:
+    """:func:`handover_pending_for`, read from the database now: a new
+    invitation for this address would replace the owner's and carry
+    ``makes_owner`` with it (``membership_invitations.issue``)."""
+    waiting = (
+        await db.execute(select(Organization.owner_handover_email).where(Organization.id == org_id))
     ).scalar_one_or_none()
-    return bool(email) and normalize_email(email) == normalize_email(invitation.email)
+    return bool(waiting) and normalize_email(waiting) == normalize_email(email)
 
 
 def invitation_protected_detail() -> dict:

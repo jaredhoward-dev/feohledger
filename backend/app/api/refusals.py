@@ -604,6 +604,12 @@ PUNCHOUT_SECRET_HOST_UNBOUND = "punchout_secret_host_unbound"
 PUNCHOUT_SECRET_HOST_MISMATCH = "punchout_secret_host_mismatch"
 PUNCHOUT_START_MESSAGES: dict[str, str] = {
     "catalog_not_punchout": "This catalog is not a punch-out catalog.",
+    # Inactive is what a catalog that can't be deleted is offered, so it has to
+    # stop new shopping (decisions §999).
+    "catalog_inactive": (
+        "This catalog is inactive, so a new punch-out can't be started from it. An administrator "
+        "or AP manager can make it active again."
+    ),
     "no_punchout_url": "This punch-out catalog has no usable supplier URL.",
     "punchout_not_configured": (
         "Punch-out is not set up for this workspace: the supplier's shared secret is missing."
@@ -665,6 +671,93 @@ def punchout_cart_refusal_detail(code: str) -> dict:
     # changed while the buyer shopped); it keeps the start refusal's sentence.
     message = PUNCHOUT_CART_MESSAGES.get(code) or PUNCHOUT_START_MESSAGES.get(code)
     return coded_refusal(code, message or "The supplier's cart was not accepted.")
+
+
+#: Why the return an administrator's test session got was not accepted (`GET
+#: /api/catalogs/{id}/punchout/test`, `problem`, decisions §991). A return that
+#: was signed but whose cart could not be used reads its PUNCHOUT_CART_MESSAGES
+#: sentence instead. Never names a value the sender sent.
+PUNCHOUT_TEST_NOT_SIGNED = "punchout_test_not_signed"
+PUNCHOUT_TEST_WRONG_SIGNATURE = "punchout_test_wrong_signature"
+PUNCHOUT_TEST_TOO_LARGE = "punchout_test_too_large"
+PUNCHOUT_TEST_COOKIE_MISMATCH = "punchout_test_cookie_mismatch"
+PUNCHOUT_TEST_SECRET_NOT_SET = "punchout_test_secret_not_set"
+PUNCHOUT_TEST_MESSAGES: dict[str, str] = {
+    PUNCHOUT_TEST_NOT_SIGNED: (
+        "The return had no signature. Ask the supplier to sign the carts they send, with the "
+        "signing secret agreed with them."
+    ),
+    PUNCHOUT_TEST_WRONG_SIGNATURE: (
+        "The return's signature is wrong. Ask the supplier to check that they use the signing "
+        "secret agreed with them, and that they sign exactly the content they send."
+    ),
+    PUNCHOUT_TEST_TOO_LARGE: (
+        "The return was too large to be read, so its signature was not checked. Send a smaller "
+        "cart, or ask the supplier what they send."
+    ),
+    PUNCHOUT_TEST_COOKIE_MISMATCH: (
+        "The cart names a different session from the one it was sent for. Ask the supplier to "
+        "send back the BuyerCookie of the session the cart belongs to."
+    ),
+    PUNCHOUT_TEST_SECRET_NOT_SET: (
+        "FeohLedger has no signing secret set, so no return's signature can be checked. "
+        "Contact support."
+    ),
+}
+
+
+def punchout_test_problem_detail(code: str) -> dict:
+    message = PUNCHOUT_TEST_MESSAGES.get(code)
+    return coded_refusal(code, message) if message else punchout_cart_refusal_detail(code)
+
+
+#: A discard asked of a punch-out session that is already closed another way:
+#: converted into a requisition, or expired (`POST
+#: /api/catalogs/punchout/sessions/{id}/discard`, 409, decisions §970). One code
+#: for both: either way there is nothing left to discard.
+PUNCHOUT_SESSION_NOT_OPEN = "punchout_session_not_open"
+
+
+def punchout_session_not_open_detail() -> dict:
+    return coded_refusal(
+        PUNCHOUT_SESSION_NOT_OPEN,
+        "This punch-out session is already closed, so there is nothing to discard. "
+        "Refresh the list.",
+    )
+
+
+#: Why a catalog, or one of its items, can't be deleted (`DELETE
+#: /api/catalogs/{id}` and `/api/catalogs/items/{id}`, 409, decisions §999):
+#: another record was made from it and still names it. For a catalog the way
+#: forward is Inactive.
+CATALOG_HAS_PUNCHOUT_SESSIONS = "catalog_has_punchout_sessions"
+CATALOG_ITEMS_IN_USE = "catalog_items_in_use"
+CATALOG_ITEM_IN_USE = "catalog_item_in_use"
+
+
+def catalog_has_punchout_sessions_detail() -> dict:
+    return coded_refusal(
+        CATALOG_HAS_PUNCHOUT_SESSIONS,
+        "This catalog can't be deleted because punch-out sessions were started from it, and they "
+        "are kept as a record. To stop new ones, open the catalog and make it inactive instead.",
+    )
+
+
+def catalog_items_in_use_detail() -> dict:
+    return coded_refusal(
+        CATALOG_ITEMS_IN_USE,
+        "This catalog can't be deleted because a requisition, purchase order or goods receipt "
+        "refers to one of its items. To stop suggesting it to buyers, open the catalog and make "
+        "it inactive instead.",
+    )
+
+
+def catalog_item_in_use_detail() -> dict:
+    return coded_refusal(
+        CATALOG_ITEM_IN_USE,
+        "This item can't be removed because a requisition, purchase order or goods receipt "
+        "refers to it.",
+    )
 
 
 #: The workspace holds something a self-service closure must not destroy. A

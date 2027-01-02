@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import create_access_token_with_jti
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import (
     SSO_ACCOUNT_INACTIVE_DETAIL,
     SSO_EMAIL_DOMAIN_BLOCKED_DETAIL,
@@ -162,7 +163,11 @@ def _resolve_sso_or_none(org_settings: dict | None) -> ResolvedSSOConfig | None:
         return None
 
 
-@router.get("/config", response_model=SSOConfigPublic)
+@router.get(
+    "/config",
+    response_model=SSOConfigPublic,
+    responses=refusal_responses({404: "Unknown workspace."}),
+)
 async def sso_config(
     slug: str | None = None,
     host: str | None = Header(default=None),
@@ -186,7 +191,12 @@ async def sso_config(
     return SSOConfigPublic(enabled=True, provider=config.provider, sso_only=is_sso_only(scoped))
 
 
-@router.get("/authorize")
+@router.get(
+    "/authorize",
+    responses=refusal_responses(
+        {400: "SSO is not configured, or not correctly.", 404: "Unknown workspace."}
+    ),
+)
 async def sso_authorize(
     slug: str | None = None,
     host: str | None = Header(default=None),
@@ -283,7 +293,16 @@ async def sso_authorize(
     return response
 
 
-@router.post("/callback", response_model=SSOCallbackResponse)
+@router.post(
+    "/callback",
+    response_model=SSOCallbackResponse,
+    responses=refusal_responses(
+        {
+            400: "The sign-in expired, was refused, or SSO is not configured.",
+            404: "Unknown workspace.",
+        }
+    ),
+)
 async def sso_callback(
     body: SSOCallbackRequest,
     request: Request,

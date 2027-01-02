@@ -17,6 +17,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, paginated, pagination_params
 from app.api.refusals import erp_pull_failure
 from app.database import get_control_db
@@ -50,6 +51,7 @@ from app.tenant import (
     get_tenant_db,
     get_write_entity_id,
 )
+from app.utils.minor_units import MONEY_COLUMN_SCALE, input_step
 from app.utils.search import ilike_contains
 
 logger = logging.getLogger(__name__)
@@ -264,7 +266,7 @@ async def _get_scoped_po(
     return po
 
 
-@router.get("/{po_id}")
+@router.get("/{po_id}", responses=refusal_responses({404: "No such purchase order."}))
 async def get_purchase_order(
     po_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -387,22 +389,36 @@ async def _sync_target(
     return result.scalar_one_or_none()
 
 
-def _at_scale(value: Decimal | None, places: str) -> Decimal | None:
-    """``value`` at its column's scale, so the ERP's ``3`` and the stored
-    ``3.0000`` compare equal (and a figure finer than the column is compared as
-    the column will hold it)."""
-    return None if value is None else Decimal(value).quantize(Decimal(places), ROUND_HALF_UP)
+#: `po_line_items.quantity` is Numeric(12, 4).
+_QUANTITY_STEP = Decimal("0.0001")
 
 
-def _line_content(line) -> tuple:
-    """What a PO line says, at ``po_line_items``' own scales, for comparing a
-    stored line with an ERP one."""
+def _line_money_step(currency: str | None) -> Decimal:
+    """The grid a PO line's money is stored on: ``currency``'s (cents, or the
+    fils of a three-decimal one), as the flush hook (``models/money_grid``)
+    rounds it. A PO that records no code keeps the column's three places there,
+    so it does here too (decisions §1020)."""
+    if po_currency_code(currency) is None:
+        return Decimal(1).scaleb(-MONEY_COLUMN_SCALE)
+    return input_step(currency)
+
+
+def _at_scale(value: Decimal | None, step: Decimal) -> Decimal | None:
+    """``value`` as its column will hold it, so the ERP's ``3`` and the stored
+    ``3.0000`` compare equal."""
+    return None if value is None else Decimal(value).quantize(step, ROUND_HALF_UP)
+
+
+def _line_content(line, money_step: Decimal) -> tuple:
+    """What a PO line says, as ``po_line_items`` stores it, for comparing a
+    stored line with an ERP one. ``money_step`` is ``_line_money_step`` of the
+    PO's currency."""
     sku = line.sku if isinstance(line, POLineItem) else line.item_code
     return (
         (line.description or "").strip(),
-        _at_scale(line.quantity, "0.0001"),
-        _at_scale(line.unit_price, "0.01"),
-        _at_scale(line.total, "0.01"),
+        _at_scale(line.quantity, _QUANTITY_STEP),
+        _at_scale(line.unit_price, money_step),
+        _at_scale(line.total, money_step),
         (sku or "").strip()[:100] or None,
     )
 
@@ -429,8 +445,10 @@ async def _refresh_po_lines(db: AsyncSession, po: PurchaseOrder, payload_lines) 
     stored = list(
         (await db.execute(select(POLineItem).where(POLineItem.po_id == po.id))).scalars().all()
     )
-    incoming = [_line_content(line) for line in payload_lines]
-    if sorted(map(repr, (_line_content(li) for li in stored))) == sorted(map(repr, incoming)):
+    # The PO's currency is the refreshed one: the sync sets it before its lines.
+    step = _line_money_step(po.currency)
+    incoming = [_line_content(line, step) for line in payload_lines]
+    if sorted(map(repr, (_line_content(li, step) for li in stored))) == sorted(map(repr, incoming)):
         return "unchanged"
 
     received = set(
@@ -447,7 +465,7 @@ async def _refresh_po_lines(db: AsyncSession, po: PurchaseOrder, payload_lines) 
     unclaimed = list(range(len(incoming)))
     pairs: list[tuple[POLineItem, tuple]] = []
     for line in (li for li in stored if li.id in received):
-        content = _line_content(line)
+        content = _line_content(line, step)
         key = _line_key(content)
         # An unchanged line pairs with its own copy first; otherwise any ERP
         # line with the same SKU / description.
@@ -483,7 +501,12 @@ async def _refresh_po_lines(db: AsyncSession, po: PurchaseOrder, payload_lines) 
     return "refreshed"
 
 
-@router.post("/sync-erp")
+@router.post(
+    "/sync-erp",
+    responses=refusal_responses(
+        {400: "No supported ERP is configured.", 409: "The ERP connection is lost."}
+    ),
+)
 async def sync_pos_from_erp(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
@@ -800,7 +823,7 @@ async def sync_pos_from_erp(
             retired += 1
 
     if rematch:
-        from app.services.invoice_warnings import refresh_invoices_citing_pos
+        from app.services.invoice_warnings import invoices_citing_pos, refresh_invoices_citing_pos
 
         await db.flush()
         # Not best-effort: the mark exists to RAISE a hold, and the payment gate
@@ -824,6 +847,13 @@ async def sync_pos_from_erp(
             row = await _sync_target(db, number, org_id, entity_id)
             if row is not None and row.entity_id is None:
                 org_wide.add(number)
+        # Both walks' invoices locked at once, in id order: taken walk by walk,
+        # the second could want an invoice another walk holds while that one
+        # waits on the first's.
+        citing = await invoices_citing_pos(db, org_id, rematch, skip_settled=True)
+        await db.execute(
+            citing.with_only_columns(Invoice.id).order_by(Invoice.id).with_for_update(of=Invoice)
+        )
         for numbers, scope in ((rematch - org_wide, entity_id), (org_wide, None)):
             await refresh_invoices_citing_pos(
                 db,
@@ -833,6 +863,7 @@ async def sync_pos_from_erp(
                 caller="erp_po_sync",
                 erp_po_sync={"erp_type": adapter.erp_type},
                 entity_id=scope,
+                lock_invoices=True,
             )
 
     # One PII-free summary row per sync (same shape as the GL chart sync): the

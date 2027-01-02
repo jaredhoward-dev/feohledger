@@ -23,7 +23,10 @@ What this file pins:
    (its docstring, point 4): every OTHER droppable index on ``invoices`` is
    dropped inside a rolled-back transaction and seq scans are off, so the
    planner is not choosing between two viable index scans on leftover
-   statistics. Two more things make the answer deterministic here:
+   statistics. ``invoices`` is also rewritten in that transaction, because test
+   (2) rebuilds the index and Postgres ignores an index built over dead row
+   versions while any older transaction is open anywhere on the server
+   (``tests/index_probe.py``). Two more things make the answer deterministic here:
 
    * hash and merge joins are off too. Either can consume an unconditioned
      full scan of the index (a merge join wants its order), which would put the
@@ -37,11 +40,10 @@ What this file pins:
      that priced a full ``invoices_pkey`` scan at one page (cost 8.28 over
      3000 rows), and the planner drove the query from that scan — it hands
      the window function its ``PARTITION BY invoices.id`` order for free —
-     so ``ix_invoices_po_number`` never appeared. ``pg_statistic`` rows roll
-     back with the transaction; ``pg_class.reltuples`` / ``relpages`` are
-     written in place and survive it, an overestimate of rows that are now
-     dead tuples, which the next autovacuum corrects and which only pushes
-     later plans toward index scans.
+     so ``ix_invoices_po_number`` never appeared. All of it rolls back
+     with the transaction, the ``invoices`` row counts in ``pg_class``
+     included: ANALYZE writes those in place, but onto the row version the
+     rewrite made in this transaction.
 
 Real-Postgres harness (``realdb``) for 2 and 3.
 """
@@ -60,6 +62,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.models.invoice import Invoice
 from app.services.budget_service import _invoice_po_attribution
+from tests.index_probe import rewrite_without_hot_chains
 
 TENANT = "a"
 INDEX = "ix_invoices_po_number"
@@ -206,6 +209,8 @@ async def test_relief_attribution_uses_the_po_number_index(realdb):
     org_id = realdb.info(TENANT).org_id
     async with realdb.sessionmaker(TENANT)() as s:
         try:
+            # First, while the table is empty: see the module docstring, point 3.
+            await rewrite_without_hot_chains(s, "invoices")
             s.add_all(
                 Invoice(
                     id=uuid.uuid4(),

@@ -7,6 +7,7 @@ import 'package:feohledger_mobile/models/admin_user.dart';
 import 'package:feohledger_mobile/models/audit_entry.dart';
 import 'package:feohledger_mobile/models/cash_flow.dart';
 import 'package:feohledger_mobile/models/contract.dart';
+import 'package:feohledger_mobile/models/email_change.dart';
 import 'package:feohledger_mobile/models/exception.dart';
 import 'package:feohledger_mobile/models/goods_receipt.dart';
 import 'package:feohledger_mobile/models/inspection.dart';
@@ -312,6 +313,12 @@ class InvoiceApi {
     return BulkResult.fromJson(data, countKey: 'deleted');
   }
 
+  /// How long [bulkStatus] waits. The server may spend 60 seconds asking for
+  /// exchange rates and anomaly answers (`bulk_outside_answers.py`,
+  /// `BATCH_ASK_SECONDS`) and then saves the batch: giving up sooner would call
+  /// a batch that was saved a failure.
+  static const bulkStatusTimeout = Duration(seconds: 120);
+
   /// Bulk status change — `POST /api/invoices/bulk/status`
   /// (admin / ap_manager / cfo). [status] is the target invoice status value
   /// (e.g. `approved`); immutable rows are skipped. The transition runs through
@@ -335,7 +342,7 @@ class InvoiceApi {
       'status': status,
       'reason': ?reason,
       'expected_updated_at': ?expectedUpdatedAt,
-    });
+    }, null, bulkStatusTimeout);
     return BulkResult.fromJson(data, countKey: 'updated');
   }
 
@@ -741,7 +748,9 @@ class CashFlowApi {
 class PaymentApi {
   static final _api = ApiClient();
 
-  static Future<List<Payment>> list({
+  /// One page of payments with the server's `total` for the whole filter, so
+  /// History pages through it (`PagedFetch`) and counts from the server.
+  static Future<PagedResult<Payment>> list({
     String? status,
     bool needsUsdFigure = false,
     int page = 1,
@@ -760,10 +769,8 @@ class PaymentApi {
     // US-dollar figure: the server's own predicate (backend decisions §912).
     if (needsUsdFigure) params['needs_usd_figure'] = 'true';
 
-    final items = await _api.getList('/payments', params);
-    return items
-        .map((e) => Payment.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final result = await _api.getPage('/payments', params);
+    return result.map((e) => Payment.fromJson(e as Map<String, dynamic>));
   }
 
   /// Record, or correct, a completed payment's US-dollar figure for the 1099
@@ -1248,10 +1255,10 @@ class AdaptiveApi {
   static Future<List<WorkflowSuggestion>> suggestions({
     String status = 'open',
   }) async {
-    final items = await _api.getList('/adaptive/suggestions', {
-      'status': status,
-    });
-    return items
+    // Not `getList`: this route answers `{"suggestions": [...]}`, not the
+    // paged envelope.
+    final data = await _api.get('/adaptive/suggestions', {'status': status});
+    return (data['suggestions'] as List)
         .map((e) => WorkflowSuggestion.fromJson(e as Map<String, dynamic>))
         .toList();
   }
@@ -1265,4 +1272,34 @@ class AdaptiveApi {
     if (rows.isEmpty) return null;
     return WorkflowSuggestion.fromJson(rows.first as Map<String, dynamic>);
   }
+}
+
+/// `/api/auth/account/email` — the person changing their own account's address
+/// (backend decisions §952; the phone's half, decisions §974). Asking changes
+/// nothing: the new address is mailed a link, and the change happens when it
+/// is confirmed there.
+class AccountEmailApi {
+  static final _api = ApiClient();
+  static const _path = '/auth/account/email';
+
+  static Future<EmailChangeStatus> status() async =>
+      EmailChangeStatus.fromJson(await _api.get(_path));
+
+  /// Ask. [password] and [code] are the account step-up; only the ones given
+  /// are sent, never an empty field. Null when the 202's body is not a
+  /// waiting request this build can read: the caller reads the status again.
+  static Future<EmailChangePending?> request(
+    String newEmail, {
+    String? password,
+    String? code,
+  }) async {
+    final data = await _api.post(_path, {
+      'new_email': newEmail,
+      'step_up': {'password': ?password, 'code': ?code},
+    });
+    return EmailChangePending.tryParse(data);
+  }
+
+  /// Drop the waiting request. Answers 204 whether or not one was waiting.
+  static Future<void> cancel() => _api.delete(_path);
 }

@@ -121,7 +121,8 @@ class ApiClient {
 
   /// Request timeout applied by [get], [post], [getList], [patch] and
   /// [delete] (the JSON/no-body calls — [getBytes]/[postBytes] set their own
-  /// longer timeout for file transfers). Overridable only via
+  /// longer timeout for file transfers, and a [post] whose server is known to
+  /// take longer passes its own). Overridable for all of them only via
   /// [debugConfigure] so tests can shrink it instead of waiting out the real
   /// 10s in a hanging-request test.
   static const _defaultTimeout = Duration(seconds: 10);
@@ -797,6 +798,7 @@ class ApiClient {
     String path, [
     Map<String, dynamic>? body,
     Map<String, String>? headers,
+    Duration? timeout,
   ]) async {
     final uri = _uri(path);
     debugPrint('[API] POST $uri');
@@ -808,7 +810,7 @@ class ApiClient {
               headers: headers == null ? _headers : {...headers, ..._headers},
               body: body != null ? jsonEncode(body) : null,
             )
-            .timeout(_timeout),
+            .timeout(timeout ?? _timeout),
         // The sign-out's 401 is the session already over; nothing to trade.
         retry: path != logoutPath,
       );
@@ -1022,11 +1024,17 @@ class ApiClient {
     final decoded = jsonDecode(response.body);
     if (decoded is List) return PagedResult(decoded, decoded.length);
     // Backend wraps lists in { "items": [...], "total": N } (the canonical
-    // envelope) or, on a few older routes, { "invoices": [...] }.
-    if (decoded is Map<String, dynamic>) {
-      final items = decoded['items'] is List
-          ? decoded['items'] as List<dynamic>
-          : decoded.values.whereType<List<dynamic>>().firstOrNull ?? const [];
+    // envelope, `app/api/pagination.py`). A list under any other name is not
+    // read: it is an error, never an empty list, which would tell the reader
+    // there is nothing here (decisions §989). A route that names its list
+    // otherwise is read with [get], by its own key.
+    if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+      final items = decoded['items'];
+      if (items is! List) {
+        throw FormatException(
+          'list reply without `items`: ${response.request?.url.path}',
+        );
+      }
       final total = decoded['total'];
       // No total (an unpaginated route) means this is the whole list.
       return PagedResult(

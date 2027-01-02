@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import create_vendor_access_token, decode_token
+from app.api.openapi_refusals import refusal_responses
 from app.api.portal_deps import get_authenticated_vendor_user, get_current_vendor_user
 from app.api.refusals import (
     MFA_CHALLENGE_INVALID_DETAIL,
@@ -706,7 +707,11 @@ async def portal_acknowledge_legal(
     return await _portal_me_response(db, vu)
 
 
-@router.post("/change-password", response_model=PortalMeResponse)
+@router.post(
+    "/change-password",
+    response_model=PortalMeResponse,
+    responses=refusal_responses({400: "The current password is wrong."}),
+)
 async def portal_change_password(
     body: PortalChangePasswordRequest,
     vu: VendorUser = Depends(get_authenticated_vendor_user),
@@ -800,7 +805,11 @@ async def _vendor_user_for_link(db: AsyncSession, vu_id: uuid.UUID | None) -> Ve
     return vu
 
 
-@router.post("/reset-password/check", response_model=ResetPasswordCheckResponse)
+@router.post(
+    "/reset-password/check",
+    response_model=ResetPasswordCheckResponse,
+    responses=refusal_responses({400: "The link is invalid or expired."}),
+)
 async def portal_check_reset_token(
     body: ResetPasswordCheckRequest,
     request: Request,
@@ -840,7 +849,11 @@ async def _set_password_needs_acknowledgement(db: AsyncSession, vu: VendorUser) 
     return bool(await portal_legal_acceptance.missing_documents(db, vu.id))
 
 
-@router.post("/reset-password", response_model=ResetPasswordResponse)
+@router.post(
+    "/reset-password",
+    response_model=ResetPasswordResponse,
+    responses=refusal_responses({400: "The link is invalid or expired."}),
+)
 async def portal_reset_password(
     body: ResetPasswordRequest,
     request: Request,
@@ -1093,7 +1106,11 @@ async def portal_forgot_password(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/mfa/challenge/email", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/mfa/challenge/email",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({400: "MFA is turned off."}),
+)
 async def portal_request_email_otp(
     body: PortalMFAEmailChallengeRequest,
     request: Request,
@@ -1136,7 +1153,10 @@ async def portal_request_email_otp(
     await _send_vendor_email_otp(vu, code)
 
 
-@router.post("/mfa/challenge")
+@router.post(
+    "/mfa/challenge",
+    responses=refusal_responses({400: "MFA is turned off, or not enrolled for this account."}),
+)
 async def portal_mfa_challenge(
     body: PortalMFAChallengeVerifyRequest,
     request: Request,
@@ -1371,7 +1391,11 @@ async def _require_portal_mfa_step_up(
     raise HTTPException(status_code=400, detail=PORTAL_STEP_UP_FAILURE_DETAIL)
 
 
-@router.post("/mfa/enroll", response_model=PortalMFAEnrollStartResponse)
+@router.post(
+    "/mfa/enroll",
+    response_model=PortalMFAEnrollStartResponse,
+    responses=refusal_responses({400: "MFA is turned off, or the step-up proof was refused."}),
+)
 async def portal_mfa_enroll(
     body: PortalMFAStepUpRequest | None = None,
     vu: VendorUser = Depends(get_current_vendor_user),
@@ -1402,7 +1426,13 @@ async def portal_mfa_enroll(
     )
 
 
-@router.post("/mfa/verify", response_model=PortalMeResponse)
+@router.post(
+    "/mfa/verify",
+    response_model=PortalMeResponse,
+    responses=refusal_responses(
+        {400: "MFA is turned off, no enrollment is pending, or the code is wrong."}
+    ),
+)
 async def portal_mfa_verify(
     body: PortalMFAVerifyRequest,
     vu: VendorUser = Depends(get_current_vendor_user),
@@ -1447,7 +1477,11 @@ async def portal_mfa_verify(
     return await _portal_me_response(db, vu)
 
 
-@router.post("/mfa/disable", response_model=PortalMeResponse)
+@router.post(
+    "/mfa/disable",
+    response_model=PortalMeResponse,
+    responses=refusal_responses({400: "MFA is not enabled, or the code is wrong."}),
+)
 async def portal_mfa_disable(
     body: PortalMFADisableRequest,
     vu: VendorUser = Depends(get_current_vendor_user),

@@ -282,6 +282,37 @@ test.describe('/invoices opening a row mid-extraction', () => {
 		await modal.getByRole('button', { name: 'Close' }).click();
 		await expect(modal).toBeHidden();
 	});
+
+	// Decisions §996: an edit saved during the read used to be accepted and
+	// then replaced when the read landed.
+	test('the server refuses an edit while a read is under way, and takes it after', async ({
+		page
+	}) => {
+		invoiceId = await createInvoiceWithFile(page, `E2E-EDIT-READING-${Date.now()}`);
+		// A worker's live claim, so nothing in the running stack picks the read up.
+		tenantPsql(
+			`UPDATE invoices SET status = 'pending', pending_since = now(), updated_at = now() WHERE id = '${invoiceId}'`
+		);
+		tenantPsql(
+			`INSERT INTO extraction_jobs (invoice_id, organization_id, options, pending_since, attempts, claimed_at, lease_token, lease_expires_at)
+			 SELECT id, organization_id, '{}'::jsonb, pending_since, 1, now(), gen_random_uuid(), now() + interval '10 minutes'
+			 FROM invoices WHERE id = '${invoiceId}'`
+		);
+		const headers = await authedTenantHeaders(page);
+		const edit = () =>
+			page.request.patch(`${API_BASE}/api/invoices/${invoiceId}`, {
+				headers,
+				data: { description: 'typed by a person' }
+			});
+
+		const refused = await edit();
+		expect(refused.status()).toBe(409);
+		expect((await refused.json()).detail.code).toBe('invoice_still_extracting');
+
+		tenantPsql(`DELETE FROM extraction_jobs WHERE invoice_id = '${invoiceId}'`);
+		tenantPsql(`UPDATE invoices SET status = 'new', updated_at = now() WHERE id = '${invoiceId}'`);
+		expect((await edit()).status()).toBe(200);
+	});
 });
 
 /**

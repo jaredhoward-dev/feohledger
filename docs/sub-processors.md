@@ -409,9 +409,9 @@ mobile app, chosen by `FEOH_PUSH_PROVIDER`, not per organisation.
 | Adapter | Processor | Service | Data categories | Processing location | Active when configured | DPA / sub-processing status |
 |---------|-----------|---------|-----------------|---------------------|------------------------|------------------------------|
 | `mock` | — (in-process) | Test push | none leaves process | Local | **Default — always** | n/a |
-| `fcm` | **Google (Firebase Cloud Messaging)** | FCM HTTP v1 send to the device's Firebase Installation ID; Google relays to Apple's push service for iOS devices | Device identifier (the Firebase Installation ID the app registered), the notification's title (INV invoice number, VEND vendor name), the event type and the record's opaque id. No body, no amount, never bank, tax or contact data | Google global network | Configured only (operator sets `FEOH_PUSH_PROVIDER=fcm` + a service-account credentials file; fails closed without one) | Google Firebase data processing terms — to be accepted before switch-on. Switching it on for everyone moves it from § 3 to § 2 of the published page: a `notice=True` change-log entry 30 days ahead (`docs/followups.md`) |
+| `fcm` | **Google (Firebase Cloud Messaging)** | FCM HTTP v1 send to the device's Firebase Installation ID; Google relays to Apple's push service for iOS devices | Device identifier (the Firebase Installation ID the app registered), the notification's title (INV invoice number, VEND vendor name), the event type, and two opaque ids: the record's and the workspace's (decisions §1029), never the workspace's name. No body, no amount, never bank, tax or contact data | Google global network | Configured only (operator sets `FEOH_PUSH_PROVIDER=fcm` + a service-account credentials file; fails closed without one) | Google Firebase data processing terms — to be accepted before switch-on. Switching it on for everyone moves it from § 3 to § 2 of the published page: a `notice=True` change-log entry 30 days ahead (`docs/followups.md`) |
 
-> The payload shape is fixed in `notification_dispatch._send_push_best_effort`
+> The payload shape is fixed in `notification_dispatch.push_data`
 > and `push_adapters/base.py`: title plus opaque ids. Adding the body, an amount
 > or any contact field changes this row — update it in the same commit.
 

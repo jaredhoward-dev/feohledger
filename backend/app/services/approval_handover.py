@@ -102,52 +102,76 @@ class Handover:
     #: ``(workflow name, is an experiment, levels the owner alone now names)``
     #: per workflow or experiment moved, for the admins' notice (§957).
     workflow_notes: list[tuple[str, bool, tuple[int | None, ...]]] = field(default_factory=list)
+    #: The admins' notice's outbound legs (email, push), queued on ``session``
+    #: by :meth:`_tell_admins`; :meth:`send_admin_notice_with` moves them.
+    admin_notice_jobs: list = field(default_factory=list)
+
+    def send_admin_notice_with(self, other: AsyncSession) -> None:
+        """Send the admins' email and push when ``other`` commits, not when
+        ``session`` does, and never if ``other`` rolls back. For a caller
+        whose own change lands in ``other`` after this session commits: a
+        leave and an erasure commit the workspace first and the control plane
+        last, and the email says the member left or was erased (decisions
+        §962, §992). The in-app rows stay in ``session``, with the move they
+        describe."""
+        from app.services.post_commit import move_post_commit_jobs
+
+        move_post_commit_jobs(self.session, other, self.admin_notice_jobs)
+        self.admin_notice_jobs = []
 
     async def record(self, *, actor_id: uuid.UUID | None, reason: str) -> None:
-        """One audit row per record handed over, and the owner's notifications.
+        """One audit row per record handed over, sent together (decisions
+        §1009), then the owner's notifications.
         Apart from :func:`prepare` because an audit row can leave for a queue
         when it is written: with several workspaces, none is written until
         every one of them can hand over."""
         from app.models.invoice import Invoice
-        from app.services.audit_dispatch import dispatch_audit
+        from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 
         who = {
             "from_user_id": str(self.person_id),
             "to_user_id": str(self.owner_id),
             "reason": reason,
         }
-        for action, entity_type, ids in (
-            (WORKFLOW_HANDED_OVER_ACTION, "workflow_definition", self.workflows),
-            (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", self.experiments),
-        ):
-            for entity_id in ids:
-                await dispatch_audit(
-                    self.session,
-                    correlation_id=uuid.uuid4(),
-                    organization_id=self.organization_id,
-                    actor_id=actor_id,
-                    action=action,
-                    entity_type=entity_type,
-                    entity_id=entity_id,
-                    details=who,
-                )
+        events = [
+            AuditEvent(
+                correlation_id=uuid.uuid4(),
+                actor_id=actor_id,
+                action=action,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                details=who,
+            )
+            for action, entity_type, ids in (
+                (WORKFLOW_HANDED_OVER_ACTION, "workflow_definition", self.workflows),
+                (EXPERIMENT_HANDED_OVER_ACTION, "workflow_experiment", self.experiments),
+            )
+            for entity_id in ids
+        ]
         rows = (
             (await self.session.execute(select(Invoice).where(Invoice.id.in_(self.invoices))))
             .scalars()
             .all()
         )
-        for invoice in sorted(rows, key=lambda row: str(row.id)):
-            moved = self.invoices[invoice.id]
-            await dispatch_audit(
-                self.session,
+        invoices = [
+            (invoice, self.invoices[invoice.id])
+            for invoice in sorted(rows, key=lambda row: str(row.id))
+        ]
+        events += [
+            AuditEvent(
                 correlation_id=invoice.correlation_id,
-                organization_id=self.organization_id,
                 actor_id=actor_id,
                 action=INVOICE_HANDED_OVER_ACTION,
                 entity_type="invoice",
                 entity_id=invoice.id,
                 details={**who, "assignment": moved.assignment, "approver_seat": moved.seat},
             )
+            for invoice, moved in invoices
+        ]
+        await dispatch_audit_batch(
+            self.session, organization_id=self.organization_id, events=events
+        )
+        for invoice, moved in invoices:
             await self._tell_owner(invoice, moved, actor_id)
         await self._tell_admins(actor_id)
 
@@ -157,12 +181,14 @@ class Handover:
         owner enters there is refused to its one approver by segregation of
         duties and waits until an admin adds another. In the caller's
         transaction, in a savepoint; the in-app rows land with its commit and
-        the emails and pushes go out after it (``notify_event``). Never
+        the emails and pushes go out after it (``notify_event``), or after
+        another session's commit (:meth:`send_admin_notice_with`). Never
         raises: a notification does not undo a leave."""
         from app.api.deps import ROLE_ADMIN
         from app.models.notification import EVENT_APPROVALS_HANDED_OVER
         from app.services.notification_dispatch import notify_event, resolve_role_user_ids
         from app.services.notification_templates import render_approvals_handed_over
+        from app.services.post_commit import queued_post_commit_factories
 
         if not self.workflow_notes:
             return
@@ -178,6 +204,7 @@ class Handover:
                     for uid in await resolve_role_user_ids(self.organization_id, ROLE_ADMIN)
                     if uid != self.person_id
                 ]
+                before = queued_post_commit_factories(self.session)
                 await notify_event(
                     self.session,
                     correlation_id=uuid.uuid4(),
@@ -190,6 +217,11 @@ class Handover:
                     localized=_render,
                     actor_id=actor_id,
                 )
+                self.admin_notice_jobs = [
+                    job
+                    for job in queued_post_commit_factories(self.session)
+                    if not any(job is old for old in before)
+                ]
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "handover notice to admins failed for org=%s (%s)",

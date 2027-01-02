@@ -248,6 +248,7 @@ async def test_coordinator_threads_org_settings_into_resolver_apply():
             actor_id,
             actor_roles=None,
             org_settings=None,
+            ahead=None,
         ):
             seen["apply"] = org_settings
 

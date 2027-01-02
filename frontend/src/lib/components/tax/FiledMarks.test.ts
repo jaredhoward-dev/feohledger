@@ -42,6 +42,43 @@ describe('FiledMarks', () => {
 		expect(said).not.toContain('Form owed');
 	});
 
+	it('names the boxes when money moved between them, and not a lone box', () => {
+		const moved = text({
+			filed_amount_differences: [
+				{
+					form_type: '1099-MISC',
+					filed_amount: '5000.00',
+					current_amount: '5000.00',
+					boxes: [
+						{ box: 'MISC-1', filed_amount: '5000.00', current_amount: '4000.00' },
+						{ box: 'MISC-6', filed_amount: '0', current_amount: '1000.00' }
+					]
+				}
+			]
+		});
+		expect(moved).toContain('MISC-1: filed $5,000.00, now $4,000.00');
+		expect(moved).toContain('MISC-6: filed $0.00, now $1,000.00');
+
+		const lone = text({
+			filed_amount_differences: [
+				{
+					form_type: '1099-NEC',
+					filed_amount: '2100.00',
+					current_amount: '5000.00',
+					boxes: [{ box: 'NEC-1', filed_amount: '2100.00', current_amount: '5000.00' }]
+				}
+			]
+		});
+		expect(lone).toContain('1099-NEC: filed $2,100.00, now $5,000.00');
+		expect(lone).not.toContain('NEC-1');
+	});
+
+	it('says a form of unknown outcome is not known to be filed, never owed', () => {
+		const said = text({ forms_unresolved: ['1099-NEC'] });
+		expect(said).toContain('1099-NEC: sent, but it is not known whether it was filed');
+		expect(said).not.toContain('Form owed');
+	});
+
 	it('shows both kinds on one vendor', () => {
 		const said = text({
 			forms_owed_after_filing: ['1099-MISC'],

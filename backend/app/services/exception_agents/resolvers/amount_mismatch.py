@@ -39,6 +39,7 @@ from app.services.exception_agents.base import (
     ExceptionResolver,
 )
 from app.services.exception_agents.llm_rationale import build_rationale
+from app.services.outside_answers import NOTHING_ASKED
 from app.services.po_matching import CURRENCY_SAME
 from app.utils.minor_units import input_step
 
@@ -216,7 +217,16 @@ class AmountMismatchResolver(ExceptionResolver):
         )
 
     async def apply(
-        self, db, *, exception, invoice, evaluation, actor_id, actor_roles=None, org_settings=None
+        self,
+        db,
+        *,
+        exception,
+        invoice,
+        evaluation,
+        actor_id,
+        actor_roles=None,
+        org_settings=None,
+        ahead=NOTHING_ASKED,
     ) -> None:
         """Adjust amount → approve. Writes audit rows for BOTH the field change
         and the approval (the latter via review.approve_invoice → transition)."""
@@ -270,6 +280,9 @@ class AmountMismatchResolver(ExceptionResolver):
             # defaults — same value every HTTP approval door threads in.
             org_settings=org_settings,
             corrections={"amount": new_amount},
+            # A missing one ends this attempt; the coordinator asks with nothing
+            # held and runs again (decisions §994).
+            ahead=ahead,
         )
         # Re-point the caller's invoice reference (coordinator commits).
         invoice.amount = locked.amount

@@ -148,7 +148,7 @@ secret generation, provisioning URI, QR, and `verify_totp` (±1 step skew).
 | POST   | `/portal/invoices`               | Multipart PDF upload — routes into the same extraction pipeline as AP uploads |
 | POST   | `/portal/invoices/{id}/resubmit` | **Revise & resubmit** a `rejected` invoice (multipart; 409 for any other status, read under the invoice's row lock so two concurrent resubmits apply once and the second gets the 409). Swaps the file on the SAME row — so it never trips the duplicate check against its own prior version and stays this vendor's — resolves the open `review_rejected` exception, and **re-extracts the corrected document** so the reviewer isn't reconciling a new PDF against the fields from the version they rejected. See *Resubmission re-extracts, under two constraints* below. |
 | GET    | `/portal/payments`               | Payments joined to Invoice to filter on `vendor_id`. Same optional filters as the invoice list: repeatable `status=` (allow-listed against `_PORTAL_PAYMENT_STATUSES` — an unknown value is dropped, not 422'd) + `search=` on the paid invoice's number + `date_from`/`date_to` on `Payment.created_at`. Both compose on top of the `vendor_id ==` scope. An unsettled payment (`pending`, `pending_compliance`, `submitted`, `processing`) carries `expected_payment_date`, by the invoice list's rule |
-| GET    | `/portal/payments/{id}/remittance` | Vendor-scoped remittance PDF; ownership via `Payment→Invoice.vendor_id`; 404 on a foreign payment |
+| GET    | `/portal/payments/{id}/remittance` | Vendor-scoped remittance PDF; ownership via `Payment→Invoice.vendor_id`; 404 on a foreign payment. Only for a `completed` payment, else 409: the document says an amount was paid (decisions §1024) |
 | GET    | `/portal/summary`                | **Portal home.** Whole-set, vendor-scoped counts + rollups: `invoices_total`, `invoices_action_required` (`rejected` — the only bucket the SUPPLIER can move), `invoices_in_progress` (with the customer), `invoices_paid`, `invoices_completed` (`done`, which is reachable from `approved` without a payment so it never inflates "paid"), `outstanding_by_currency` (in-progress value, per currency, exact decimal strings), `open_discount_offers`, the staged `pending_change`, and `setup` (the home's "Finish setting up" checklist: `has_bank_details`, `has_tax_id`, `has_tax_form`, `bank_change_pending`, `tax_id_change_pending`; booleans only). Reuses the list's own `_portal_invoice_filters` + `_vendor_offer_filter` + `_pending_change`, so a figure can never describe a different set from the page it links to. PII-free: counts, currency codes and money only — never an AP actor's name, never a raw `InvoiceStatus` |
 
 #### Resubmission re-extracts, under two constraints
@@ -204,6 +204,14 @@ and cannot say "unknown" — PO matching reads the PO's NULL, not that
 placeholder, so the pair is reported as unverified rather than proven
 (`docs/decisions.md` §197).
 
+**An answer the checks need from outside is asked with nothing written**
+(decisions §976). With the extraction step off, submit, resubmit and the flip run
+the invoice's checks themselves. An exchange rate or anomaly-model answer those
+need ends the attempt before a file is stored, a row kept or an audit row sent;
+the door then runs again with the answer. When what it depends on changed after
+each of three answers it is a 503 `invoice_checks_unsettled` with nothing saved.
+The flip's checks run under the workspace's own settings, as the other two do.
+
 **What the flip refuses, and how the page knows.** One gate,
 `api/portal.po_flip_refusal`, answers both the flip and the per-row
 `flip_verdict` the list and detail carry (`null` = the flip would mint an
@@ -229,7 +237,9 @@ verdict). It refuses, with 409:
   (migration 0024), so the endpoint replays the rejected invoice rather than
   mint another, and the way back is reopening that invoice (`/resubmit`, or AP
   moving it `rejected → new`), never a second flip that would double-bill the
-  moment the first reopens (`docs/decisions.md` §469). The reverse
+  moment the first reopens (`docs/decisions.md` §469). It holds too when AP has
+  moved the flipped invoice to another supplier or PO number: the marker is
+  spent, so the flip refuses, naming nothing of that invoice (§1024). The reverse
   order, a flip and then an ordinary invoice for the same order, is not
   refused; AP sees it as the `po_billed_beyond_total` warning
   (`backend/docs/po-matching.md` § Billing past the PO across invoices);

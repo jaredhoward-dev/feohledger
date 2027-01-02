@@ -10,7 +10,7 @@ Re-applies GL codes to a scoped set of invoices using two strategies:
      prior, re-fetches the file from S3, asks the configured
      extraction adapter to read it against the invoice's own chart, and
      applies its `suggested_gl_account` — and NOTHING else
-     (:func:`recode_gl_with_ai`). Used only when the caller opts in via
+     (:func:`suggest_gl_with_ai`). Used only when the caller opts in via
      `include_ai_fallback=True`.
 
 The AI fallback is GL-only on purpose. It used to run the whole
@@ -23,11 +23,20 @@ DB), because it is still a billable read. Audit log entries are written
 for each persisted change so the activity is traceable in the invoice's
 history.
 
+One invoice at a time
+---------------------
+A pass with AI reads can run for minutes, so nothing is held while it does
+(decisions §1002). The scope is read and the transaction ended; each model
+call runs with none open; and each code is saved by :func:`_apply` in a
+transaction of its own, which locks the invoice and asks everything again.
+An invoice that moved on meanwhile is left as it is and counted.
+
 Eligibility
 -----------
 Invoices in `IMMUTABLE_STATUSES` (sending_to_erp through paid) are
 excluded — once an invoice has left the AP team's hands, re-coding it
-would create reconciliation drift with the ERP.
+would create reconciliation drift with the ERP. So is one an AI read is under
+way for: the read sets the GL code itself and would replace this one.
 """
 
 from __future__ import annotations
@@ -37,15 +46,18 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
+from enum import Enum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.gl_account import GLAccount
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import POST_APPROVAL_LOCKED_STATUSES
 from app.models.vendor_priors import VendorExtractionPrior
+from app.services.extraction_jobs import being_read, drop_job, read_in_progress
 from app.services.gl_chart import chart_is_empty
 
 if TYPE_CHECKING:
@@ -64,22 +76,58 @@ class AiRecodeRefused(RuntimeError):
     allowance, no file, a provider failure). Carries no document content."""
 
 
-async def recode_gl_with_ai(
-    db: AsyncSession,
-    invoice: Invoice,
-    *,
-    actor_id: uuid.UUID | None = None,
-    org_settings: dict | None = None,
-) -> None:
-    """Read ``invoice``'s document and set ONLY its ``gl_account``.
+@dataclass(frozen=True)
+class RecodeTarget:
+    """One invoice as the pass read it, as plain values: no session is behind
+    them, so they stay what a suggestion was based on while others edit."""
 
-    The model's ``suggested_gl_account`` lands when it is confident (the same
-    0.7 bar full extraction uses) and the invoice's chart admits it
-    (``extraction.InvoiceGlChart.refused``). Amount, currency, vendor, line
-    items, warnings and status are never touched, and nothing is committed —
-    the caller's single commit carries the code and the meter row together.
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    invoice_number: str
+    vendor_name: str | None
+    # What a suggestion depends on, or would replace. An invoice where any of
+    # these moved was worked on meanwhile, and keeps what it was given.
+    gl_account: str | None
+    vendor_id: uuid.UUID | None
+    entity_id: uuid.UUID | None
+    amount: Decimal | None
+    currency: str | None
+    file_key: str | None
+    file_sha256: str | None
+
+    @classmethod
+    def of(cls, invoice: Invoice) -> RecodeTarget:
+        return cls(**{name: getattr(invoice, name) for name in cls.__dataclass_fields__})
+
+    def still_describes(self, invoice: Invoice) -> bool:
+        return all(getattr(invoice, name) == getattr(self, name) for name in _BASIS_FIELDS)
+
+
+_BASIS_FIELDS = (
+    "gl_account",
+    "vendor_id",
+    "entity_id",
+    "amount",
+    "currency",
+    "file_key",
+    "file_sha256",
+)
+
+
+async def suggest_gl_with_ai(
+    db: AsyncSession, target: RecodeTarget, *, org_settings: dict | None = None
+) -> str | None:
+    """Read ``target``'s document and answer the GL code the model suggests, or
+    None when it suggests none that may land.
+
+    A code counts when the model is confident (the same 0.7 bar full extraction
+    uses) and the invoice's chart admits it (``extraction.InvoiceGlChart.refused``).
+    The invoice is neither loaded nor written. No transaction is open during the
+    file fetch or the model call. The meter row is committed here, before the
+    caller tries to save the code: the read was paid for either way.
     Raises :class:`AiRecodeRefused` when the read cannot run or fails.
     """
+    from app.models.usage import ExtractionUsage
     from app.services.billing.ai_invoice_meter import check_ai_read
     from app.services.extraction import (
         _detect_structured_format,
@@ -89,52 +137,51 @@ async def recode_gl_with_ai(
     from app.services.extraction_adapters import get_extraction_adapter
     from app.services.storage import _get_object
 
-    del actor_id  # nothing is transitioned or attributed; the caller audits the change
-    if not invoice.file_key:
+    if not target.file_key:
         raise AiRecodeRefused("no document to read")
 
     config = await _resolve_extraction_config(
-        org_settings, organization_id=invoice.organization_id, announce=False
+        org_settings, organization_id=target.organization_id, announce=False
     )
-    file_bytes, _content_type = await _get_object(invoice.file_key)
+    file_bytes, _content_type = await _get_object(target.file_key)
     # The probe opens a PDF to look for a Factur-X attachment: PyMuPDF work,
     # so it runs on a worker thread (services/pdf_reader).
-    structured = await asyncio.to_thread(_detect_structured_format, file_bytes, invoice.file_key)
+    structured = await asyncio.to_thread(_detect_structured_format, file_bytes, target.file_key)
     if structured is not None:
         # A structured e-invoice carries no model suggestion to re-read.
         raise AiRecodeRefused("structured e-invoice")
 
     decision = await check_ai_read(
         db,
-        organization_id=invoice.organization_id,
-        invoice_id=invoice.id,
+        organization_id=target.organization_id,
+        invoice_id=target.id,
         program_type=config.get("program_type"),
         provider=config.get("provider"),
     )
     if not decision.allowed:
         raise AiRecodeRefused(f"AI reading paused ({decision.reason})")
 
-    chart = await load_invoice_gl_chart(db, invoice.organization_id, invoice.entity_id)
+    chart = await load_invoice_gl_chart(db, target.organization_id, target.entity_id)
     if chart.catalog:
         config["gl_account_catalog"] = chart.catalog
+    await db.commit()  # reads only; the model call holds no transaction
     result = await get_extraction_adapter(config).extract(
-        file_bytes=file_bytes, file_key=invoice.file_key, mime_type="application/pdf"
+        file_bytes=file_bytes, file_key=target.file_key, mime_type="application/pdf"
     )
-
-    from app.models.usage import ExtractionUsage
 
     usage = result.usage
     db.add(
         ExtractionUsage(
-            invoice_id=invoice.id,
+            invoice_id=target.id,
             provider=result.provider or config.get("provider", "unknown"),
             program_type=config.get("program_type", "platform"),
             period=datetime.now(UTC).strftime("%Y-%m"),
             success=bool(result.success),
-            organization_id=invoice.organization_id,
+            organization_id=target.organization_id,
             **(usage.as_columns() if usage else {}),
         )
     )
+    await db.commit()
     if not result.success:
         raise AiRecodeRefused("the extraction adapter returned a failure")
 
@@ -144,7 +191,8 @@ async def recode_gl_with_ai(
         and result.suggested_gl_account.confidence >= 0.7
         and not await chart.refused(db, suggested)
     ):
-        invoice.gl_account = suggested
+        return suggested
+    return None
 
 
 @dataclass
@@ -169,10 +217,14 @@ class RecodeReport:
     """Outcome of one pass. The skip buckets **partition** the matched set:
     every one of `matched` invoices lands in exactly one of `changes`, the
     `skipped_*` counters, or (dry-run + AI) `ai_candidates`, so the numbers an
-    operator reads always reconcile against `matched`."""
+    operator reads always reconcile against `matched`. (`skipped_immutable`,
+    `skipped_still_extracting` and `skipped_no_vendor` count invoices the scope
+    left out, so they stand beside `matched`, not inside it.)"""
 
     matched: int = 0
     skipped_immutable: int = 0
+    # An AI read is under way and will set the GL code itself (decisions §996).
+    skipped_still_extracting: int = 0
     skipped_no_vendor: int = 0
     skipped_no_change: int = 0
     # The vendor has no learned `gl_account` correction at all, and AI fallback
@@ -182,7 +234,13 @@ class RecodeReport:
     skipped_ai_failed: int = 0
     # The vendor prior exists but isn't a live code in this invoice's effective
     # chart (shared ∪ its own entity), and AI fallback wasn't requested.
+    # Also a code the chart stopped admitting while the pass ran.
     skipped_invalid_code: int = 0
+    # Someone else got to the invoice while the pass ran: it was edited, sent
+    # on, deleted, or a new AI read of it began. It keeps what it was given.
+    skipped_changed_during_run: int = 0
+    # Saving this one failed. The others are unaffected.
+    skipped_not_saved: int = 0
     # Number of invoices a non-dry AI pass would attempt. Only populated
     # when `dry_run=True and include_ai_fallback=True` — gives the
     # operator a candidate count without actually firing (and billing
@@ -201,11 +259,14 @@ class RecodeReport:
             "by_source": dict(self.by_source),
             "skipped": {
                 "immutable_status": self.skipped_immutable,
+                "still_extracting": self.skipped_still_extracting,
                 "no_vendor": self.skipped_no_vendor,
                 "no_change": self.skipped_no_change,
                 "no_prior_no_ai": self.skipped_no_prior_no_ai,
                 "ai_failed": self.skipped_ai_failed,
                 "invalid_code": self.skipped_invalid_code,
+                "changed_during_run": self.skipped_changed_during_run,
+                "not_saved": self.skipped_not_saved,
             },
             "changes": [
                 {
@@ -267,6 +328,14 @@ class _ActiveChart:
             return True
         return False
 
+    def refuses(self, code: str, entity_id: uuid.UUID | None) -> bool:
+        """Whether ``code`` may not land on an invoice of ``entity_id``: the
+        rule ``extraction.InvoiceGlChart.refused`` applies when it is saved. An
+        empty chart takes any code but one that is another entity's (§199)."""
+        if self.is_empty_for(entity_id):
+            return any(code in codes for codes in self.by_entity.values())
+        return not self.is_valid_for(code, entity_id)
+
 
 async def _load_active_chart(db: AsyncSession, organization_id: uuid.UUID) -> _ActiveChart:
     rows = (
@@ -318,6 +387,7 @@ class _ScopeQuery:
     eligible: list[Invoice]
     skipped_immutable: int
     skipped_no_vendor: int
+    skipped_still_extracting: int
 
 
 async def _select_scope(
@@ -327,7 +397,8 @@ async def _select_scope(
 ) -> _ScopeQuery:
     """Resolve filter → eligible rows + skip-bucket counts.
 
-    Eligibility (immutable-status + must-have-vendor) is pushed into
+    Eligibility (immutable-status + must-have-vendor + not being read, whose
+    code the read would overwrite, decisions §996) is pushed into
     SQL so we don't ferry the org's entire invoice history into Python
     just to discard most of it.
 
@@ -360,6 +431,7 @@ async def _select_scope(
         *base_filters,
         Invoice.status.notin_(_IMMUTABLE_STATUSES),
         Invoice.vendor_id.is_not(None),
+        ~read_in_progress(),
     )
     rows = (await db.execute(eligible_q)).scalars().all()
 
@@ -386,11 +458,113 @@ async def _select_scope(
         )
     ).scalar() or 0
 
+    still_extracting_count = (
+        await db.execute(
+            select(func.count())
+            .select_from(Invoice)
+            .where(*base_filters, Invoice.vendor_id.is_not(None), read_in_progress())
+        )
+    ).scalar() or 0
+
     return _ScopeQuery(
         eligible=list(rows),
         skipped_immutable=int(immutable_count),
         skipped_no_vendor=int(no_vendor_count),
+        skipped_still_extracting=int(still_extracting_count),
     )
+
+
+async def _still_as_read(
+    db: AsyncSession, target: RecodeTarget, *, lock: bool = False
+) -> Invoice | None:
+    """The invoice as it is now, or None when it may no longer be re-coded on
+    what the pass read: gone, sent on, being read, or changed. Only with
+    ``lock`` does the answer hold until the transaction ends."""
+    stmt = select(Invoice).where(Invoice.id == target.id)
+    if lock:
+        stmt = stmt.with_for_update()
+    invoice = (
+        await db.execute(stmt.execution_options(populate_existing=True))
+    ).scalar_one_or_none()
+    if (
+        invoice is None
+        or invoice.status in _IMMUTABLE_STATUSES
+        or not target.still_describes(invoice)
+        or await being_read(db, invoice)
+    ):
+        return None
+    return invoice
+
+
+class _Outcome(Enum):
+    applied = "applied"
+    changed = "changed"
+    invalid_code = "invalid_code"
+
+
+async def _apply(
+    db: AsyncSession,
+    target: RecodeTarget,
+    code: str,
+    *,
+    source: str,
+    actor_id: uuid.UUID | None,
+    org_settings: dict | None,
+    run_at: datetime,
+) -> _Outcome:
+    """Save one code in a transaction of its own, judged again under the
+    invoice's lock (lock order: invoice, then its job). Commits only when it
+    applied; otherwise the caller rolls back, which frees the lock."""
+    from app.services.audit_dispatch import dispatch_audit
+    from app.services.extraction import load_invoice_gl_chart
+    from app.services.review import reset_signed_chain_on_change
+
+    invoice = await _still_as_read(db, target, lock=True)
+    if invoice is None:
+        return _Outcome.changed
+    if source == "vendor_prior":
+        learned = await _load_priors(db, {target.vendor_id})
+        if learned.get(target.vendor_id) != code:
+            return _Outcome.changed
+    chart = await load_invoice_gl_chart(db, invoice.organization_id, invoice.entity_id)
+    if await chart.refused(db, code):
+        return _Outcome.invalid_code
+
+    if invoice.status == InvoiceStatus.pending:
+        # No read is coming, but its queue row may still be there. It goes with
+        # the edit, as at the edit doors (§996), so nothing reads over the code.
+        await drop_job(db, invoice.id)
+    invoice.gl_account = code
+    # Approval levels are routed on the GL code, so sign-offs given to the old
+    # one are discarded, as `PATCH /invoices/{id}` does. The checks behind
+    # `warnings` do not read the code, so there is nothing to refresh.
+    await reset_signed_chain_on_change(
+        db,
+        invoice,
+        actor_id=actor_id,
+        changed_fields={"gl_account"},
+        org_settings=org_settings,
+    )
+    # Everything that can refuse is behind us: in lambda mode an audit row is
+    # sent at once, where no rollback reaches it.
+    await db.flush()
+    await dispatch_audit(
+        db,
+        correlation_id=uuid.uuid4(),
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action="invoice.gl_recoded",
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details={
+            "old_gl": target.gl_account,
+            "new_gl": code,
+            "source": source,
+            "bulk_run_at": run_at.isoformat(),
+        },
+    )
+    await db.commit()
+    return _Outcome.applied
 
 
 async def bulk_recode_gl(
@@ -407,24 +581,76 @@ async def bulk_recode_gl(
 ) -> RecodeReport:
     """Run the bulk GL re-code pass. See module docstring for details.
 
-    `ai_runner` is an optional injected coroutine (signature:
-    `async (db, invoice, *, actor_id, org_settings) -> None` — exactly what
-    :func:`recode_gl_with_ai` accepts) used when `include_ai_fallback=True`.
-    Defaults to :func:`recode_gl_with_ai`. Tests inject a fake to avoid
-    spinning up the real S3 / vision-adapter machinery.
+    A pass that writes commits ``db`` (and ``ctrl_db``, whose reads would
+    otherwise keep a transaction open through the AI reads) as it goes, and
+    rolls ``db`` back past an invoice it could not save, so the caller must
+    have nothing else pending on either. What was saved before a failure stays
+    saved, and the report counts exactly that.
+
+    `ai_runner` is an optional injected coroutine with the signature of
+    :func:`suggest_gl_with_ai`, the default, used when
+    `include_ai_fallback=True`. Tests inject a fake to avoid spinning up the
+    real S3 / vision-adapter machinery.
     """
     report = RecodeReport(dry_run=dry_run)
 
     active_chart = await _load_active_chart(db, organization_id)
     scope = await _select_scope(db, organization_id, filt)
 
-    eligible = scope.eligible
+    eligible = [RecodeTarget.of(invoice) for invoice in scope.eligible]
     report.skipped_immutable = scope.skipped_immutable
     report.skipped_no_vendor = scope.skipped_no_vendor
+    report.skipped_still_extracting = scope.skipped_still_extracting
     report.matched = len(eligible)
 
-    vendor_ids = {inv.vendor_id for inv in eligible if inv.vendor_id}
-    priors = await _load_priors(db, vendor_ids)
+    priors = await _load_priors(db, {t.vendor_id for t in eligible if t.vendor_id})
+
+    if not dry_run:
+        await db.commit()
+        if ctrl_db is not None:
+            await ctrl_db.commit()
+    run_at = datetime.now(UTC)
+
+    async def settle(target: RecodeTarget, code: str, source: str) -> None:
+        """Save one code (or, in a dry run, only list it) and count what
+        became of it: one bucket, whatever happens."""
+        if not dry_run:
+            try:
+                outcome = await _apply(
+                    db,
+                    target,
+                    code,
+                    source=source,
+                    actor_id=actor_id,
+                    org_settings=org_settings,
+                    run_at=run_at,
+                )
+                if outcome is not _Outcome.applied:
+                    await db.rollback()
+            except Exception as exc:  # noqa: BLE001 — counted; class name only
+                await db.rollback()
+                logger.warning(
+                    "Re-code of invoice %s not saved: %s", target.id, exc.__class__.__name__
+                )
+                report.skipped_not_saved += 1
+                return
+            if outcome is _Outcome.changed:
+                report.skipped_changed_during_run += 1
+                return
+            if outcome is _Outcome.invalid_code:
+                report.skipped_invalid_code += 1
+                return
+        report.changes.append(
+            RecodeChange(
+                invoice_id=target.id,
+                invoice_number=target.invoice_number,
+                vendor_name=target.vendor_name or "",
+                old_gl=target.gl_account,
+                new_gl=code,
+                source=source,
+            )
+        )
+        report.by_source[source] += 1
 
     # First pass: priors-only. Cheap, free, hits as many invoices as the
     # learned cache covers.
@@ -436,44 +662,22 @@ async def bulk_recode_gl(
     # counting it under both made the report's buckets sum to more than
     # `matched`, and filed an invoice that HAS a learned code under the bucket
     # the UI labels "no learned code".
-    no_prior: list[Invoice] = []
-    invalid_prior: list[Invoice] = []
-    for inv in eligible:
-        prior_code = priors.get(inv.vendor_id)
+    no_prior: list[RecodeTarget] = []
+    invalid_prior: list[RecodeTarget] = []
+    for target in eligible:
+        prior_code = priors.get(target.vendor_id)
         if prior_code is None:
-            no_prior.append(inv)
-            continue
-
-        if not active_chart.is_empty_for(inv.entity_id) and not active_chart.is_valid_for(
-            prior_code, inv.entity_id
-        ):
+            no_prior.append(target)
+        elif active_chart.refuses(prior_code, target.entity_id):
             # Cached value isn't in this invoice's effective chart (shared ∪ the
             # invoice's own entity) — don't apply, but try AI fallback if the
             # operator opted in. An entity-B-only code is rejected here for an
             # entity-A invoice even though it's a live code elsewhere in the org.
-            # `is_empty_for` is per THIS invoice's entity: a subsidiary with no
-            # chart of its own still accepts any code even when another
-            # subsidiary in the same org has a populated one.
-            invalid_prior.append(inv)
-            continue
-
-        if inv.gl_account == prior_code:
+            invalid_prior.append(target)
+        elif target.gl_account == prior_code:
             report.skipped_no_change += 1
-            continue
-
-        report.changes.append(
-            RecodeChange(
-                invoice_id=inv.id,
-                invoice_number=inv.invoice_number,
-                vendor_name=inv.vendor_name or "",
-                old_gl=inv.gl_account,
-                new_gl=prior_code,
-                source="vendor_prior",
-            )
-        )
-        report.by_source["vendor_prior"] += 1
-        if not dry_run:
-            inv.gl_account = prior_code
+        else:
+            await settle(target, prior_code, "vendor_prior")
 
     # Second pass: AI fallback for invoices with no usable prior — an absent
     # prior and a rejected one both qualify.
@@ -485,86 +689,43 @@ async def bulk_recode_gl(
     # try. Operators get an `ai_candidates` count
     # so they know what a non-dry pass would attempt; if that number
     # looks reasonable they re-issue with `dry_run=false`.
-    needs_ai: list[Invoice] = [*no_prior, *invalid_prior]
-    if needs_ai and include_ai_fallback:
-        if dry_run:
-            report.ai_candidates = len(needs_ai)
-        else:
-            if ai_runner is None:
-                ai_runner = recode_gl_with_ai
-
-            for inv in needs_ai:
-                old_gl = inv.gl_account
-                try:
-                    # GL-only (`recode_gl_with_ai`): the invoice's own chart
-                    # judges the code, the AI-read gate and meter apply
-                    # (decisions §253), and no other field or status moves.
-                    await ai_runner(
-                        db,
-                        inv,
-                        actor_id=actor_id,
-                        org_settings=org_settings,
-                    )
-                except Exception as exc:
-                    # Class only — an extraction exception can carry document
-                    # PII, and a traceback would put it in the log sink.
-                    logger.warning(
-                        "AI re-code failed for invoice %s: %s", inv.id, exc.__class__.__name__
-                    )
-                    report.skipped_ai_failed += 1
-                    continue
-
-                new_gl = inv.gl_account
-                if new_gl is None or new_gl == old_gl:
-                    report.skipped_no_change += 1
-                    continue
-
-                report.changes.append(
-                    RecodeChange(
-                        invoice_id=inv.id,
-                        invoice_number=inv.invoice_number,
-                        vendor_name=inv.vendor_name or "",
-                        old_gl=old_gl,
-                        new_gl=new_gl,
-                        source="ai",
-                    )
-                )
-                report.by_source["ai"] += 1
-
-    elif needs_ai and not include_ai_fallback:
+    needs_ai = [*no_prior, *invalid_prior]
+    if not include_ai_fallback:
         # Nothing else will touch these, so this is where they land for good —
         # one bucket each, never both. With AI fallback ON their disposition
-        # comes from the AI leg instead (a change, `ai_failed`, `no_change`, or
-        # `ai_candidates` in a dry run), which is why neither counter is bumped
+        # comes from the AI leg instead, which is why neither counter is bumped
         # there: run the default priors-only pass to size how many priors the
         # chart rejected.
         report.skipped_no_prior_no_ai += len(no_prior)
         report.skipped_invalid_code += len(invalid_prior)
+        return report
+    if dry_run:
+        report.ai_candidates = len(needs_ai)
+        return report
 
-    # Audit log + commit when persisting. Route through dispatch_audit (the
-    # mode-aware chokepoint every other mutation uses), NOT the low-level
-    # log_action shim — so in `lambda` audit mode these recode rows go to SQS
-    # like the rest of the trail instead of being written on a foreign path.
-    if not dry_run and report.changes:
-        from app.services.audit_dispatch import dispatch_audit
-
-        for change in report.changes:
-            await dispatch_audit(
-                db,
-                correlation_id=uuid.uuid4(),
-                organization_id=organization_id,
-                actor_id=actor_id,
-                action="invoice.gl_recoded",
-                entity_type="invoice",
-                entity_id=change.invoice_id,
-                details={
-                    "old_gl": change.old_gl,
-                    "new_gl": change.new_gl,
-                    "source": change.source,
-                    "bulk_run_at": datetime.now(UTC).isoformat(),
-                },
+    ai_runner = ai_runner or suggest_gl_with_ai
+    for target in needs_ai:
+        try:
+            # Asked without a lock, so a read is not paid for an invoice that
+            # has already moved on. `_apply` decides.
+            open_to_it = await _still_as_read(db, target) is not None
+            await db.commit()
+            code = await ai_runner(db, target, org_settings=org_settings) if open_to_it else None
+            await db.commit()
+        except Exception as exc:  # noqa: BLE001 — counted; one read never stops the pass
+            # Class only — an extraction exception can carry document
+            # PII, and a traceback would put it in the log sink.
+            await db.rollback()
+            logger.warning(
+                "AI re-code failed for invoice %s: %s", target.id, exc.__class__.__name__
             )
-
-        await db.commit()
+            report.skipped_ai_failed += 1
+            continue
+        if not open_to_it:
+            report.skipped_changed_during_run += 1
+        elif code is None or code == target.gl_account:
+            report.skipped_no_change += 1
+        else:
+            await settle(target, code, "ai")
 
     return report

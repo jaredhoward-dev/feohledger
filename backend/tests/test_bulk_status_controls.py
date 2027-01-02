@@ -920,14 +920,14 @@ def test_every_skip_the_bulk_endpoint_writes_itself_is_coded():
     reason=...)` in its body is an English-only row beside localized ones."""
     import inspect
 
-    from app.api import invoices
+    from app.api import invoice_entry, invoices
 
     body = inspect.getsource(invoices.bulk_status_change)
     assert "BulkStatusSkip(" not in body
     for code in (
         invoices.INVOICE_BULK_NOT_FOUND,
         invoices.INVOICE_STATUS_IMMUTABLE,
-        invoices.INVOICE_STILL_EXTRACTING,
+        invoice_entry.INVOICE_STILL_EXTRACTING,
         invoices.INVOICE_RECALL_ONE_AT_A_TIME,
         invoices.INVOICE_BULK_REFUSED,
     ):

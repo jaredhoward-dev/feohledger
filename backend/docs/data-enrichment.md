@@ -490,7 +490,11 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   also already excluded from future consolidation scans, which only see
   `active` / `unverified`.)
 - **Row-locks** the canonical + every duplicate (`SELECT … FOR UPDATE`, id order)
-  so two concurrent merges can't interleave.
+  so two concurrent merges can't interleave, and an ERP sync beside it locks in the same
+  order (`vendor-management.md` § Vendor lock order). It then locks every row it
+  will write, **without waiting while it holds a vendor**: if one is busy (its
+  payment is being voided, say) it lets everything go, waits for that row, and
+  starts again, reading and judging everything afresh (decisions §1005).
 - **Idempotent** — a re-run with the FKs already moved and the duplicates already
   inactive reassigns zero rows and re-deactivates nothing (200, empty counts).
 - **Audited** — a PII-free `vendor.merged` audit row on the canonical vendor
@@ -527,6 +531,10 @@ What the merge does, in one tenant transaction (`app/services/vendor_merge.py`):
   A **duplicate whose own sanctions screen is an unresolved `match` or
   `review`** → 409 `vendor_merge_unresolved_screen` (decisions §946): its
   invoices would leave that hold unjudged.
+  A **vendor, ERP link or row to be moved that stayed busy** for the whole of
+  `FEOH_PAYMENT_INVOICE_LOCK_TIMEOUT_MS` → 409 `vendor_merge_busy` (decisions
+  §1005): nothing was written; send it again. A card mint holds its vendor
+  through the issuer's call, so one slow mint can cause it.
   Each is a coded refusal (`{code, message, params}`,
   `api/refusals.py::coded_refusal`) so the web app states it in the reader's
   language: `vendor_merge_self`, `vendor_merge_no_duplicates`,
@@ -739,7 +747,7 @@ named fields change, never a silent overwrite of everything.
   payment — but `FEOH_VENDOR_RESCREEN_ENABLED` is off by default, so the
   vendor dashboard and the screening review queue could show a stale `clear`
   indefinitely. Best-effort inside a SAVEPOINT: a provider outage never fails
-  the apply. `address` / `website` are not identity fields and do not
+  the apply, but an answer that cannot be stored does (503, decisions §988). `address` / `website` are not identity fields and do not
   re-screen (a real provider is a metered call).
 
 ## Config (org settings, all safe defaults — no key required)

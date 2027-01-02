@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, ROLE_CFO, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.database import get_control_db
@@ -51,6 +52,7 @@ from app.services.billing.ai_invoice_meter import (
     parse_spend_cap,
     summarize,
 )
+from app.services.billing.ai_overage import with_reported_units
 from app.services.billing.plan_preview import (
     STALE_QUOTE,
     PlanChangeQuote,
@@ -303,6 +305,7 @@ async def get_subscription(
         cap=parse_spend_cap(org.settings),
         now=datetime.now(UTC),
     )
+    ai_summary = with_reported_units(ai_summary, org.settings)
 
     return BillingSummaryResponse(
         provider=_resolve_provider(org),
@@ -393,6 +396,7 @@ async def set_spending_cap(
         cap=cap,
         now=datetime.now(UTC),
     )
+    summary = with_reported_units(summary, settings_dict)
     return SpendCapResponse(
         monthly_spend_cap=str(cap) if cap is not None else None,
         ai_usage=_ai_usage_view(summary, currency=plan.currency if plan else "USD"),
@@ -469,7 +473,16 @@ class PlanChangePreviewResponse(BaseModel):
     clears_scheduled_change: bool = False
 
 
-@router.post("/change-plan/preview", response_model=PlanChangePreviewResponse)
+@router.post(
+    "/change-plan/preview",
+    response_model=PlanChangePreviewResponse,
+    responses=refusal_responses(
+        {
+            404: "Plan change not available.",
+            409: "Billing cannot make this change now; the code says why.",
+        }
+    ),
+)
 async def preview_subscription_plan_change(
     body: PlanChangePreviewRequest,
     org: Organization = Depends(get_tenant),
@@ -550,7 +563,16 @@ class PlanChangeResponse(BaseModel):
     effective_at: datetime | None = None
 
 
-@router.post("/change-plan", response_model=PlanChangeResponse)
+@router.post(
+    "/change-plan",
+    response_model=PlanChangeResponse,
+    responses=refusal_responses(
+        {
+            404: "Plan change not available.",
+            409: "Billing cannot make this change now; the code says why.",
+        }
+    ),
+)
 async def change_subscription_plan(
     body: PlanChangeRequest,
     org: Organization = Depends(get_tenant),
@@ -620,7 +642,16 @@ class KeepPlanResponse(BaseModel):
     plan_code: str
 
 
-@router.post("/scheduled-change/cancel", response_model=KeepPlanResponse)
+@router.post(
+    "/scheduled-change/cancel",
+    response_model=KeepPlanResponse,
+    responses=refusal_responses(
+        {
+            404: "Plan change not available.",
+            409: "Billing cannot make this change now; the code says why.",
+        }
+    ),
+)
 async def cancel_scheduled_plan_change(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_CFO)),
@@ -826,7 +857,16 @@ class DefaultPaymentMethodRequest(BaseModel):
     setup_intent_id: str = Field(min_length=1, max_length=255)
 
 
-@router.post("/payment-method/default", response_model=PaymentMethodsResponse)
+@router.post(
+    "/payment-method/default",
+    response_model=PaymentMethodsResponse,
+    responses=refusal_responses(
+        {
+            404: "No such card setup.",
+            409: "The card is not confirmed yet, or billing is not configured.",
+        }
+    ),
+)
 async def set_default_payment_method(
     body: DefaultPaymentMethodRequest,
     org: Organization = Depends(get_tenant),

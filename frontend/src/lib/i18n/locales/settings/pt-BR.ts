@@ -252,6 +252,18 @@ export const messages = {
 	'org.residency.alignment.unknownUnrecognised':
 		'Esta instância declara uma região que não está entre os valores suportados, portanto não é possível confirmar se a definição é cumprida.',
 	'org.residency.alignment.advisory': 'Apenas informativo — esta verificação não bloqueia nada.',
+	'org.residency.ai.title':
+		'Local de processamento da IA',
+	'org.residency.ai.pinned':
+		'Todas as solicitações ao Claude são limitadas aos Estados Unidos. Se você usa sua própria chave da Anthropic, a Anthropic cobra uma tarifa mais alta por isso.',
+	'org.residency.ai.noRegionChosen':
+		'Nenhuma região foi salva, portanto o Claude pode processar solicitações fora dos Estados Unidos. Salve Estados Unidos para limitá-las ao país.',
+	'org.residency.ai.regionNotOffered':
+		'O Claude não pode ser limitado a esta região: {region}. As solicitações podem ser processadas em outro lugar.',
+	'org.residency.ai.modelUnsupported':
+		'Estados Unidos está salvo, mas um modelo de IA em uso aqui não pode ser limitado a uma região. As solicitações podem ser processadas em outro lugar.',
+	'org.residency.ai.scope':
+		'Isso vale apenas para o Claude, não para outro provedor de IA que você conectar.',
 	'org.residency.save': 'Salvar região',
 	'org.residency.toast.saved': 'Região de residência de dados atualizada',
 	'org.residency.toast.loadFailed': 'Falha ao carregar a residência de dados',
@@ -473,9 +485,11 @@ export const messages = {
 	'org.erp.help.netsuiteCertificateId': 'Exibido na página OAuth 2.0 Client Credentials Setup do NetSuite depois que o certificado é mapeado para esta integração e função.',
 	'org.erp.help.netsuitePrivateKey': 'A chave privada PEM do certificado mapeado (RSA de 3072 ou 4096 bits, ou EC P-256, P-384 ou P-521), sem frase secreta. Ela é armazenada criptografada e nunca mais é exibida.',
 	'org.erp.field.netsuite_status_sync': 'Sincronização do status de pagamento',
+	'org.erp.field.dynamics_365_bc_status_sync': 'Sincronização do status de pagamento',
 	'org.erp.option.off': 'Desativada',
 	'org.erp.option.on': 'Ativada',
 	'org.erp.help.netsuiteStatusSync': 'Desativada, o NetSuite funciona como antes: uma fatura enviada para lá é concluída aqui como Concluída e os pagamentos não são gravados de volta. Ative somente depois de um teste completo com uma conta sandbox do NetSuite: assim as faturas enviadas continuam a pagar aqui, os pagamentos são lidos do NetSuite e os pagamentos do FeohLedger são gravados lá. A sincronização de status também precisa estar ativada na implantação.',
+	'org.erp.help.businessCentralStatusSync': 'Desativada, o Business Central funciona como antes: uma fatura enviada para lá é concluída aqui como Concluída. Ative somente depois de um teste completo com um ambiente sandbox do Business Central: assim as faturas enviadas continuam abertas aqui até o Business Central mostrá-las como pagas, e o FeohLedger lê esse pagamento. O FeohLedger não pagará essas faturas, porque o Business Central não oferece como lançar o pagamento lá. O registro do aplicativo também precisa de acesso de leitura à API Analytics, e a sincronização de status precisa estar ativada na implantação.',
 	'org.erp.oauth.byoSummary': 'Usar seu próprio aplicativo (avançado)',
 	'org.erp.oauth.byoRequiredHint': 'O FeohLedger não tem um aplicativo do {erp} configurado neste servidor, então informe o ID do cliente e o segredo de um aplicativo que você registrou no {erp}.',
 	'org.erp.oauth.redirectUri': 'URI de redirecionamento',
@@ -866,6 +880,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Enviamos para {email} um link para escolher uma nova senha. A senha anterior não funciona mais. O link funciona uma única vez e expira em {expires}.',
 	'admin.users.toast.resetFailed': 'Falha ao redefinir a senha',
+	'admin.users.toast.resendHeld': "{email} recebeu um link na última hora. Ele vale até {date}; nada novo foi enviado.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Senha redefinida, mas não foi possível encerrar as sessões existentes do usuário. Redefina a senha novamente para tentar de novo.',
 	'admin.users.modal.edit.saving': 'Salvando...',
 	'admin.users.modal.edit.save': 'Salvar alterações',
@@ -1821,6 +1836,7 @@ export const messages = {
 	'admin.users.ownership.hint': "Você é o proprietário deste espaço de trabalho e pode passá-lo para {name}.",
 	'admin.users.ownership.transfer': "Transferir propriedade",
 	'admin.users.ownerProtected': "O proprietário não pode ser removido nem desativado. Transfira a propriedade primeiro. Se o proprietário saiu, um administrador pode reivindicar a propriedade.",
+	'admin.users.ownerInvitationHeld': "Este convite torna a pessoa proprietária do espaço de trabalho. Você só pode enviá-lo novamente.",
 	'admin.users.ownerAdminLocked': "Só o proprietário pode tirar a própria função de administrador.",
 	'admin.users.ownerHelp': "O proprietário é a pessoa a quem este espaço de trabalho pertence. Ninguém mais pode removê-lo nem tirar a função de administrador dele, e ele sempre pode recuperar o acesso de administrador.",
 	'admin.users.ownerSelfTransferHint': "Para passar a propriedade, abra a linha da pessoa e escolha Transferir propriedade.",
@@ -1987,10 +2003,8 @@ export const messages = {
 	'admin.users.heldRoles': "Papéis retidos: {roles}",
 	'admin.users.heldRolesTitle': "Um membro da equipe de um parceiro que já saiu adicionou esta pessoa. Confirme-a para liberar estes papéis.",
 	'admin.users.ownerAccountLocked': "Só o proprietário pode alterar o próprio e-mail, redefinir a própria senha ou encerrar as próprias sessões.",
-	'admin.users.ownerEmail.title': "Confirme seu novo e-mail",
-	'admin.users.ownerEmail.body': "O endereço de acesso do proprietário só muda com sua senha e, se tiver, seu segundo fator. A partir de agora você entrará com {email}.",
-	'admin.users.ownerEmail.confirm': "Salvar e-mail",
-	'admin.users.ownerEmail.busy': "Salvando…",
+	'admin.users.ownEmailElsewhere': "Você altera o próprio e-mail no seu perfil e confirma pelo novo endereço.",
+	'admin.users.ownEmailElsewhere.link': "Abrir seu perfil",
 	'admin.users.row.confirmHeld': "Confirmar e liberar papéis",
 	'admin.users.rehome.action': "Tornar da nossa equipe",
 	'admin.users.rehome.note': "Não está mais com o parceiro que a adicionou",

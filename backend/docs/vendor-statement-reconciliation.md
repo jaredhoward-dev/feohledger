@@ -467,10 +467,16 @@ Audit `details` never carry PII / banking data.
 ## Close-readiness (period-close tie-in)
 
 `GET /vendor-statements/close-readiness` answers *"can we close the period, or
-does a vendor still have a material unreconciled balance?"* For every **open**
-run in scope, newest-first, keeping only the **most recent run per vendor** (a
-prior run is superseded by the vendor's latest statement), it sums
-`line_unreconciled_amount` over the run's still-`unresolved` lines. A vendor
+does a vendor still have a material unreconciled balance?"* It takes the
+**open** runs in scope and keeps the latest one per **vendor, currency and
+entity**, because a statement speaks only for the ledger it was matched against
+(decisions §1018). A supplier's EUR statement does not supersede its USD one,
+and in the consolidated view one subsidiary's run does not supersede another's,
+so a vendor can appear more than once in `blocking_vendors`. Latest means the
+latest `statement_date`, then the latest run of that date: loading an older
+statement afterwards supersedes nothing. A run whose vendor row is gone
+(`vendor_id` NULL) is always judged. For each run kept, it sums
+`line_unreconciled_amount` over the still-`unresolved` lines. A vendor
 whose unreconciled total **exceeds** the materiality threshold is a
 `blocking_vendor`; the period is `is_close_ready` only when no vendor blocks.
 
@@ -531,8 +537,9 @@ resolve reuses the rate for five minutes, and a provider outage serves the last
 good one for up to an hour after it was fetched, then blocks as "no rate" does.
 `fx_rates[]` on the response lists each rate used (`source_currency`,
 `target_currency`, `rate`, `as_of`, `stale`), whether or not the vendor it
-judged is still blocking. The web card does not show it yet
-(`../../docs/followups.md`).
+judged is still blocking. The web card shows the oldest rate's time under the
+threshold ("Rates as of …"), as a warning when any rate is `stale`
+(`ui/FxRatesAsOf.svelte`, decisions §985).
 
 ## Intake paths
 

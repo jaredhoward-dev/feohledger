@@ -53,6 +53,7 @@ from app.models.peppol_transmission import PeppolTransmission
 from app.services.audit_dispatch import dispatch_audit
 from app.services.e_invoice import (
     EInvoiceValidationError,
+    UnsupportedDocumentTypeError,
     parse_e_invoice,
 )
 from app.services.peppol_adapters import UnknownPeppolProviderError, get_peppol_adapter
@@ -195,6 +196,11 @@ async def receive_peppol_message(
                     mime_type="application/xml",
                     filename="inbound.xml",
                 )
+            except UnsupportedDocumentTypeError as exc:
+                # A credit note must never be booked as a bill we owe.
+                logger.warning("PEPPOL inbound rejected: not an invoice (%s)", str(exc))
+                result.reason = "unsupported_document_type"
+                return result
             except EInvoiceValidationError as exc:
                 # field/code pairs only — no PII, no document values.
                 logger.warning("PEPPOL inbound rejected: malformed document (%s)", str(exc))

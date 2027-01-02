@@ -19,6 +19,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import PERM_PAYMENT_EXECUTE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal
@@ -55,9 +56,12 @@ from app.services.card_issuance import (
     CARD_CANCEL_ALREADY_CANCELLED,
     CARD_CANCEL_PAYMENT_LIVE,
     CARD_CANCEL_SPENT,
+    CARD_ISSUER_CHANGED,
     CARD_SPENT_STATUSES,
     CardSkip,
+    adapter_to_close_card,
     card_cancel_refusal,
+    card_issuer_matches,
 )
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import (
@@ -599,6 +603,20 @@ async def _require_card_adapter(org: Organization):
         ) from None
 
 
+def _issuer_changed_refusal(card: VirtualCard) -> HTTPException:
+    """409: the workspace's card provider is not the one that issued this card,
+    so nobody we can ask knows it (decisions §1019)."""
+    return HTTPException(
+        status_code=409,
+        detail=coded_refusal(
+            CARD_ISSUER_CHANGED,
+            f"This card was issued by '{card.card_provider}', which is not the card provider "
+            "set now. An admin can set that provider again in Organization Settings, then retry.",
+            provider=card.card_provider,
+        ),
+    )
+
+
 def _card_response(
     card: VirtualCard,
     invoice: Invoice | None = None,
@@ -857,7 +875,17 @@ async def card_dashboard(
     )
 
 
-@router.post("/generate", response_model=CardGenerateResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/generate",
+    response_model=CardGenerateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "Virtual cards are not enabled for this workspace.",
+            409: "An invoice is locked by another action.",
+        }
+    ),
+)
 async def generate_cards(
     body: GenerateCardsRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1268,7 +1296,16 @@ async def _mint_one_locked(
     return card
 
 
-@router.get("/{card_id}/details", response_model=CardDetailsResponse)
+@router.get(
+    "/{card_id}/details",
+    response_model=CardDetailsResponse,
+    responses=refusal_responses(
+        {
+            404: "No such card.",
+            409: "The card provider is suspended, not supported, or not the card's own.",
+        }
+    ),
+)
 async def get_card_details(
     card_id: uuid.UUID,
     response: Response,
@@ -1306,6 +1343,8 @@ async def get_card_details(
     # mock adapter would hand this route the fixture PAN 4242424242424242 and
     # the caller would have no way to tell it apart from the real thing.
     adapter = await _require_card_adapter(org)
+    if not card_issuer_matches(adapter, card):
+        raise _issuer_changed_refusal(card)
     details = await adapter.get_card_details(card.provider_card_id)
 
     return CardDetailsResponse(
@@ -1316,7 +1355,12 @@ async def get_card_details(
     )
 
 
-@router.post("/{card_id}/cancel")
+@router.post(
+    "/{card_id}/cancel",
+    responses=refusal_responses(
+        {404: "No such card.", 409: "The card cannot be cancelled in its current state."}
+    ),
+)
 async def cancel_card(
     card_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1425,7 +1469,11 @@ async def cancel_card(
     # Refuses (409) when the org names an unregistered provider — the mock's
     # `cancel_card` returns True unconditionally, so the row would be marked
     # cancelled while the real card stayed live and chargeable.
-    adapter = await _require_card_adapter(org)
+    # And only the issuer that made the card is asked (§1019): any other answers
+    # 404, which reads as "already closed".
+    adapter = adapter_to_close_card(await _require_card_adapter(org), card)
+    if adapter is None:
+        raise _issuer_changed_refusal(card)
     # Cancel at the provider FIRST, then reflect it in the DB — never the other
     # way round. The fail-safe direction is "dead at the provider, maybe stale
     # in the DB"; the dangerous direction is a card the AP team believes is
@@ -1798,7 +1846,10 @@ async def _record_further_clearing(
     spend after the first settlement was never recorded. Now:
 
     * *Lithic* reports the transaction's CUMULATIVE settled figure, so the
-      clearing adds `reported - amount_charged`. *Mock* reports each clearing's
+      clearing adds `reported` less what that transaction already cleared
+      (`card_transaction_memory.transaction_cleared`): the card's total while
+      it carries one transaction, and nothing yet for a second one, a force
+      post Lithic cannot decline (decisions §1019). *Mock* reports each clearing's
       own figure. *Nium* is not applied: its documented card webhooks describe
       one settlement per authorization and no incremental capture, so a further
       settlement is recorded (`card.clearing_refused`, reason
@@ -1837,7 +1888,11 @@ async def _record_further_clearing(
         reason = "no_amount"
         added = None
     else:
-        added = reported - current if provider == "lithic" else reported
+        if provider == "lithic":
+            already = await memory.transaction_cleared(db, card, transaction_id)
+            added = reported - (current if already is None else already)
+        else:
+            added = reported
         if added <= 0:
             reason = "not_an_increase"
 
@@ -2420,6 +2475,13 @@ async def _apply_card_delivery(org_obj: Organization, delivery: _CardDelivery):
                 # never updated at settlement, while the settlement event's
                 # own `amount` sat unused in scope.
                 settled_amount = settled_reported
+                if card.charged_at is None:
+                    # No authorization stands on the card (it lapsed, or its
+                    # delivery never came), so nothing dated the charge; the
+                    # month's spend and the corporate-card feed read this date
+                    # (decisions §1019). An authorized card keeps its own.
+                    card.charged_at = datetime.now(UTC)
+                    card.merchant_name = merchant
                 if settled_amount is not None:
                     # Persist it: `amount_charged` is what the card detail,
                     # the spend rollups and the corporate-card feed all read,
@@ -2791,7 +2853,13 @@ def _rebate_response(r: CardRebate, currency: str) -> RebateResponse:
     )
 
 
-@router.post("/rebates/{rebate_id}/confirm", response_model=RebateResponse)
+@router.post(
+    "/rebates/{rebate_id}/confirm",
+    response_model=RebateResponse,
+    responses=refusal_responses(
+        {404: "No such rebate.", 409: "The rebate cannot be confirmed from its status."}
+    ),
+)
 async def confirm_rebate(
     rebate_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2830,7 +2898,13 @@ async def confirm_rebate(
     return _rebate_response(rebate, currency)
 
 
-@router.post("/rebates/{rebate_id}/mark-paid", response_model=RebateResponse)
+@router.post(
+    "/rebates/{rebate_id}/mark-paid",
+    response_model=RebateResponse,
+    responses=refusal_responses(
+        {404: "No such rebate.", 409: "The rebate cannot be marked paid from its status."}
+    ),
+)
 async def mark_rebate_paid(
     rebate_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

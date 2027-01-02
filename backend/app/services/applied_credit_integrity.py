@@ -183,6 +183,19 @@ async def applied_credit_conflicts(
     return out
 
 
+def applied_credit_sum_sql():
+    """The credit memos APPLIED to the outer ``Invoice`` row, summed (0 when
+    none): the SQL form of ``payment_runs.applied_credit_totals``, correlated,
+    for a read over the whole book that cannot pass its invoice ids as
+    parameters."""
+    return (
+        select(func.coalesce(func.sum(CreditMemo.amount), 0))
+        .where(CreditMemo.invoice_id == Invoice.id, CreditMemo.status == "applied")
+        .correlate(Invoice)
+        .scalar_subquery()
+    )
+
+
 def applied_credit_conflict_exists():
     """SQL form of :func:`applied_credit_conflicts`, correlated to ``Invoice``.
 

@@ -38,10 +38,6 @@ BR-CO-11/12   Same — the per-allowance and per-charge amounts they sum do
 BR-CO-19/20   BG-14 / BG-26 invoicing periods have no model field.
 BR-CO-21..24  Allowance/charge and payment-instruction detail the model
               does not carry.
-BR-CL-16/23   Payment means (UNCL4461) and unit of measure (UN/ECE Rec 20)
-              get a *shape* check only — we hold no complete copy of either
-              list. See :mod:`app.services.e_invoice.codelists`.
-BR-CL-25      The CEF EAS scheme list is maintained outside the standard.
 ============  =============================================================
 
 Two rules are evaluated in a **reduced** form the model makes exact:
@@ -68,17 +64,18 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.e_invoice.codelists import (
-    ISO_3166_ALPHA2,
     ZERO_RATE_VAT_CATEGORIES,
-    is_plausible_payment_means,
-    is_plausible_unit_code,
     is_valid_country,
     is_valid_currency,
-    is_valid_document_type,
+    is_valid_eas_scheme,
+    is_valid_invoice_type,
+    is_valid_payment_means,
+    is_valid_unit_code,
     is_valid_vat_category,
     vat_category_rule,
 )
 from app.services.e_invoice.model import EInvoiceDocument, EInvoiceParty
+from app.services.e_invoice.official_code_lists import EN16931_COUNTRY_CODES
 from app.services.e_invoice.validate import EInvoiceValidationError, FieldError
 
 _CENTS = Decimal("0.01")
@@ -134,6 +131,14 @@ def _party_code_list_errors(prefix: str, party: EInvoiceParty) -> list[FieldErro
                 "Country code must be a member of ISO 3166-1 alpha-2",
             )
         )
+    if not is_valid_eas_scheme(party.endpoint_scheme_id):
+        errors.append(
+            _err(
+                f"{prefix}.endpoint_scheme_id",
+                "BR-CL-25",
+                "Electronic address scheme must be on the EAS code list, such as 0088 or 9930",
+            )
+        )
     # BR-CO-09 — the party's VAT identifier must be prefixed with the ISO
     # 3166-1 alpha-2 code of the country that issued it (EL for Greece). Our
     # generator always emits `party.tax_id` under `cac:TaxScheme/cbc:ID = VAT`,
@@ -142,7 +147,10 @@ def _party_code_list_errors(prefix: str, party: EInvoiceParty) -> list[FieldErro
     # prefix (a US EIN, an AU ABN) genuinely cannot claim the profile.
     if party.tax_id:
         prefix_letters = party.tax_id.strip().upper().replace(" ", "")[:2]
-        if prefix_letters not in ISO_3166_ALPHA2 and prefix_letters not in _VAT_PREFIX_EXCEPTIONS:
+        if (
+            prefix_letters not in EN16931_COUNTRY_CODES
+            and prefix_letters not in _VAT_PREFIX_EXCEPTIONS
+        ):
             errors.append(
                 _err(
                     f"{prefix}.tax_id",
@@ -170,20 +178,20 @@ def code_list_errors(doc: EInvoiceDocument) -> list[FieldError]:
                 "Document currency must be a member of ISO 4217 (alphabetic)",
             )
         )
-    if not is_valid_document_type(doc.invoice_type_code):
+    if not is_valid_invoice_type(doc.invoice_type_code):
         errors.append(
             _err(
                 "invoice_type_code",
                 "BR-CL-01",
-                "Invoice type code must be a member of UNTDID 1001",
+                "Invoice type code must be an invoice type of UNTDID 1001",
             )
         )
-    if not is_plausible_payment_means(doc.payment_means_code):
+    if not is_valid_payment_means(doc.payment_means_code):
         errors.append(
             _err(
                 "payment_means_code",
                 "BR-CL-16",
-                "Payment means code is not shaped like a UNCL4461 code",
+                "Payment means code must be a member of UNCL4461",
             )
         )
 
@@ -209,12 +217,12 @@ def code_list_errors(doc: EInvoiceDocument) -> list[FieldError]:
                     "Invoiced item VAT category must be a member of the UNCL5305 EN 16931 subset",
                 )
             )
-        if not is_plausible_unit_code(line.unit_code):
+        if not is_valid_unit_code(line.unit_code):
             errors.append(
                 _err(
                     f"lines[{i}].unit_code",
                     "BR-CL-23",
-                    "Unit of measure is not shaped like a UN/ECE Rec 20 code",
+                    "Unit of measure must be a UN/ECE Rec 20 or Rec 21 code, such as C62 or KGM",
                 )
             )
 

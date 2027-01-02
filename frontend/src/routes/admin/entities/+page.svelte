@@ -4,6 +4,7 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import PlanUpgradeNotice from '#lib/components/ui/PlanUpgradeNotice.svelte';
 	import { FEATURE_MULTI_ENTITY } from '#lib/types/planFeatures.ts';
@@ -269,7 +270,7 @@
 						<td class="mono slug-cell" title={entity.slug}>{entity.slug}</td>
 						<td>{entity.currency ?? m('admin.entities.currencyInherited')}</td>
 						<td class="status-col">
-							<span class="status-pills">
+							<BadgeRow>
 								{#if entity.is_default}
 									<Badge tone="accent" variant="default">{m('admin.entities.statusDefault')}</Badge>
 								{/if}
@@ -278,7 +279,7 @@
 								{:else}
 									<Badge tone="muted" variant="inactive">{m('admin.entities.statusInactive')}</Badge>
 								{/if}
-							</span>
+							</BadgeRow>
 						</td>
 						<td class="actions">
 							{#if !entity.is_default}
@@ -498,17 +499,6 @@
 	.mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 0.85rem;
-	}
-
-	/* Default + Active are two independent facts about a row, so the cell carries
-	   both pills rather than collapsing them into one status word. The flex box
-	   is an inner span, not the `<td>` itself — a table cell taken out of the
-	   table layout algorithm loses its row's vertical alignment. */
-	.status-pills {
-		display: inline-flex;
-		gap: 0.35rem;
-		flex-wrap: wrap;
-		align-items: center;
 	}
 
 	.field-hint {

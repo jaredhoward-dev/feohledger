@@ -25,6 +25,9 @@ interface CreateUserResponse extends AdminUser {
 interface ResetUserPasswordResponse extends CreateUserResponse {
 	/** `null` when no session was involved (a fresh link for someone not yet joined). */
 	sessions_revoked: boolean | null;
+	/** `false`: a client owner's invitation went within the last hour and is
+	 *  left to be used; nothing was mailed (decisions §986). */
+	sent: boolean;
 }
 
 interface FetchUsersOptions {

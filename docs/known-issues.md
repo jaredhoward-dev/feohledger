@@ -174,6 +174,17 @@ its own line and the column keeps its fixed 220px in every locale. Pinned by
 `tests-e2e/payments/run-recorded.spec.ts` ("two badges wrap inside the fixed
 Status column") beside `reactivity/layout-stability.spec.ts`, which found it.
 
+*Amended 2026-12-26 (decisions §1028):* the row is now the shared
+`ui/BadgeRow`, used by every fixed-table cell that can hold two pills, and the
+diagnosis below was half right. "Requiere director financiero" measures about
+236px on its own, so that one badge, which could not wrap until decisions §773,
+was the overflow; two badges side by side already had a line break between
+them. The same shape was live elsewhere in pills §773 did not reach: /vendors'
+screening verdict (de), the users directory's role names (de, es, fr, pt-BR),
+and /exceptions' type names, which were cut off with an ellipsis and no way to
+read the rest. Pinned by `src/lib/a11y/badgeRow.test.ts` and, in all six
+locales at 390px and 1280px and at 200% text, by `run-recorded.spec.ts`.
+
 **Found:** 2026-12-08, running `layout-stability.spec.ts` "/payments runs (es)".
 A draft run that needs CFO sign-off renders two badges on one line; "Borrador"
 plus "Requiere director financiero" is 238px, wider than the column.

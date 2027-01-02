@@ -55,6 +55,7 @@ from app.schemas.discount import (
     DiscountOfferCreate,
     DiscountOfferResponse,
     DiscountROIResponse,
+    DiscountTier,
     OptimizerRecommendation,
     OptimizerRequest,
     OptimizerResponse,
@@ -99,6 +100,9 @@ DISCOUNT_OFFER_INVOICE_CURRENCY_UNKNOWN = "discount_offer_invoice_currency_unkno
 #: offer can never be deducted by a run (`discount_capture.applicable_discounts`)
 #: nor captured, so it was a promise the ledger could only break.
 DISCOUNT_OFFER_INVOICE_CURRENCY_MISMATCH = "discount_offer_invoice_currency_mismatch"
+#: A scale that cannot be stored: two rungs for one day, or a percent that
+#: rounds onto 0 or 100 (422, decisions §1016).
+DISCOUNT_TIERS_INVALID = "discount_tiers_invalid"
 #: A vendor-scoped `POST /offers` with no `currency`, whose vendor's open
 #: invoices do not share exactly one: the base the caller typed states no
 #: currency and none can be proved, so the caller must name it (422).
@@ -183,6 +187,24 @@ _BULK_REFUSAL_MESSAGES = {
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _parsed_tiers(tiers: list[DiscountTier]) -> list[dict]:
+    """The scale as it will be stored, or a coded 422 saying what it must be.
+
+    The schema bounds each rung as typed; ``parse_tiers`` also refuses two rungs
+    for one day and a percent that rounds onto 0 or 100. Both create paths go
+    through here: uncaught, its ``ValueError`` was a 500 (decisions §1016)."""
+    try:
+        return offers_svc.parse_tiers([t.model_dump() for t in tiers])
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(
+                DISCOUNT_TIERS_INVALID,
+                "Each tier needs its own number of days and a discount from 0.01% to 99.99%.",
+            ),
+        ) from exc
 
 
 def _org_currency(org: Organization) -> str:
@@ -495,7 +517,7 @@ async def create_offer(
     entity_id: uuid.UUID = Depends(get_write_entity_id),
     scope_entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    tiers = offers_svc.parse_tiers([t.model_dump() for t in body.tiers])
+    tiers = _parsed_tiers(body.tiers)
 
     invoice: Invoice | None = None
     base_amount = body.base_amount
@@ -638,9 +660,18 @@ async def create_offer(
             detail="base_amount has more decimal places than its currency allows",
         )
 
+    # An invoice's offer is filed under the INVOICE's entity. With no entity
+    # selected the write entity is the tenant's default, so an offer on a
+    # subsidiary's invoice was missing from that subsidiary's offers, optimizer
+    # and dashboard and stood in head office's (decisions §1016). With one
+    # selected the lookup above already held the invoice to it.
+    offer_entity_id = entity_id
+    if invoice is not None and invoice.entity_id is not None:
+        offer_entity_id = invoice.entity_id
+
     offer = DiscountOffer(
         organization_id=org_id,
-        entity_id=entity_id,
+        entity_id=offer_entity_id,
         scope=body.scope,
         # Already `UUID`s — the schema parses them, so a malformed id is a 422
         # rather than the 500 an unguarded `uuid.UUID(str)` used to raise.
@@ -682,7 +713,11 @@ async def create_offer(
     return _response(offer, vmap, imap)
 
 
-@router.get("/offers/{offer_id}", response_model=DiscountOfferResponse)
+@router.get(
+    "/offers/{offer_id}",
+    response_model=DiscountOfferResponse,
+    responses=refusal_responses({404: "No such discount offer."}),
+)
 async def get_offer(
     offer_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -918,7 +953,7 @@ async def optimize_discounts(
     offer_by_id = {str(o.id): o for o in rows}
     opportunities = []
     currency_proof = await OfferCurrencyProof.load(db, rows)
-    invoice_facts = await OfferInvoiceFacts.load(db, rows)
+    invoice_facts = await OfferInvoiceFacts.load(db, rows, as_of=today)
     for offer in rows:
         opp = build_opportunity(
             offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts
@@ -1010,6 +1045,7 @@ async def bulk_negotiate(
     # Already a `UUID` — the schema parses it, so a malformed id is a 422 here
     # rather than the 500 an unguarded `uuid.UUID(str)` used to raise.
     vendor_id = body.vendor_id
+    tiers = _parsed_tiers(body.tiers)
     # Scope the vendor to the caller's write entity, exactly as `create_offer`
     # scopes its invoice lookup. The open-invoice sum below is already
     # entity-scoped, so without this the two halves disagreed: the vendor could
@@ -1054,7 +1090,7 @@ async def bulk_negotiate(
         vendor_id=vendor_id,
         open_amounts=balance.amounts,
         currency=balance.currency,
-        tiers=[t.model_dump() for t in body.tiers],
+        tiers=tiers,
         valid_until=body.valid_until,
         notes=body.notes,
     )
@@ -1210,7 +1246,7 @@ async def dashboard(
     )
     opportunities = []
     currency_proof = await OfferCurrencyProof.load(db, open_offers)
-    invoice_facts = await OfferInvoiceFacts.load(db, open_offers)
+    invoice_facts = await OfferInvoiceFacts.load(db, open_offers, as_of=today)
     for offer in open_offers:
         opp = build_opportunity(
             offer, today=today, currency_proof=currency_proof, invoice_facts=invoice_facts

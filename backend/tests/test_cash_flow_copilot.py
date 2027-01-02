@@ -1108,12 +1108,10 @@ async def test_propose_payment_plan_does_not_retime_a_foreign_currency_offer(rea
 
 
 async def test_propose_payment_plan_never_double_counts_two_offers_on_one_invoice(realdb):
-    """Two open, invoice-scoped `DiscountOffer`s on the SAME invoice can both be
-    worthwhile and both get selected by the optimizer (it has no per-invoice
-    dedupe) — but the plan must re-time the invoice's single row only ONCE.
-    The lower-ranked offer still counts toward `total_savings_selected` (the
-    optimizer's own total) but is flagged `unretimed_offer_ids` rather than
-    doubling that invoice's outflow on the curve."""
+    """Two open, invoice-scoped `DiscountOffer`s on the SAME invoice are one
+    discount: the invoice is paid once. The plan selects and re-times the
+    higher-ranked one, and its totals agree with its curve (decisions §1016;
+    the pair used to be selected together and total 70.00 of savings)."""
     from app.services.assistant.tools.cashflow import propose_payment_plan
     from app.services.assistant.tools.schemas import ProposePaymentPlanParams
 
@@ -1136,7 +1134,8 @@ async def test_propose_payment_plan_never_double_counts_two_offers_on_one_invoic
         inv_id = str(inv.id)
 
     # Two open offers on the same invoice — both worthwhile at 5% off in 5 days
-    # of acceleration (~25 days to net due), so `cash_budget=None` selects both.
+    # of acceleration (~25 days to net due), so only the shared invoice stops
+    # `cash_budget=None` selecting both.
     async with realdb.client(key="a", role="ap_manager") as c:
         r1 = await c.post(
             "/api/discounts/offers",
@@ -1169,10 +1168,11 @@ async def test_propose_payment_plan_never_double_counts_two_offers_on_one_invoic
         )
 
     selected = [r for r in plan.discount_recommendations if r.selected]
-    assert len(selected) == 2, "expected both offers on the invoice to be worthwhile and selected"
-    # Exactly one is retimed (the higher-APR 4% offer, ranked first); the other
-    # is honestly flagged rather than silently double-counted.
-    assert len(plan.unretimed_offer_ids) == 1
+    assert [r.offer_id for r in selected] == [r1.json()["id"]]
+    assert len(plan.discount_recommendations) == 2, "the other offer is still ranked"
+    assert plan.unretimed_offer_ids == []
+    assert plan.total_savings_selected == Decimal("40.00")
+    assert plan.total_outlay_selected == Decimal("960.00")
 
     # The curve must reflect the invoice ONCE — at the retimed offer's discounted
     # outlay (1000 − 4% = 960), never the full 1000 AND never 1000+960 stacked.

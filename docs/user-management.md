@@ -64,7 +64,8 @@ provisioned the requester of, or approved its current bank details. AP manager
 is deliberately excluded: it already onboards vendors, approves their bank
 details and executes runs (decisions §477). ⁴ Not by the adjudicator of the
 false positive covering a stored sanctions `match`
-(`vendor_unblock_adjudicator`): clearing a match takes two people.
+(`vendor_unblock_adjudicator`), whether the match is its own or came from a vendor
+merged into it (decisions §988): clearing a match takes two people.
 
 **The AP clerk enters invoices; segregation of duties sits at approval.** That
 is standard AP practice — intake, validation and GL coding are the clerk's job,
@@ -218,7 +219,8 @@ on the roster, inactive, and it cannot be accepted until you reactivate it;
 changing its address runs the same checks a rename does, and a free address
 turns the row into that new account (same id, emailed its set-password link,
 the invitation withdrawn); **Reset password** sends it again with a fresh
-link; **Delete** withdraws it. An address with no account any more when you
+link; **Delete** withdraws it. The waiting invitation of a client's owner is
+the exception: it is only re-sent (§ below, decisions §1003). An address with no account any more when you
 add it again creates a new account and withdraws the old invitation. Every
 change locks the invitation row, so one made while the person is accepting
 waits, and an invitation accepted meanwhile is no longer there to change.
@@ -264,8 +266,11 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   owner's email address, reset their password or end their sessions (`409
   workspace_owner_account_protected`; the roster shows the owner's email
   read-only to others and offers neither action). The owner changes their own
-  address in their row's edit dialog, with the account step-up. An identity
-  provider's rename of the owner is ignored.
+  address from their profile, confirmed from the new mailbox, like everyone
+  else: the Users page refuses a change of one's own address (`409
+  own_email_change_elsewhere`, decisions §973; `docs/authentication.md` §
+  Changing the account's address). An identity provider's rename of the owner
+  is ignored.
 * **Only the owner closes the workspace** (`403 workspace_owner_only`).
 
 * **Nothing removes the owner.** Another admin cannot deactivate or delete
@@ -443,15 +448,36 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   recorded with the staffer who made it, `user.invitation_resend_held` in
   the client's trail and `partner.owner_invitation_resend_held` in the
   partner's, so the client can see repeated attempts (decisions §897).
+  The workspace's own **Send a new sign-in link** on that owner invitation
+  (`POST /api/admin/users/{id}/reset-password`) follows the same rule, for
+  every caller: while the handover waits, the partner's staffer is the
+  client's interim admin. It answers `sent: false` and writes the same
+  `user.invitation_resend_held` row (decisions §986). No other invitation is
+  held.
 * **The operator** sets an owner when none of these can (no owner and no
   partner to name one, a lost account): `scripts/set_workspace_owner.py --slug --email --reason`,
   for an active member only, recorded `workspace.owner_set_by_operator` first.
   A member whose access came through a partner, or whose admin role a
   partner's people gave them, is refused unless `--force-dependent
   "<why>"` (recorded too).
+* **While the workspace is attached, the owner's invitation is only
+  re-sent.** Withdrawing it (one at a time, in bulk, or past open records),
+  deactivating it, moving it to another address and changing its roles are all
+  `409 workspace_owner_invitation_protected`, for every caller. A deactivated
+  one would be outside the hour above, and one with edited roles would lapse
+  when the editor leaves (decisions §1003). Its typed name can change, and one
+  deactivated or given other roles before this rule can be activated and given
+  **Admin** again. The Users page says it can only be sent again and offers
+  nothing else (`owner_invitation_held` on the roster row). SCIM never reaches
+  it: an invitation is not a member. The partner cannot replace it either: if
+  the named owner joins the partner's own staff while the client waits,
+  inviting them into that client as staff
+  (`POST /api/partner/children/{id}/members`) is refused with the same code.
+  A refusal writes no audit row, as a
+  refused withdrawal never did.
 * **After a partner detaches the workspace**, its owner or an independent
-  admin may withdraw or re-address the owner invitation the partner sent;
-  that ends the handover. While attached, it is only re-sent.
+  admin may do all of these. Withdrawing or re-addressing it ends the
+  handover; deactivating it or changing its roles does not.
 
 **An invitation also stops working** when every role it named has been
 deleted, or while the workspace is being closed (`410 invitation_invalid`).
@@ -460,6 +486,15 @@ deleted, or while the workspace is being closed (`410 invitation_invalid`).
 sent it is no longer an active member able to grant those roles, the
 invitation can no longer be accepted (`410 invitation_invalid`); send a new
 one.
+
+**A re-send is refused when the person has left the invited address**
+(`409 invitation_needs_replacing`, decisions §986), from the Users page and
+from both of a partner's re-sends. The invitation names the old address and
+could never be accepted, so nothing is mailed, replaced or recorded as sent.
+The sentence is the same whatever happened, and says only that the invitation
+can no longer be accepted and that the person needs a new one: not that an
+account changed its address, nor what to. Ask the person which address they
+use, and invite that one.
 
 **Your workspace's records read alike too.** Adding, changing, re-sending and
 removing a not-yet-joined person write the same audit rows either way
@@ -506,6 +541,16 @@ name and password are theirs, and a workspace admin's change is refused
   person signs in, and a workspace that ended the person can reinstate them
   under the address it knows; the person changes these themselves (Forgot
   password for the password).
+- **A rename that goes through is stamped** (`users.email_changed_at`), which
+  ends the approve / reject links already mailed to the old address, as the
+  person's own change and a directory's rename do (decisions §973). It also
+  ends the set-password link, reset link and emailed sign-in code sent there,
+  and a change of address the person had asked for (§1004). Someone who has not
+  joined yet then reads as *Invitation expired*: send them a new link from their
+  row. If those cannot be ended, nothing is saved (`503
+  member_email_change_unavailable`). **Nobody
+  renames themselves here:** an administrator's own address answers `409
+  own_email_change_elsewhere` and is changed from the profile.
 
 ### Independent admins and suspended settings
 
@@ -806,7 +851,9 @@ Users cannot change their own email or roles.
 is the invitation's. `PATCH` changes their typed name and roles (`is_active:
 false` deactivates it on the roster; an address change runs the rename checks
 and, for a free address, turns the row into that new account),
-`reset-password` re-sends them, `revoke-sessions` answers `revoked: 0`,
+`reset-password` re-sends them (`sent: false` when an owner invitation went
+within the hour, `409 invitation_needs_replacing` when the person can no longer
+accept it, §986), `revoke-sessions` answers `revoked: 0`,
 `DELETE` and bulk delete withdraw them (audited `user.updated`,
 `user.invitation_resent`, `user.deleted`, as for a new account not yet
 joined; the toast says "Withdrew N pending invitations"). `POST

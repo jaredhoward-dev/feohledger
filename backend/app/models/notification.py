@@ -37,7 +37,8 @@ EVENT_CHAT_MESSAGE = "chat_message"
 EVENT_CASH_SHORTFALL_PROJECTED = "cash_shortfall_projected"
 # The org crossed 80% / 100% of its plan's monthly AI-read-invoice allowance, or
 # its AI spending cap (decisions §253) — emitted by
-# services.billing.ai_usage_notices to org admins, once per threshold per month.
+# services.billing.ai_usage_notices to org admins, once per threshold and
+# limit (a plan change or a new cap moves it) per month.
 # entity_type on the row is "billing" and entity_id is NULL: it is about the
 # org's plan usage, not any one record.
 EVENT_AI_INVOICE_USAGE = "ai_invoice_usage"

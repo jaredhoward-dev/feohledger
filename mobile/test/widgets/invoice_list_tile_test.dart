@@ -56,6 +56,20 @@ void main() {
     expect(find.textContaining(r'$'), findsNothing);
   });
 
+  testWidgets('a dollar that is not the US one is named, seen and spoken',
+      (tester) async {
+    await tester.pumpWidget(
+      _host(InvoiceListTile(invoice: _invoice(currency: 'CAD'))),
+    );
+
+    expect(find.text(r'CA$1,500.00'), findsOneWidget);
+    expect(find.text(r'$1,500.00'), findsNothing);
+    expect(
+      find.bySemanticsLabel(RegExp(r'^Acme Supplies, CA\$1,500\.00, ')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a zero-decimal currency loses its decimal places',
       (tester) async {
     // JPY has no minor unit. `¥1,500.00` is a figure that cannot exist, and it

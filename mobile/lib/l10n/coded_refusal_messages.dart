@@ -426,7 +426,9 @@ const codedRefusalCodes = <String>{
   'invoice_bulk_not_found',
   'invoice_status_immutable',
   'invoice_recall_one_at_a_time',
+  'invoice_still_extracting',
   'invoice_bulk_refused',
+  'invoice_checks_unsettled',
   'invoice_required_fields_missing',
   'invoice_transition_invalid',
   'invoice_transition_recall_only',
@@ -671,11 +673,19 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
           : l.codedRefusalInvoiceStatusImmutable(status);
     case 'invoice_recall_one_at_a_time':
       return l.codedRefusalInvoiceRecallOneAtATime;
+    // The AI read of the document is still running: an edit it would replace
+    // (backend decisions §996), or a bulk move to draft.
+    case 'invoice_still_extracting':
+      return l.codedRefusalInvoiceStillExtracting;
     // A row refused without a code of its own (backend decisions §465):
     // `params.status` is the target it could not reach.
     case 'invoice_bulk_refused':
       final target = _status(l, params, 'status');
       return target == null ? null : l.codedRefusalInvoiceBulkRefused(target);
+    // An invoice's checks got no answer that still fits it: a save's 503 and a
+    // bulk status skip (backend decisions §934, §980).
+    case 'invoice_checks_unsettled':
+      return l.codedRefusalInvoiceChecksUnsettled;
     case 'invoice_required_fields_missing':
       return _requiredFields(l, params);
     case 'invoice_transition_invalid':

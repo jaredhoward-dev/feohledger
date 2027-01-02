@@ -557,10 +557,11 @@ _PLAIN_CLIENT_ALLOWED: dict[str, tuple[int, str]] = {
         "callable: no socket, no DNS, no outbound host (decisions §541)",
     ),
     "services/erp_adapters/dynamics_365_bc.py": (
-        11,
+        12,
         "base_url is allowlisted to api.businesscentral.dynamics.com and the token "
         "host is Microsoft's, so a rebind needs control of Microsoft's DNS; the "
-        "listing page reader follows @odata.nextLink only on that same origin (§865)",
+        "listing page reader follows @odata.nextLink only on that same origin (§865); "
+        "the status read (§1027) builds its URL from that same base",
     ),
     "services/erp_adapters/sage_accounting_za.py": (
         1,
@@ -617,16 +618,14 @@ _ORG_HOST_BESPOKE = {
     "services/erp_adapters/netsuite.py": "settings.erp.account_id -> <id>.suitetalk / .restlets",
 }
 
-#: Modules that READ a per-org host but send nothing to it yet (skeletons, or
-#: a step that records instead of sending). The day one builds an HTTP client
-#: it must route that host through ``org_host_client`` and move to
-#: ``_ORG_HOST_MODULES`` — this list makes that a failing test, not a review
-#: catch.
+#: Modules that READ a per-org host but send nothing to it yet (skeletons). The
+#: day one builds an HTTP client it must route that host through
+#: ``org_host_client`` and move to ``_ORG_HOST_MODULES``: this list makes that a
+#: failing test, not a review catch.
 _ORG_HOST_NOT_YET_SENT = {
     "services/qms_adapters/generic_qms.py": "settings.qms.base_url",
     "services/tax_rate_adapters/avalara.py": "tax config base_url",
     "services/tax_rate_adapters/taxjar.py": "tax config base_url",
-    "services/workflow_builder.py": "a workflow webhook step's url (recorded, not sent)",
 }
 
 

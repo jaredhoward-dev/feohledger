@@ -7,12 +7,14 @@
 	import {
 		approversNamedUnseen,
 		chainProblem,
+		notRun,
 		renumberSteps,
 		stepToMend,
 		storedList,
 		unenforcedGates,
 		withHiddenValuesReset,
-		withoutApprover
+		withoutApprover,
+		withoutNotRun
 	} from '#lib/utils/workflowSteps.ts';
 	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -34,25 +36,19 @@
 	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
 	import WorkflowCanvas from '#lib/components/workflow-builder/WorkflowCanvas.svelte';
 	import StepPalette from '#lib/components/workflow-builder/StepPalette.svelte';
-	import ConditionBuilder from '#lib/components/workflow-builder/ConditionBuilder.svelte';
 	import ApproversNotActive from '#lib/components/workflow-builder/ApproversNotActive.svelte';
 	import ParallelBranchEditor from '#lib/components/workflow-builder/ParallelBranchEditor.svelte';
-	import CustomStepConfig from '#lib/components/workflow-builder/CustomStepConfig.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import type {
 		WorkflowDefinition,
 		WorkflowStep,
-		WorkflowStepType,
+		OfferedStepType,
 		StepConfig,
 		ExtractionStepConfig,
 		ApprovalStepConfig,
 		ApprovalLevelConfig,
 		ErpExportStepConfig,
-		ConditionStepConfig,
 		ParallelStepConfig,
-		WebhookStepConfig,
-		EmailStepConfig,
-		DelayStepConfig,
 	} from '#lib/types/workflow.ts';
 	import {
 		STEP_TYPE_LABELS,
@@ -72,8 +68,11 @@
 
 	// Unsaved-changes guard: leaving with edits on the canvas asks first, in the
 	// app-wide dialog. `saving` is exempt so a successful save (which clears
-	// `dirty` right after) never trips it.
-	guardUnsavedChanges(() => dirty && !saving);
+	// `dirty` right after) never trips it, unless something was edited since that
+	// save was sent: it does not carry those edits.
+	let edits = 0;
+	let editsSent = 0;
+	guardUnsavedChanges(() => dirty && (!saving || edits !== editsSent));
 	let editingName = $state(false);
 	let nameInput = $state('');
 	let descInput = $state('');
@@ -149,6 +148,7 @@
 	function markDirty() {
 		loadSequence.supersedeInFlight();
 		dirty = true;
+		edits += 1;
 	}
 
 	async function loadWorkflow(wfId: string) {
@@ -176,9 +176,11 @@
 	// Said as soon as it is so, on a stored workflow or on one being edited.
 	const gates = $derived(unenforcedGates(steps));
 
+	const anyNotRun = $derived(steps.some(notRun));
+
 	let selectedStep = $derived(steps[selectedIndex] ?? null);
 
-	function makeStep(type: WorkflowStepType): WorkflowStep {
+	function makeStep(type: OfferedStepType): WorkflowStep {
 		return {
 			number: steps.length + 1,
 			type,
@@ -188,7 +190,7 @@
 		};
 	}
 
-	function addStep(type: WorkflowStepType) {
+	function addStep(type: OfferedStepType) {
 		const next = renumberSteps([...steps, makeStep(type)]);
 		steps = next;
 		selectedIndex = next.length - 1;
@@ -209,6 +211,13 @@
 		if (steps.length <= 1) return;
 		steps = renumberSteps(steps.filter((_, i) => i !== index));
 		if (selectedIndex >= steps.length) selectedIndex = steps.length - 1;
+		markDirty();
+	}
+
+	/** Take off every step nothing runs. A workflow keeps at least one step. */
+	function removeNotRun() {
+		steps = withoutNotRun(steps);
+		selectedIndex = 0;
 		markDirty();
 	}
 
@@ -299,6 +308,7 @@
 			return;
 		}
 		saving = true;
+		editsSent = edits;
 		try {
 			const saved = await workflowStore.update(workflow.id, {
 				name: nameInput.trim(),
@@ -308,7 +318,8 @@
 			// The page may show another workflow by now; this answer is not its.
 			if (workflow?.id === saved.id) {
 				workflow = saved;
-				dirty = false;
+				// An edit made while the save was in flight is not in it.
+				if (edits === editsSent) dirty = false;
 			}
 			toast(m('workflows.builder.toast.saved'), 'success');
 		} catch (e: unknown) {
@@ -450,6 +461,19 @@
 			/>
 		{/each}
 
+		<!-- Steps stored before the builder stopped offering what nothing runs
+		     (decisions §990). They may stay: they change nothing. -->
+		{#if anyNotRun}
+			<div class="not-run-notice" data-testid="workflow-not-run-notice">
+				<FieldWarning show message={m('workflows.builder.notRun.notice')} />
+				{#if !steps.every(notRun)}
+					<button type="button" class="btn-cancel" onclick={removeNotRun}>
+						{m('workflows.builder.notRun.remove')}
+					</button>
+				{/if}
+			</div>
+		{/if}
+
 		<!-- What the server found doubtful about the steps as they are stored: with
 		     edits on the canvas it no longer speaks of what is shown. -->
 		{#if !dirty}
@@ -486,7 +510,9 @@
 				{#if selectedStep}
 					<div class="config-header">
 						<h3>{selectedStep.name}</h3>
-						<p class="config-desc">{STEP_TYPE_DESCRIPTIONS[selectedStep.type]}</p>
+						{#if selectedStep.type in STEP_TYPE_DESCRIPTIONS}
+							<p class="config-desc">{STEP_TYPE_DESCRIPTIONS[selectedStep.type as OfferedStepType]}</p>
+						{/if}
 					</div>
 
 					<div class="config-body">
@@ -898,16 +924,6 @@
 							</div>
 						{/if}
 
-						<!-- Condition config -->
-						{#if selectedStep.type === 'condition'}
-							<ConditionBuilder
-								config={selectedStep.config as ConditionStepConfig}
-								{steps}
-								selfNumber={selectedStep.number}
-								onchange={(next) => replaceStepConfig(selectedIndex, next)}
-							/>
-						{/if}
-
 						<!-- Parallel config -->
 						{#if selectedStep.type === 'parallel'}
 							<ParallelBranchEditor
@@ -917,13 +933,13 @@
 							/>
 						{/if}
 
-						<!-- Webhook / Email / Delay config -->
-						{#if selectedStep.type === 'webhook' || selectedStep.type === 'email' || selectedStep.type === 'delay'}
-							<CustomStepConfig
-								type={selectedStep.type}
-								config={selectedStep.config as WebhookStepConfig | EmailStepConfig | DelayStepConfig}
-								onchange={(next) => replaceStepConfig(selectedIndex, next)}
-							/>
+						<!-- Read by nothing, so there is nothing to edit: shown as stored, so
+						     that what was meant can be set up another way. -->
+						{#if notRun(selectedStep)}
+							<div class="field">
+								<h4 class="field-section-title">{m('workflows.builder.notRun.settings')}</h4>
+								<pre class="stored-settings">{JSON.stringify(selectedStep.config, null, 2)}</pre>
+							</div>
 						{/if}
 					</div>
 
@@ -949,6 +965,20 @@
 	/* `.btn-cancel` is a button recipe; on a link it must not underline. */
 	.back-to-list {
 		text-decoration: none;
+	}
+
+	.not-run-notice {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+
+	.stored-settings {
+		margin: 6px 0 0;
+		font-size: 0.78rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 
 	/* Toolbar */

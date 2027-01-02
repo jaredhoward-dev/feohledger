@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import BigInteger, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.procurement import (
@@ -54,21 +54,27 @@ VALID_TRANSITIONS: dict[IntakeStatus, set[IntakeStatus]] = {
 async def generate_request_number(db: AsyncSession) -> str:
     """Generate the next intake request number for this tenant.
 
-    Format ``INTK-<year>-<seq>`` where ``seq`` is a zero-padded per-year counter.
-    The count is scoped to the current tenant DB session (tenant isolation is the
-    per-tenant DB), so two tenants never collide. The number is display-only
-    (not a uniqueness key); callers may also pass an explicit ``request_number``."""
+    Format ``INTK-<year>-<seq>`` where ``seq`` is one past the highest used this
+    year, zero-padded. Counting the rows instead handed a number out again once
+    any request had been deleted. The read is scoped to the current tenant DB
+    session (tenant isolation is the per-tenant DB), so two tenants never
+    collide. The number is display-only (not a uniqueness key); callers may also
+    pass an explicit ``request_number``, and one of another shape is ignored."""
     year = datetime.now(UTC).year
     prefix = f"INTK-{year}-"
-    existing = (
-        await db.execute(
-            select(func.count(IntakeRequest.id)).where(
-                IntakeRequest.request_number.like(f"{prefix}%")
-            )
-        )
-    ).scalar_one()
-    seq = int(existing or 0) + 1
-    return f"{prefix}{seq:04d}"
+    seq = func.substring(IntakeRequest.request_number, f"^{prefix}([0-9]{{1,9}})$")
+    highest = (await db.execute(select(func.max(cast(seq, BigInteger))))).scalar_one()
+    return f"{prefix}{int(highest or 0) + 1:04d}"
+
+
+def requisition_number_for(request_number: str) -> str:
+    """The number of the requisition an intake becomes: ``REQ-<request_number>``,
+    or the request number alone when the prefix would not fit the column. Both
+    columns hold 50 characters, so the prefix made a long number a 500 that no
+    edit could clear (decisions §1020)."""
+    prefixed = f"REQ-{request_number}"
+    limit = PurchaseRequisition.requisition_number.type.length
+    return prefixed if len(prefixed) <= limit else request_number
 
 
 async def convert_intake_to_requisition(

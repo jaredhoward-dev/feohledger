@@ -31,6 +31,7 @@ from app.models.webhook import (
     DELIVERY_DEAD,
     DELIVERY_FAILED,
     DELIVERY_PENDING,
+    DELIVERY_STATUSES,
     WEBHOOK_EVENT_TYPES,
     WebhookDelivery,
     WebhookSubscription,
@@ -323,7 +324,11 @@ async def _get_owned_subscription(
     return row
 
 
-@router.patch("/{sub_id}", response_model=SubscriptionResponse)
+@router.patch(
+    "/{sub_id}",
+    response_model=SubscriptionResponse,
+    responses=refusal_responses({404: "No such webhook subscription."}),
+)
 async def update_subscription(
     sub_id: uuid.UUID,
     body: UpdateSubscriptionRequest,
@@ -401,7 +406,11 @@ class SecretRotatedResponse(BaseModel):
     previous_secret_expires_at: datetime | None = None
 
 
-@router.post("/{sub_id}/rotate-secret", response_model=SecretRotatedResponse)
+@router.post(
+    "/{sub_id}/rotate-secret",
+    response_model=SecretRotatedResponse,
+    responses=refusal_responses({404: "No such webhook subscription."}),
+)
 async def rotate_subscription_secret(
     sub_id: uuid.UUID,
     body: RotateSecretRequest,
@@ -478,7 +487,11 @@ async def rotate_subscription_secret(
     )
 
 
-@router.delete("/{sub_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{sub_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such webhook subscription."}),
+)
 async def delete_subscription(
     sub_id: uuid.UUID,
     org: Organization = Depends(get_tenant),
@@ -520,6 +533,8 @@ async def list_deliveries(
     if subscription_id is not None:
         stmt = stmt.where(WebhookDelivery.subscription_id == subscription_id)
     if status_filter is not None:
+        if status_filter not in DELIVERY_STATUSES:
+            return []  # none can match, and a NUL byte would fail the query
         stmt = stmt.where(WebhookDelivery.status == status_filter)
     stmt = (
         stmt.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id.desc())

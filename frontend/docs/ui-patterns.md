@@ -338,13 +338,25 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
   A label may take two lines and never a third: check the longest labels at
   the width you choose (`layout-stability.spec.ts`'s `badgeLines` caps it on
   every locale-sized table, in all six locales, at a 1280px window — decisions
-  §774). The other status columns stay sized to their longest whole label, so
-  no badge outside /invoices wraps today; the cap is what catches the first
-  one that does.
+  §774). The other status columns stay sized to their longest whole label where
+  that fits; one that wraps outside /invoices ("Requiere director financiero"
+  on a payment run) is held to the same cap.
   Outside a fixed table a `<Badge>` is still `nowrap` — a KPI card, a modal
   header or an inline badge is never width-constrained this way, and the
   primitive's own metrics do not change.
-  **Action columns wrap too:** in a `fixed` table `td.actions` is
+- **Two pills in one fixed-table cell go in a `<BadgeRow>`**
+  (`ui/BadgeRow.svelte`; decisions §1028), with any link that belongs to them:
+  the pills take lines of their own instead of running past the column. A
+  page's own pill that is `nowrap` (a role name, a permission tag) goes in one
+  even when alone, because the row is what lets its text wrap; a lone
+  `<Badge>` needs none. Never give a pill `text-overflow: ellipsis`: the full
+  text must be readable without a pointer. In a `fixed` table a word wider than
+  the column breaks inside its pill, which happens at a 200% text size (widths
+  are px, text is rem) and must not happen at the default size, so still size
+  the column to the longest word. Guards: `src/lib/a11y/badgeRow.test.ts` (the
+  markup, no browser) and `layout-stability.spec.ts` (the widths, with the word
+  break switched off while it measures).
+- **Action columns wrap too:** in a `fixed` table `td.actions` is
   `white-space: normal`, so when a row's buttons don't fit — another locale, or
   the widest status's button set — they flow onto a second line rather than
   out of the table. Size the actions column for the common case in English
@@ -423,8 +435,8 @@ It renders nothing when the server reports `payments_recorded: null` — the
 tenant's adapter does not write payments back, so no claim is made — when
 nothing is recordable, or when no payment's outcome is known. The retry row
 action keeps following the server's `actions.sync_erp` verdict, never this line
-(decisions §909). The badges above it sit in a wrapping flex row
-(`.run-badges`): two of them are wider than the fixed column in Spanish.
+(decisions §909). The badges above it sit in a `BadgeRow`: a draft that needs
+a CFO has two, wider together than the fixed column in Spanish and French.
 
 The History tab has ONE date column, "Date": a `completed` payment's paid day
 (`completed_at`), otherwise its created day with a qualifier on a second line
@@ -1296,10 +1308,10 @@ Where each verdict lives (backend gate → field):
 | Run dialog (whether the bank-file panel shows at all) | `bank_file_applies` | `payment_controls.run_bank_file_applies`: every run of a record-only tenant, and a processor tenant's run still holding an exported file. Read instead of the tenant's execution mode, so a run exported before a switch to processor mode keeps Verify and states why Regenerate and Bank rejected the file are refused (decisions §382) |
 | Invoice modal | `GET /api/invoices/{id}/review-actions` → `approve`, `reject` | `review.review_refusals` (the approve gates, on a scratch chain) |
 | Invoice modal (Resubmit for Review, file toolbar) | same read → `resubmit`, `manage_file` | `api/workflow.resubmit_refusal`, `api/invoice_entry.manage_file_refusal`. `invoice_not_resubmittable` hides Resubmit; `invoice_document_locked` replaces the toolbar with its sentence (decisions §363) |
-| Invoice modal (amount / vendor / tax rate inputs, line-item editing) | same read → `edit_financials` | `api/invoice_entry.edit_financials_refusal`. Anything but `null` (including no answer yet) disables the money inputs and line editing and keeps them out of the save payload; `invoice_financially_locked` also states its sentence above the form (decisions §370) |
+| Invoice modal (amount / vendor / tax rate inputs, line-item editing) | same read → `edit_financials` | `api/invoice_entry.edit_financials_refusal`. Anything but `null` (including no answer yet) disables the money inputs and line editing and keeps them out of the save payload; `invoice_financially_locked` also states its sentence above the form (decisions §370), and `invoice_still_extracting` holds the whole form as on an Extracting row, with the banner, until the read lands (§996) |
 | Invoice modal on a paid invoice (amount, subtotal, tax, shipping, discount, tax rate, currency, vendor, payment method; line figures, add / remove line) | same read → `edit_amounts`, `edit_payee` | `services/paid_invoice_freeze.paid_edit_verdicts` (decisions §857, §863), read by `utils/invoicePaidFreeze.ts::invoiceFieldFreeze` beside `edit_financials`. A refusal (or no answer yet) disables those inputs and keeps them out of the save; line descriptions, line GL coding, notes and the header GL stay editable, and a line save keeps each line's stored number. Where `edit_financials` allows, the paid refusal states `invoices.modal.paidFrozen` above the form (`data-testid="paid-frozen"`) |
 | Invoice modal (Submit / Send to accounting system, Retry; decisions §778) | same read → `complete`, `retry_erp` (and `send_to_erp`) | `api/workflow.workflow_action_refusals`: `complete_status_refusal`, `complete_entry_refusal`, `erp_send.erp_send_refusal` (plan, status, ERP export gate). `invoice_not_completable` / `invoice_not_erp_retryable` hide the control (about the status); the required-fields check stays a form check |
-| Invoice modal (Recall Approval) | same read → `recall_approval` | `services/review.recall_refusal`. `invoice_not_recallable` hides the control (about the status); any other refusal (a bill the ERP may hold, a live payment or card) disables it with its sentence (`recall-refusal`). The reason dialog (`modals/RecallApprovalModal.svelte`) states a refusal the door raises in between (decisions §374) |
+| Invoice modal (Recall Approval) | same read → `recall_approval` | `services/review.recall_refusal`. `invoice_not_recallable` hides the control (about the status); any other refusal (a bill the ERP may hold, a live payment or card) disables it with its sentence (`recall-refusal`). The reason dialog (`modals/RecallApprovalModal.svelte`) states a refusal the door raises in between (decisions §374), and, on `recall_needs_new_steps`, that an admin must replace the approval steps before anyone can approve again (§1006) |
 | Invoice modal (Replace Approval Steps) | same read → `replace_steps`, present only while the invoice's own steps are what stops its approval | `services/approval_steps_repair._refusal` (decisions §945). Admin only (`role_not_permitted` hides the control); an active workflow that cannot take over, or unsaved edits, disable it with the reason (`replace-steps-refusal`). A confirm dialog (`modals/ReplaceApprovalStepsModal.svelte`) states a refusal the door raises in between |
 | Exception queue | `decision_refusals.{resolve,dismiss,escalate}` | `api/exceptions.actionable_refusal` + `exception_lifecycle.segregation_refusal` |
 | Privacy page (Extend the time to answer a waiting erasure, decisions §867) | `extension_refusal` | `api/refusals.erasure_extension_refusal`; `erasure_extension_not_deferred` hides the control (the person's own request, carried out elsewhere). `answer_overdue` is the server's word that the answer is late |

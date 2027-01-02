@@ -122,6 +122,85 @@ def _duplicate_detail(code: str, entity_id: uuid.UUID | None) -> str:
     return f"GL account code '{code}' already exists in {where}."
 
 
+async def _parent_chain_would_cycle(
+    db: AsyncSession,
+    *,
+    code: str,
+    entity_id: uuid.UUID | None,
+    parent_code: str,
+    org_id: uuid.UUID,
+) -> bool:
+    """Would hanging the account ``code`` (in ``entity_id``'s chart, shared when
+    None) under ``parent_code`` close a loop?
+
+    Asked by the PATCH and by create. Create can close one too, because a parent
+    that does not exist yet is allowed: ``B`` may name ``C`` before ``C`` is
+    created under ``B`` (decisions §1026).
+
+    It matters because the parent chain is what a hierarchical chart-of-accounts
+    rollup walks. A loop is not a wrong number, it is a non-terminating walk.
+
+    Resolution happens within the chart the account itself lives in, because
+    that is the set in which its ``parent_code`` string is looked up (the same
+    effective-chart rule ``_code_in_effective_chart`` and
+    ``gl_recode._ActiveChart`` use) — ``shared ∪ its own entity`` for an
+    entity-owned row, and the **shared chart alone** for a shared one.
+    """
+    query = select(GLAccount.code, GLAccount.parent_code).where(GLAccount.organization_id == org_id)
+    if entity_id is None:
+        # A SHARED account is visible to every entity, so its parent must be too
+        # — resolve against the shared chart alone. `apply_entity_scope(None)` is
+        # the CONSOLIDATED view (every entity's chart at once), which is wrong
+        # here: two subsidiaries may each hold their own "6000", and collapsing
+        # them into one `code → parent` mapping would let an arbitrary entity's
+        # row decide whether a shared account's parent chain loops.
+        query = query.where(GLAccount.entity_id.is_(None))
+    else:
+        # Shared first, so that when a code exists in BOTH scopes the entity's
+        # own row overwrites it in the mapping below — the same override
+        # precedence `services/gl_account_sync._preference` applies.
+        query = apply_entity_scope(query, GLAccount, entity_id, include_shared=True).order_by(
+            GLAccount.entity_id.is_(None).desc()
+        )
+
+    rows = (await db.execute(query)).all()
+    parent_of = {row_code: parent for row_code, parent in rows}
+    # Walk up from the PROPOSED parent. Reaching this account's own code means
+    # the edit closes a loop. Bounded by the chart size, so a pre-existing cycle
+    # in imported data cannot hang the request.
+    seen: set[str] = set()
+    cursor: str | None = parent_code
+    for _ in range(len(parent_of) + 1):
+        if cursor is None or cursor in seen:
+            return False
+        if cursor == code:
+            return True
+        seen.add(cursor)
+        cursor = parent_of.get(cursor)
+    return False
+
+
+async def _refuse_parent_loop(
+    db: AsyncSession,
+    *,
+    code: str,
+    entity_id: uuid.UUID | None,
+    parent_code: str,
+    org_id: uuid.UUID,
+) -> None:
+    """422 when ``parent_code`` is the account itself or sits below it."""
+    if parent_code == code:
+        raise HTTPException(status_code=422, detail="An account cannot be its own parent.")
+    if await _parent_chain_would_cycle(
+        db, code=code, entity_id=entity_id, parent_code=parent_code, org_id=org_id
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"'{parent_code}' is below this account in the chart — that would "
+            "make the parent chain a loop.",
+        )
+
+
 @router.get(
     "", responses=refusal_responses({400: "`entity_id` names no entity in this workspace."})
 )
@@ -212,6 +291,14 @@ async def create_gl_account(
     existing = (await db.execute(_code_in_effective_chart(body.code, org_id, entity_id))).first()
     if existing is not None:
         raise HTTPException(status_code=409, detail=_duplicate_detail(body.code, entity_id))
+    if body.parent_code is not None:
+        await _refuse_parent_loop(
+            db,
+            code=body.code,
+            entity_id=entity_id,
+            parent_code=body.parent_code,
+            org_id=org_id,
+        )
 
     account = GLAccount(
         code=body.code,
@@ -256,63 +343,6 @@ async def create_gl_account(
         "code": account.code,
         "name": account.name,
     }
-
-
-async def _parent_chain_would_cycle(
-    db: AsyncSession,
-    account: GLAccount,
-    parent_code: str,
-    org_id: uuid.UUID,
-) -> bool:
-    """Would setting ``account.parent_code = parent_code`` close a loop?
-
-    Cycles were UNREACHABLE before this router had a PATCH: ``parent_code`` was
-    fixed at create time, and a row can only point at an account that already
-    existed, so the graph was acyclic by construction. Editing the field is
-    what makes ``A → B → A`` expressible, which is why the check lives here and
-    not on create.
-
-    It matters because the parent chain is what a hierarchical chart-of-accounts
-    rollup walks. A loop is not a wrong number, it is a non-terminating walk.
-
-    Resolution happens within the chart the account itself lives in, because
-    that is the set in which its ``parent_code`` string is looked up (the same
-    effective-chart rule ``_code_in_effective_chart`` and
-    ``gl_recode._ActiveChart`` use) — ``shared ∪ its own entity`` for an
-    entity-owned row, and the **shared chart alone** for a shared one.
-    """
-    query = select(GLAccount.code, GLAccount.parent_code).where(GLAccount.organization_id == org_id)
-    if account.entity_id is None:
-        # A SHARED account is visible to every entity, so its parent must be too
-        # — resolve against the shared chart alone. `apply_entity_scope(None)` is
-        # the CONSOLIDATED view (every entity's chart at once), which is wrong
-        # here: two subsidiaries may each hold their own "6000", and collapsing
-        # them into one `code → parent` mapping would let an arbitrary entity's
-        # row decide whether a shared account's parent chain loops.
-        query = query.where(GLAccount.entity_id.is_(None))
-    else:
-        # Shared first, so that when a code exists in BOTH scopes the entity's
-        # own row overwrites it in the mapping below — the same override
-        # precedence `services/gl_account_sync._preference` applies.
-        query = apply_entity_scope(
-            query, GLAccount, account.entity_id, include_shared=True
-        ).order_by(GLAccount.entity_id.is_(None).desc())
-
-    rows = (await db.execute(query)).all()
-    parent_of = {code: parent for code, parent in rows}
-    # Walk up from the PROPOSED parent. Reaching this account's own code means
-    # the edit closes a loop. Bounded by the chart size, so a pre-existing cycle
-    # in imported data cannot hang the request.
-    seen: set[str] = set()
-    cursor: str | None = parent_code
-    for _ in range(len(parent_of) + 1):
-        if cursor is None or cursor in seen:
-            return False
-        if cursor == account.code:
-            return True
-        seen.add(cursor)
-        cursor = parent_of.get(cursor)
-    return False
 
 
 @router.patch("/{account_id}", responses=refusal_responses({404: "No such GL account."}))
@@ -416,14 +446,13 @@ async def update_gl_account(
     if "parent_code" in data and data["parent_code"] != account.parent_code:
         new_parent = data["parent_code"]
         if new_parent is not None:
-            if new_parent == account.code:
-                raise HTTPException(status_code=422, detail="An account cannot be its own parent.")
-            if await _parent_chain_would_cycle(db, account, new_parent, org_id):
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"'{new_parent}' is below this account in the chart — that would "
-                    "make the parent chain a loop.",
-                )
+            await _refuse_parent_loop(
+                db,
+                code=account.code,
+                entity_id=account.entity_id,
+                parent_code=new_parent,
+                org_id=org_id,
+            )
         changed["parent_code"] = new_parent
         account.parent_code = new_parent
 
@@ -470,7 +499,12 @@ async def update_gl_account(
 
 @router.post(
     "/sync-erp",
-    responses=refusal_responses({400: "No ERP is configured, or its adapter is not supported."}),
+    responses=refusal_responses(
+        {
+            400: "No ERP is configured, or its adapter is not supported.",
+            409: "The ERP has lost its connection.",
+        }
+    ),
 )
 async def sync_gl_accounts_from_erp(
     db: AsyncSession = Depends(get_tenant_db),

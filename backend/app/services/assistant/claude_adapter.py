@@ -45,6 +45,7 @@ from app.services.assistant.base import (
     ToolInvocation,
 )
 from app.services.assistant.dispatcher import register_assistant_adapter
+from app.services.inference_geo import inference_geo_param
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,7 @@ class ClaudeAssistantAdapter(AssistantAdapter):
             "thinking": {"type": "adaptive"},
             "tools": tool_specs,
             "messages": messages,
+            **inference_geo_param(self.config.get("inference_geo"), model),
         }
 
     @staticmethod
@@ -485,6 +487,7 @@ class ClaudeAssistantAdapter(AssistantAdapter):
                     model=self._model(),
                     max_tokens=10,
                     messages=[{"role": "user", "content": "ping"}],
+                    **inference_geo_param(self.config.get("inference_geo"), self._model()),
                 )
             return True
         except Exception:  # noqa: BLE001

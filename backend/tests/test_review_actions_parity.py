@@ -779,6 +779,9 @@ async def test_the_resubmit_verdict_matches_what_resubmit_answers(realdb, role):
 #: name → (status, approved before?) for the financial lock (decisions §370).
 _LOCK_ROWS = {
     "new": (InvoiceStatus.new, False),
+    # No read is recorded for it; one that is being read is
+    # `test_invoice_edit_while_reading.py`'s.
+    "pending_without_a_read": (InvoiceStatus.pending, False),
     "in_review": (InvoiceStatus.ready_for_review, False),
     "reworked_after_approval": (InvoiceStatus.rejected, True),
     "failed_extraction": (InvoiceStatus.failed, False),
@@ -815,6 +818,7 @@ async def test_the_edit_financials_verdict_matches_both_doors(realdb, role):
         label = (role, name)
         locked = status not in {
             InvoiceStatus.new,
+            InvoiceStatus.pending,
             InvoiceStatus.ready_for_review,
             InvoiceStatus.rejected,
         } and (status is not InvoiceStatus.failed or approved)

@@ -76,6 +76,76 @@ test.describe('/admin roster — invitation states', () => {
 		}
 	});
 
+	/** Press "Send a new sign-in link" on a pending row, the server's answer
+	 *  replaced by `answer` (its rules are pinned by the backend tests). */
+	async function resendAnswered(
+		page: Page,
+		answer: (email: string, id: string) => { status: number; json: unknown }
+	) {
+		const headers = await authedTenantHeaders(page);
+		const email = `e2e-roster-resend-${Date.now()}@test.local`;
+		const created = (await (
+			await page.request.post(`${API_BASE}/api/admin/users`, {
+				headers,
+				data: { full_name: 'Roster Resend', email, role_names: ['ap_clerk'] }
+			})
+		).json()) as { id: string };
+		await page.route(
+			(url) => url.pathname === `/api/admin/users/${created.id}/reset-password`,
+			(route) => route.fulfill(answer(email, created.id))
+		);
+		await page.reload();
+		const row = page.locator('table tbody tr', { hasText: email });
+		await row.getByRole('button', { name: 'Edit' }).click();
+		const modal = page.locator('div.modal[role="dialog"][aria-label="Edit user"]');
+		await modal.getByRole('button', { name: 'Send a new sign-in link' }).click();
+		await modal.locator('button.armed').click();
+		return {
+			email,
+			remove: () => page.request.delete(`${API_BASE}/api/admin/users/${created.id}`, { headers })
+		};
+	}
+
+	test('a link sent within the hour is left alone, and the page says nothing new went', async ({
+		page
+	}) => {
+		const { email, remove } = await resendAnswered(page, (address, id) => ({
+			status: 200,
+			json: {
+				id,
+				email: address,
+				full_name: 'Roster Resend',
+				is_active: true,
+				roles: [],
+				created_at: '2030-01-01T12:00:00Z',
+				pending: true,
+				invite_expires_at: '2030-01-03T12:00:00Z',
+				set_password_link_expires_at: '2030-01-03T12:00:00Z',
+				sessions_revoked: null,
+				sent: false
+			}
+		}));
+		try {
+			await expect(page.getByText(`${email} was sent a link in the last hour.`)).toBeVisible();
+		} finally {
+			await remove();
+		}
+	});
+
+	test('an invitation nobody can accept any more says a new one is needed', async ({ page }) => {
+		const { remove } = await resendAnswered(page, () => ({
+			status: 409,
+			json: { detail: { code: 'invitation_needs_replacing', message: 'server text', params: {} } }
+		}));
+		try {
+			await expect(
+				page.getByText('This invitation can no longer be accepted, so nothing was sent.')
+			).toBeVisible();
+		} finally {
+			await remove();
+		}
+	});
+
 	test('a row a partner invitation brought in names the partner', async ({ page }) => {
 		const id = randomUUID();
 		const email = `e2e-roster-partner-${Date.now()}@test.local`;

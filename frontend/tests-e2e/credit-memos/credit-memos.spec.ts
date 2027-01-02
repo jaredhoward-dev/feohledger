@@ -60,9 +60,20 @@ async function getVendorWithInvoice(
 		if (!inv.vendor_id || inv.status === 'paid' || inv.status === 'done') continue;
 		const vendor = vendorsById.get(inv.vendor_id);
 		if (!vendor || vendor.name.startsWith(_FIXTURE_VENDOR_PREFIX)) continue;
+		// Status alone does not say an invoice can take a credit: LEAN-001 is
+		// seeded `new` with a completed payment, which refuses one (decisions
+		// §1026). The seed rows share one `created_at`, so any of them can be
+		// listed first. Ask the API which ones it would accept.
+		const eligibleResp = await page.request.get(`${API_BASE}/api/credit-memos/eligible-invoices`, {
+			headers,
+			params: { vendor_id: vendor.id, search: inv.invoice_number, page_size: 100 }
+		});
+		expect(eligibleResp.status()).toBe(200);
+		const eligible = (await eligibleResp.json()) as { items: Array<{ id: string }> };
+		if (!eligible.items.some((e) => e.id === inv.id)) continue;
 		return { ...vendor, invoiceId: inv.id, invoiceNumber: inv.invoice_number };
 	}
-	throw new Error('Could not find a non-fixture vendor with a linked invoice in the tenant');
+	throw new Error('Could not find a non-fixture vendor with an invoice that can take a credit');
 }
 
 async function createMemo(

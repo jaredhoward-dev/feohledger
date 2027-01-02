@@ -721,7 +721,7 @@
 				<tr>
 					<th scope="row">Google (Firebase Cloud Messaging)</th>
 					<td>Showing a notice on the phone of someone who uses the mobile app, when something arrives in their notifications. For an iPhone, Google passes it on to Apple's push service.</td>
-					<td>The identifier the app registered for that phone, the notice's one-line title (an invoice number and the supplier's name), the kind of event and the record's internal identifier. No amount, no message body, no bank, tax or contact details.</td>
+					<td>The identifier the app registered for that phone, the notice's one-line title (an invoice number and the supplier's name), the kind of event, and the internal identifiers of the record and of your workspace. No amount, no message body, no bank, tax or contact details.</td>
 					<td>Google's global network</td>
 				</tr>
 			</tbody>

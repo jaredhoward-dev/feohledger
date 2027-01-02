@@ -52,6 +52,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
 
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.api.signup import SIGNUP_EMAIL_INVALID
 from app.config import settings
@@ -95,7 +96,11 @@ AUDIT_ACTION = "auth.workspace_lookup.emailed"
 MAX_WORKSPACES_LISTED = 50
 
 
-@router.post("", response_model=WorkspaceLookupResponse)
+@router.post(
+    "",
+    response_model=WorkspaceLookupResponse,
+    responses=refusal_responses({400: "The email address cannot be used."}),
+)
 async def workspace_lookup(body: WorkspaceLookupRequest, request: Request):
     # 1. Per-IP budget before anything else, like `/signup/start`.
     await check_rate_limit(

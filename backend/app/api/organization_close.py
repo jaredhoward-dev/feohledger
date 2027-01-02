@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import (
     TOKEN_TENANT_MISMATCH_DETAIL,
     WORKSPACE_CLOSE_ACTOR_NOT_ADMIN_DETAIL,
@@ -108,7 +109,16 @@ async def closure_preflight(
     )
 
 
-@router.post("", response_model=CloseWorkspaceResponse)
+@router.post(
+    "",
+    response_model=CloseWorkspaceResponse,
+    responses=refusal_responses(
+        {
+            400: "The confirmation does not match the workspace.",
+            409: "Something still blocks the closure, or one is already running.",
+        }
+    ),
+)
 async def close_workspace(
     body: CloseWorkspaceRequest,
     request: Request,

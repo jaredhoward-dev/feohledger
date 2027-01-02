@@ -43,6 +43,9 @@ MARKER_B = "ZKB614"
 #: holds to a closed set, where the marker cannot go. Everything else is
 #: derived from the column's type.
 COLUMN_OVERRIDES: dict[tuple[str, str], object] = {
+    # The issuer both workspaces are on: a card is revealed only by the one that
+    # made it (decisions §1019).
+    ("virtual_cards", "card_provider"): "mock",
     ("peppol_transmissions", "status"): "sent",
     ("peppol_transmissions", "direction"): "outbound",
     ("gl_account_erp_links", "erp_link_confirmed_by"): None,

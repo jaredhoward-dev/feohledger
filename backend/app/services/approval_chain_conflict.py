@@ -27,8 +27,15 @@ manager is refused with ``approval_cfo_required``, which is true and says
 nothing of the chain. Such a level opens the same exception type with a
 sentence of its own (``approval_chain_cfo_shortfall``, decisions §922),
 because the way out is another one: entering the invoice again does not help
-unless the level names a CFO. A level that names nobody is short of a CFO only
-when nobody active in the workspace holds the role (decisions §940).
+unless the level names a CFO. A level that names nobody is open to the
+workspace's active CFOs, and short when too few of them may sign it: none hold
+the role (decisions §940), those who do are refused on this invoice or sign
+another level (decisions §971), or fewer people hold it than the level needs
+signatures (decisions §997). Each has a sentence of its own, because no
+approver is named there to appoint a delegate: the way out is the CFO role
+given to somebody (:data:`OPEN_LEVEL_SENTENCES`). When the reason changes, the
+live row for the old one is closed, since its advice no longer applies
+(:func:`_close_answered`).
 
 Called wherever the chain's requirement or the implicated set can change while
 the invoice is in review: an approval that leaves the chain incomplete
@@ -45,7 +52,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,35 +75,106 @@ CONFLICT_SET_PARAM = "conflict_set"
 CFO_SHORTFALL = "cfo_shortfall"
 
 
+#: ``approval_chain.cfo_shortfalls``'s key saying why a level that names
+#: nobody is short (its ``OPEN_LEVEL_*`` values).
+OPEN_LEVEL = "open_level"
+
+#: The sentence for a level that names nobody, by why it is short of a CFO
+#: (decisions §971). Keyed by ``approval_chain.OPEN_LEVEL_NO_CFO`` /
+#: ``OPEN_LEVEL_CFOS_REFUSED`` / ``OPEN_LEVEL_TOO_FEW_CFOS``; a value this does
+#: not know gets the general CFO sentence, never none.
+OPEN_LEVEL_SENTENCES = {
+    "no_cfo": "approval_chain_open_level_no_cfo",
+    "cfos_refused": "approval_chain_open_level_cfos_refused",
+    "too_few_cfos": "approval_chain_open_level_too_few_cfos",
+}
+
+#: Every sentence a row of this type can carry, in the order the rows open.
+SENTENCES = (
+    "approval_chain_conflict",
+    "approval_chain_cfo_shortfall",
+    *OPEN_LEVEL_SENTENCES.values(),
+)
+
+#: Which sentences a row stored before the kind was part of its key
+#: (:func:`_key_without_kind`) can carry and still be about a conflict of this
+#: one (decisions §997). Under §940 an open level had the named level's
+#: sentence, and under §971 one with too few CFOs had the refused-CFOs one.
+_OLDER_SENTENCES = {
+    "approval_chain_open_level_no_cfo": ("approval_chain_cfo_shortfall",),
+    "approval_chain_open_level_too_few_cfos": ("approval_chain_open_level_cfos_refused",),
+}
+
+#: Who and what the queue and the trail name as having closed a row whose
+#: reason changed (:func:`_close_answered`).
+ANSWERED_ACTOR = "Approval chain check"
+ANSWERED_RESOLUTION = (
+    "Closed automatically: the approval level is still stuck, but no longer for the "
+    "reason given here."
+)
+VIA_CONFLICT_CHECK = "approval_chain_conflict"
+
+
+def sentence_of(conflict: dict) -> str:
+    """Which catalogue sentence (the code without its ``exception.`` prefix)
+    describes ``conflict``: by what would mend it."""
+    if not conflict.get(CFO_SHORTFALL):
+        return "approval_chain_conflict"
+    return OPEN_LEVEL_SENTENCES.get(conflict.get(OPEN_LEVEL), "approval_chain_cfo_shortfall")
+
+
 def conflict_set_key(conflicts: list[dict]) -> str:
-    """An opaque digest of WHICH levels are stranded by WHOM: each conflict's
-    level index and its sorted blocked ids, and that it is short of a CFO when
-    it is. Opaque so the row carries no user id; stable so a sweep tick that
-    finds the same strand recognises the row a person already closed (decisions
-    §606)."""
-    canonical = sorted(
+    """An opaque digest of WHICH levels are stranded by WHOM and for what
+    reason: each conflict's sentence (:func:`sentence_of`), level index and
+    sorted blocked ids. Opaque so the row carries no user id; stable so a sweep
+    tick that finds the same strand recognises the row a person already closed
+    (decisions §606).
+
+    The sentence is part of it because the way out is: a level that named
+    people and is now open to everyone strands nobody in particular either way,
+    and a person who closed the first row was never told of the second
+    (decisions §997). Rows stored before that are matched by
+    :func:`_key_without_kind`."""
+    return _digest(
+        (sentence_of(c), int(c["level"]), sorted(str(u) for u in c.get("blocked_user_ids") or []))
+        for c in conflicts
+    )
+
+
+def _key_without_kind(conflicts: list[dict]) -> str:
+    """The key rows were stored with before decisions §997. Read, never
+    written: changing it would reopen every row a person has closed."""
+    refused = ("cfos_refused", "too_few_cfos")
+    return _digest(
         (
             int(c["level"]),
             sorted(str(u) for u in c.get("blocked_user_ids") or []),
             *([CFO_SHORTFALL] if c.get(CFO_SHORTFALL) else []),
+            *(["cfos_refused"] if c.get(CFO_SHORTFALL) and c.get(OPEN_LEVEL) in refused else []),
         )
         for c in conflicts
     )
-    return hashlib.sha256(json.dumps(canonical).encode()).hexdigest()
+
+
+def _digest(entries: Iterable[tuple]) -> str:
+    return hashlib.sha256(json.dumps(sorted(entries)).encode()).hexdigest()
 
 
 def conflict_finding(conflicts: list[dict]) -> dict:
-    """The catalogue description (``exception.approval_chain_conflict``, or
-    ``exception.approval_chain_cfo_shortfall`` for levels short of a CFO; one
-    kind per call): ``{code, params, message}``. Names the level(s), never a
-    user id or anything from the invoice."""
+    """The catalogue description of ``conflicts``, all of one kind
+    (:func:`sentence_of`; the first's is used): ``{code, params, message}``.
+    ``exception.approval_chain_conflict`` for levels segregation strands,
+    ``exception.approval_chain_cfo_shortfall`` for named levels short of a CFO,
+    and for levels naming nobody ``exception.approval_chain_open_level_no_cfo``,
+    ``..._open_level_cfos_refused`` (decisions §971) or
+    ``..._open_level_too_few_cfos`` (decisions §997). Names the level(s),
+    never a user id or anything from the invoice."""
     from app.services.invoice_warning_catalog import exception_finding
 
     # A list, not a pre-joined string: each client quotes and joins the names
     # in its reader's locale (the catalogue's `list` kind).
-    short_of_a_cfo = any(c.get(CFO_SHORTFALL) for c in conflicts)
     return exception_finding(
-        "approval_chain_cfo_shortfall" if short_of_a_cfo else "approval_chain_conflict",
+        sentence_of(conflicts[0]) if conflicts else "approval_chain_conflict",
         levels=[c["name"] for c in conflicts],
     )
 
@@ -136,7 +215,7 @@ async def find_conflicts(
         names_nobody,
         receipt_recorders,
         segregation_conflicts,
-        workspace_has_active_cfo,
+        workspace_active_cfos,
     )
     from app.services.review import cfo_signature_required
 
@@ -153,17 +232,19 @@ async def find_conflicts(
         )
     # Past the CFO limit every signature is a CFO's (decisions §885).
     seat_signers = None
-    no_cfo = False
+    workspace_cfos: set[str] | None = None
     if await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings):
         seat_signers = await cfo_seat_signers(levels[start:], invoice.organization_id)
         # A level that names nobody is open to every approver, which past the
-        # limit means to every CFO: asked only when the chain has one
-        # (decisions §940).
+        # limit means to the workspace's CFOs: read only when the chain has one
+        # (decisions §940, §971).
         if any(names_nobody(level) for level in levels[start:]):
-            no_cfo = not await workspace_has_active_cfo(invoice.organization_id)
+            workspace_cfos = await workspace_active_cfos(invoice.organization_id)
 
     def short_of_a_cfo(refused: Collection[str]) -> list[dict]:
-        found = cfo_shortfalls(levels, refused, seat_signers, start=start, no_cfo=no_cfo)
+        found = cfo_shortfalls(
+            levels, refused, seat_signers, start=start, workspace_cfos=workspace_cfos
+        )
         return [{**conflict, CFO_SHORTFALL: True} for conflict in found]
 
     # Later entries give way to earlier ones on the same level.
@@ -176,6 +257,15 @@ async def find_conflicts(
     for conflict in found:
         by_level.setdefault(conflict["level"], conflict)
     return [by_level[level] for level in sorted(by_level)]
+
+
+@dataclass(frozen=True)
+class ConflictRows:
+    """What one pass did to the queue: the row it opened (the first, of
+    several), and whether it changed anything the caller has to commit."""
+
+    opened: APException | None = None
+    changed: bool = False
 
 
 async def surface_segregation_conflict(
@@ -191,9 +281,13 @@ async def surface_segregation_conflict(
     a live (open / escalated) one already names this invoice, or a row of ANY
     status already recorded this same conflict set (:func:`conflict_set_key`).
 
-    Levels segregation strands and levels short of a CFO have different ways
-    out, so each kind is a row of its own, deduplicated against its own kind;
-    when both open, the first is returned.
+    Levels segregation strands, levels short of a CFO and levels naming nobody
+    that no CFO can sign have different ways out, so each kind
+    (:func:`sentence_of`) is a row of its own, deduplicated against its own
+    kind; when several open, the first is returned. A live row whose reason for
+    an open level no longer holds is closed, also when no row is opened
+    (:func:`_close_answered`); a caller that commits only on a change asks
+    :func:`refresh_conflict_rows`.
 
     A person who resolved or dismissed the row has seen it; the escalation
     sweep runs every tick, so re-opening it for an unchanged strand would add
@@ -203,23 +297,39 @@ async def surface_segregation_conflict(
 
     ``instance`` / ``approval_config`` are looked up when not handed in.
     """
+    rows = await refresh_conflict_rows(
+        db, invoice, instance, approval_config=approval_config, org_settings=org_settings
+    )
+    return rows.opened
+
+
+async def refresh_conflict_rows(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance=None,
+    *,
+    approval_config: dict | None = None,
+    org_settings: dict | None = None,
+) -> ConflictRows:
+    """:func:`surface_segregation_conflict`, also saying whether anything was
+    written: a row can be closed with none opened."""
     from app.services.review import resolve_approval_config
     from app.services.workflow_engine import get_workflow_instance
 
     if invoice.status != InvoiceStatus.ready_for_review:
         # Only an invoice awaiting review can be stranded in it.
-        return None
+        return ConflictRows()
     if instance is None:
         instance = await get_workflow_instance(db, invoice.id)
     if approval_config is None:
         approval_config = await resolve_approval_config(db, invoice, instance)
     if approval_config.get("approver_strategy") != "chain":
-        return None
+        return ConflictRows()
     conflicts = await find_conflicts(
         db, invoice, instance, approval_config=approval_config, org_settings=org_settings
     )
     if not conflicts:
-        return None
+        return ConflictRows()
     # Check-then-insert under the invoice's row lock (decisions §806). Nothing
     # else makes the dedupe below hold: two transactions that both read "no
     # live row" both insert, each with its own audit row and `exception.raised`
@@ -232,11 +342,113 @@ async def surface_segregation_conflict(
     # so a caller's unflushed edits on ``invoice`` are never overwritten.
     await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
     opened: list[APException] = []
-    for short_of_a_cfo in (False, True):
-        kind = [c for c in conflicts if bool(c.get(CFO_SHORTFALL)) is short_of_a_cfo]
+    current = {sentence_of(c) for c in conflicts}
+    for sentence in SENTENCES:
+        kind = [c for c in conflicts if sentence_of(c) == sentence]
         if kind and (row := await _open_once(db, invoice, kind)) is not None:
             opened.append(row)
-    return opened[0] if opened else None
+    closed = await _close_answered(db, invoice, current, opened=opened, org_settings=org_settings)
+    return ConflictRows(opened[0] if opened else None, changed=bool(opened) or closed)
+
+
+async def _close_answered(
+    db: AsyncSession,
+    invoice: Invoice,
+    current: Collection[str],
+    *,
+    opened: Collection[APException],
+    org_settings: dict | None,
+) -> bool:
+    """Close the live rows that give a reason for an open level that no longer
+    holds (decisions §997): the "nobody has the CFO role" row, say, once
+    somebody has it and this invoice refuses them. ``current`` is every sentence
+    the invoice's conflicts have now; a row with one of those stays. Returns
+    whether any was closed.
+
+    Asked on every pass that finds an open level short, whether or not it opened
+    a row (``opened``): the row for the present reason may be live already, or
+    one a person has closed, and what the old row says is untrue either way.
+
+    When the present reason has a live row, that row takes over what people did
+    with the old one: its escalation and note, its assignee, its deadline (as
+    ``invoice_warnings._ensure_exception`` does, §705), each on the trail. A
+    row is resolved with no decider and its own ``exception.resolved`` audit
+    row; and its key is dropped, because nobody has judged it: should the old
+    reason come back, it is news again. The type blocks no payment, so no
+    sign-off is given here.
+
+    The caller holds the invoice's row lock, which every resolve door takes
+    before the exception's."""
+    from app.services.exception_lifecycle import (
+        is_being_decided,
+        record_assignment,
+        record_decision,
+    )
+
+    present = {f"exception.{s}" for s in OPEN_LEVEL_SENTENCES.values() if s in current}
+    if not present:
+        return False
+    rows = (
+        await db.scalars(
+            select(APException)
+            .where(
+                APException.invoice_id == invoice.id,
+                APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
+                APException.status.in_(("open", "escalated")),
+                APException.description_code.in_(
+                    [f"exception.{s}" for s in OPEN_LEVEL_SENTENCES.values()]
+                ),
+            )
+            .order_by(APException.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    gone = [r for r in rows if r.description_code not in present and not is_being_decided(r.id)]
+    live = [r for r in rows if r.description_code in present and not is_being_decided(r.id)]
+    # The row just opened, if one was, else one that was there.
+    heir = next((r for r in live if r in opened), live[0] if live else None)
+    for row in gone:
+        if heir is not None:
+            if row.status == "escalated" and heir.status != "escalated":
+                await record_decision(
+                    db,
+                    exception=heir,
+                    action="escalate",
+                    resolution=row.resolution or "",
+                    actor_id=None,
+                    actor_name=ANSWERED_ACTOR,
+                    invoice=invoice,
+                    via=VIA_CONFLICT_CHECK,
+                    org_settings=org_settings,
+                )
+            if heir.assigned_to_user_id is None and row.assigned_to_user_id is not None:
+                heir.assigned_to_user_id = row.assigned_to_user_id
+                heir.assigned_to = row.assigned_to
+                await record_assignment(
+                    db,
+                    exception=heir,
+                    assigned_to_user_id=row.assigned_to_user_id,
+                    actor_id=None,
+                    invoice=invoice,
+                )
+            if row.due_at is not None and (heir.due_at is None or row.due_at < heir.due_at):
+                heir.due_at = row.due_at
+        await record_decision(
+            db,
+            exception=row,
+            action="resolve",
+            resolution=ANSWERED_RESOLUTION,
+            actor_id=None,
+            actor_name=ANSWERED_ACTOR,
+            invoice=invoice,
+            via=VIA_CONFLICT_CHECK,
+            org_settings=org_settings,
+        )
+        row.description_params = {
+            k: v for k, v in (row.description_params or {}).items() if k != CONFLICT_SET_PARAM
+        }
+    return bool(gone)
 
 
 async def _open_once(
@@ -248,6 +460,9 @@ async def _open_once(
     from app.services.exception_service import create_exception
 
     key = conflict_set_key(conflicts)
+    sentence = sentence_of(conflicts[0])
+    older_codes = [f"exception.{s}" for s in (sentence, *_OLDER_SENTENCES.get(sentence, ()))]
+    stored_key = APException.description_params[CONFLICT_SET_PARAM].astext
     finding = conflict_finding(conflicts)
     seen = await db.scalar(
         select(APException.id)
@@ -263,7 +478,16 @@ async def _open_once(
                         APException.description_code.is_(None),
                     ),
                 ),
-                APException.description_params[CONFLICT_SET_PARAM].astext == key,
+                stored_key == key,
+                # A row from before the key carried the kind, whose sentence
+                # says which kind it was.
+                and_(
+                    stored_key == _key_without_kind(conflicts),
+                    or_(
+                        APException.description_code.in_(older_codes),
+                        APException.description_code.is_(None),
+                    ),
+                ),
             ),
         )
         .limit(1)

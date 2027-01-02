@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -463,6 +463,15 @@ async def test_a_recall_holding_the_lock_makes_the_queued_send_refuse(realdb, mo
 
     mk = realdb.sessionmaker("a")
     inv_id = await _seed_invoice(mk, realdb.info("a").org_id)
+    # Its rate is locked, so the recall asks nobody and keeps the row throughout.
+    async with mk() as s:
+        invoice = await s.get(Invoice, inv_id)
+        invoice.reporting_currency = "USD"
+        invoice.reporting_source_currency = "EUR"
+        invoice.reporting_fx_rate = Decimal("1.10")
+        invoice.reporting_amount = Decimal("130.90")
+        invoice.reporting_fx_locked_at = datetime.now(UTC)
+        await s.commit()
     lock_held, release = asyncio.Event(), asyncio.Event()
     real_refusal = review.recall_refusal
 
@@ -495,3 +504,32 @@ async def test_a_recall_holding_the_lock_makes_the_queued_send_refuse(realdb, mo
     assert sent.json()["detail"] == "invoice_not_approved"
     assert sends == []
     assert await _transmissions(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_lands_while_a_recall_asks_for_a_rate_refuses_the_recall(
+    realdb, monkeypatch
+):
+    """A recall that needs an exchange rate lets go of the row to ask for it
+    (decisions §977). A send may take the invoice then; the recall's rerun finds
+    the document with the receiver and is refused, so the approval stands."""
+    from app.services.fx_adapters.mock_adapter import MockFXAdapter
+
+    mk = realdb.sessionmaker("a")
+    inv_id = await _seed_invoice(mk, realdb.info("a").org_id)
+    sent = []
+    real_rate = MockFXAdapter.get_rate
+
+    async def _send_meanwhile(self, source, target):
+        if not sent:
+            sent.append(None)
+            sent[0] = await _post_send(realdb, inv_id)
+        return await real_rate(self, source, target)
+
+    monkeypatch.setattr(MockFXAdapter, "get_rate", _send_meanwhile)
+    recall = await _post_recall(realdb, inv_id)
+    assert sent and sent[0].status_code == 200, sent
+    assert recall.status_code == 409, recall.text
+    assert recall.json()["detail"]["code"] == "invoice_recall_peppol_transmitted"
+    async with mk() as s:
+        assert (await s.get(Invoice, inv_id)).status == InvoiceStatus.approved

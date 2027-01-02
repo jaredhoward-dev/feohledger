@@ -17,9 +17,10 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -359,11 +360,11 @@ async def test_po_flip_recovery_path_does_not_leak_foreign_invoice(realdb):
     invoice's id / correlation_id / status.
 
     We seed a foreign-vendor invoice carrying our PO's flip marker, then flip the
-    PO as our vendor. The insert collides on the partial unique marker index →
-    IntegrityError → the recovery branch runs. With the vendor-scoped recovery
-    query, it finds nothing for our vendor and re-raises rather than returning a
-    `PortalFlipResponse` built from the foreign invoice. (An unscoped recovery —
-    the bug — would return the other supplier's non-public identifiers.)
+    PO as our vendor, once as the request sees it and once with the first look
+    missing the marker, as when the other write lands in between: the insert
+    then collides on the partial unique marker index → IntegrityError → the
+    recovery branch runs. (An unscoped recovery — the bug — would return the
+    other supplier's non-public identifiers.)
     """
     from types import SimpleNamespace
 
@@ -406,11 +407,20 @@ async def test_po_flip_recovery_path_does_not_leak_foreign_invoice(realdb):
         await s.commit()
 
     vu = SimpleNamespace(id=vu_id, vendor_id=vendor_id)
-    # The scoped recovery finds no invoice for OUR vendor → the original
-    # IntegrityError propagates. The foreign invoice's id is never disclosed.
-    async with mk() as s:
-        with pytest.raises(IntegrityError):
-            await flip_purchase_order(po_id=po_id, db=s, vu=vu, idempotency_key=None)
+    # No invoice for OUR vendor to replay, and the marker can never be used
+    # again, so it is the already-invoiced refusal (it used to be a 500),
+    # naming nothing of the foreign invoice.
+    async with mk() as s, realdb.control_sessionmaker()() as ctrl:
+        with pytest.raises(HTTPException) as exc:
+            await flip_purchase_order(po_id=po_id, db=s, ctrl_db=ctrl, vu=vu, idempotency_key=None)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == _ALREADY_INVOICED
+
+    unseen = patch("app.api.portal._pos_already_invoiced", AsyncMock(return_value=set()))
+    async with mk() as s, realdb.control_sessionmaker()() as ctrl:
+        with unseen, pytest.raises(HTTPException) as raced:
+            await flip_purchase_order(po_id=po_id, db=s, ctrl_db=ctrl, vu=vu, idempotency_key=None)
+    assert raced.value.detail == _ALREADY_INVOICED
 
     # Belt-and-suspenders: no new invoice was minted for our vendor, and the
     # foreign row is untouched.
@@ -421,9 +431,79 @@ async def test_po_flip_recovery_path_does_not_leak_foreign_invoice(realdb):
         assert mine == []
 
 
+@pytest.mark.asyncio
+async def test_a_flip_whose_invoice_ap_moved_to_another_supplier_reads_as_invoiced(realdb):
+    """AP corrects the vendor on a flipped invoice. The PO's marker is spent for
+    good, so the flip can never mint again; the page went on offering "Create
+    invoice" and every press answered 500."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    other_vendor_id, _ = await _seed_vendor_and_user(mk, org_id, name="Other Supply")
+    po_id, _ = await _seed_open_po(mk, org_id, vendor_id, prefix="PO-MOVED")
+
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        first = await client.post(f"/api/portal/purchase-orders/{po_id}/flip")
+        assert first.status_code == 202, first.text
+        async with mk() as s:
+            (await s.get(Invoice, uuid.UUID(first.json()["id"]))).vendor_id = other_vendor_id
+            await s.commit()
+        listed = (await client.get("/api/portal/purchase-orders")).json()["items"]
+        again = await client.post(f"/api/portal/purchase-orders/{po_id}/flip")
+
+    assert next(p for p in listed if p["id"] == str(po_id))["flip_verdict"] == _ALREADY_INVOICED
+    assert again.status_code == 409, again.text
+    assert again.json()["detail"] == _ALREADY_INVOICED
+
+
 # ---------------------------------------------------------------------------
 # Remittance
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unpaid", ["pending", "pending_compliance", "processing", "failed", "cancelled", "voided"]
+)
+async def test_no_remittance_advice_for_a_payment_that_did_not_complete(realdb, unpaid):
+    """The advice states an amount was paid on a date. It was rendered for a
+    voided or failed payment too, so a supplier could hold our document saying
+    they were paid money they never got."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    vendor_id, vu_id = await _seed_vendor_and_user(mk, org_id)
+    inv_id, pay_id = uuid.uuid4(), uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Invoice(
+                id=inv_id,
+                invoice_number="INV-UNPAID",
+                vendor_name="Acme Supply",
+                vendor_id=vendor_id,
+                amount=Decimal("321.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+                organization_id=org_id,
+            )
+        )
+        run = PaymentRun(organization_id=org_id, status="completed", total_amount=Decimal("321.00"))
+        s.add(run)
+        await s.flush()
+        s.add(
+            Payment(
+                id=pay_id,
+                payment_run_id=run.id,
+                invoice_id=inv_id,
+                amount=Decimal("321.00"),
+                method="ach",
+                status=unpaid,
+            )
+        )
+        await s.commit()
+
+    async with _portal_client(realdb, vu_id, vendor_id) as client:
+        resp = await client.get(f"/api/portal/payments/{pay_id}/remittance")
+    assert resp.status_code == 409, resp.headers.get("content-type")
 
 
 @pytest.mark.asyncio

@@ -248,8 +248,9 @@ class VendorCardRevocationResponse(BaseModel):
     payable (`services/vendor_card_revocation.py`).
 
     - `cancelled` — closed at the provider and in our DB.
-    - `not_closed` — the provider did not confirm the close; the card is
-      STILL LIVE. Retry with `POST /api/vendors/{id}/cancel-cards`.
+    - `not_closed` — the provider did not confirm the close, or (outcome
+      `card_busy`) another request holds the card or its payment, a void of it
+      for example; the card is STILL LIVE. Retry with `POST /api/vendors/{id}/cancel-cards`.
     - `requires_payment_void` — the card is behind a live payment; closing it
       is the payment void's job (`POST /api/payments/{id}/void`), which also
       reopens the invoice. Still live until then.

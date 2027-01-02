@@ -594,7 +594,11 @@ async def positive_pay_summary(
     )
 
 
-@router.get("/{file_id}", response_model=PositivePayFileResponse)
+@router.get(
+    "/{file_id}",
+    response_model=PositivePayFileResponse,
+    responses=refusal_responses({404: "No such positive pay file."}),
+)
 async def get_file_detail(
     file_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -641,7 +645,11 @@ async def download_file(
 # --------------------------------------------------------------------------- #
 
 
-@router.post("/{file_id}/process-return", response_model=ProcessReturnResponse)
+@router.post(
+    "/{file_id}/process-return",
+    response_model=ProcessReturnResponse,
+    responses=refusal_responses({404: "No such positive pay file."}),
+)
 async def process_return(
     file_id: uuid.UUID,
     body: ProcessReturnRequest,
@@ -836,7 +844,11 @@ async def process_return(
 # --------------------------------------------------------------------------- #
 
 
-@router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{file_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such positive pay file."}),
+)
 async def delete_file(
     file_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

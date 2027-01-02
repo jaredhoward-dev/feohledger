@@ -28,6 +28,10 @@ attributed. Skipped and errored rows write nothing: nothing was created.
 The audit rows are added to the caller's session and never committed here, so
 they land atomically with the rows they describe and a caller that rolls back
 discards both.
+
+``import_invoices_csv`` may roll the caller's session back and start again, to
+ask an outside service something with no transaction open (decisions §995).
+Call it with nothing else pending on that session.
 """
 
 from __future__ import annotations
@@ -38,15 +42,17 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import batched
 
-from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy import and_, delete, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import SETTLED_STATUSES
 from app.models.vendor import Vendor
 from app.schemas.vendor import is_masked_tax_id
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
+from app.services.bulk_outside_answers import BatchAnswers
 from app.services.gl_chart import load_invoice_chart
 from app.services.invoice_warnings import (
     find_normalized_number_match,
@@ -54,6 +60,12 @@ from app.services.invoice_warnings import (
     refresh_warnings,
 )
 from app.services.numeric_bounds import fits_money
+from app.services.outside_answers import (
+    INVOICE_CHECKS_UNSETTLED,
+    OutsideAnswerNeeded,
+    OutsideAnswers,
+    OutsideQuestions,
+)
 from app.services.vendor_matching import scope_vendor_candidates
 from app.services.vendor_tax_id import resolve_masked_tax_id
 from app.services.workflow_engine import create_workflow_instances, definition_to_freeze
@@ -693,31 +705,28 @@ async def import_vendors_csv(
     # for the batch rather than one per row keeps the round trips where they
     # were.
     await db.flush()
-    for vendor in created:
-        await _audit_vendor_imported(
-            db, vendor=vendor, organization_id=organization_id, actor_id=actor_id
-        )
+    # One call for the file, as for an invoice file's rows: in `lambda` audit
+    # mode one lookup of the tenant's database and a queue send per ten
+    # vendors, not one of each per vendor (decisions §966, §967).
+    await dispatch_audit_batch(
+        db,
+        organization_id=organization_id,
+        events=[_vendor_imported_event(vendor, actor_id=actor_id) for vendor in created],
+    )
     return result
 
 
-async def _audit_vendor_imported(
-    db: AsyncSession,
-    *,
-    vendor: Vendor,
-    organization_id: uuid.UUID,
-    actor_id: uuid.UUID | None,
-) -> None:
-    """Append-only record that this payee row was created by a CSV import.
+def _vendor_imported_event(vendor: Vendor, *, actor_id: uuid.UUID | None) -> AuditEvent:
+    """The append-only record that this payee row was created by a CSV import.
+    Built once the vendor is flushed: ``Vendor.id`` is filled by the INSERT.
 
     PII-free: name and code — the same two fields ``api/vendors.py``'s
     ``vendor.created`` row records — and nothing else. The CSV may carry
     ``tax_id``, ``email``, ``phone`` and ``address``; none of them reach the
     trail.
     """
-    await dispatch_audit(
-        db,
+    return AuditEvent(
         correlation_id=uuid.uuid4(),
-        organization_id=organization_id,
         actor_id=actor_id,
         action="vendor.imported_csv",
         entity_type="vendor",
@@ -784,18 +793,89 @@ async def import_invoices_csv(
     role (`invoice_entry.HISTORICAL_IMPORT_ROLES`), who may import open AP for
     approval but not rows asserting a payment that already happened. A blank
     ``status`` cell still defaults to ``done``, so such a row is refused too
-    rather than silently re-read as ``new``."""
-    result = ImportResult()
+    rather than silently re-read as ``new``.
+
+    A live row's checks can need an exchange rate or the anomaly model's answer.
+    Neither is asked while the file's transaction is open (decisions §995): the
+    attempt that finds one missing is rolled back, the questions are asked with
+    nothing open, and the whole file is read against the database again. A row
+    still without its answer when the time is up is left out and reported as
+    ``invoice_checks_unsettled``; the rest of the file imports."""
     try:
         rows = _read_rows(csv_text)
     except csv.Error as exc:
-        result.errors.append(_coded(0, CSV_MALFORMED, f"Malformed CSV: {exc}"))
-        return result
+        return ImportResult(errors=[_coded(0, CSV_MALFORMED, f"Malformed CSV: {exc}")])
 
+    run = _ImportRun(BatchAnswers(org_settings))
+    while True:
+        try:
+            return await _import_invoice_rows(
+                db,
+                organization_id,
+                rows,
+                run=run,
+                entity_id=entity_id,
+                day_first=day_first,
+                actor_id=actor_id,
+                org_settings=org_settings,
+                allow_historical=allow_historical,
+            )
+        except _FileAnswersNeeded as needed:
+            await db.rollback()
+            questions = needed.questions
+        await run.answers.ask(questions)
+
+
+class _FileAnswersNeeded(Exception):
+    """Rows of the file need an outside answer nobody has asked for yet.
+    Raised before anything is audited; ``questions`` is keyed by invoice id."""
+
+    def __init__(self, questions: dict[uuid.UUID, OutsideQuestions]):
+        super().__init__()
+        self.questions = questions
+
+
+@dataclass
+class _ImportRun:
+    """What one import keeps across its attempts at the file.
+
+    The ids are per file row, so an answer given about a row still finds it on
+    the next attempt. A minted vendor's id is part of what the anomaly model is
+    asked about, so a new one each time would never settle."""
+
+    answers: BatchAnswers
     # One stamp for the whole batch — every row in a single import shares the
     # instant the import ran, which is the fact being recorded.
-    provenance = build_import_provenance()
+    provenance: dict = field(default_factory=build_import_provenance)
+    _ids: dict[tuple[str, int], uuid.UUID] = field(default_factory=dict)
+
+    def id_for(self, kind: str, row: int) -> uuid.UUID:
+        return self._ids.setdefault((kind, row), uuid.uuid4())
+
+
+def _is_history(invoice: Invoice) -> bool:
+    return getattr(invoice.status, "value", invoice.status) in _HISTORICAL_INVOICE_STATUSES
+
+
+async def _import_invoice_rows(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    rows: list[dict],
+    *,
+    run: _ImportRun,
+    entity_id: uuid.UUID | None,
+    day_first: bool,
+    actor_id: uuid.UUID | None,
+    org_settings: dict | None,
+    allow_historical: bool,
+) -> ImportResult:
+    """One attempt at the file, start to finish. Raises
+    :class:`_FileAnswersNeeded` while a row's checks need something asked and
+    there is time to ask it."""
+    result = ImportResult()
     created: list[Invoice] = []
+    # The file row each created invoice came from.
+    file_rows: dict[uuid.UUID, int] = {}
     # `(vendor_id, normalized number)` → (row, number as written) for every row
     # this batch has imported, so two rows of ONE file that normalize equal are
     # caught against each other and the second names the first by row.
@@ -812,6 +892,9 @@ async def import_invoices_csv(
         [(row.get("gl_account") or "").strip() for row in rows],
     )
 
+    # The `vendor.imported_csv` event of each stub a row mints, in the file's
+    # order, sent with the invoice rows below.
+    minted_vendors: list[AuditEvent] = []
     for i, row in enumerate(rows, start=2):
         invoice_number = (row.get("invoice_number") or "").strip()
         vendor_name = (row.get("vendor_name") or "").strip()
@@ -907,6 +990,8 @@ async def import_invoices_csv(
             vendor_code=vendor_code,
             entity_id=entity_id,
             actor_id=actor_id,
+            minted=minted_vendors,
+            new_id=run.id_for("vendor", i),
         )
         if vendor_refusal is not None:
             vendor_refusal.row = i
@@ -1009,6 +1094,7 @@ async def import_invoices_csv(
             continue
 
         invoice = Invoice(
+            id=run.id_for("invoice", i),
             organization_id=organization_id,
             entity_id=entity_id,
             # Same authorship tracking the manual-create and upload paths get
@@ -1034,50 +1120,84 @@ async def import_invoices_csv(
             # on every invoice the importer creates, on every path, so metrics
             # about our own automation can exclude it instead of inferring
             # origin from status (which cannot distinguish the two).
-            meta={IMPORT_PROVENANCE_KEY: provenance},
+            meta={IMPORT_PROVENANCE_KEY: run.provenance},
         )
         db.add(invoice)
         created.append(invoice)
+        file_rows[invoice.id] = i
         if normalized:
             batch_numbers[(vendor.id, normalized)] = (i, invoice_number)
         result.imported += 1
 
-    # Flush first — `Invoice.id` AND `Invoice.correlation_id` are both column
-    # defaults, populated by the INSERT rather than by construction, so an audit
-    # row written before this would carry a NULL entity id and a NULL
-    # correlation id: unreachable from the invoice it describes, and from
-    # anything else.
+    # Flush first — `Invoice.correlation_id` is a column default, populated by
+    # the INSERT rather than by construction, so an audit row written before
+    # this would carry a NULL correlation id: unreachable from the invoice it
+    # describes. It also puts every row of the file in the vendor history the
+    # answers below are about.
     await db.flush()
+
+    # Before anything is audited: the audit writer can send a row elsewhere at
+    # once, where no rollback reaches it.
+    settled: dict[uuid.UUID, OutsideAnswers] = {}
+    unanswered: dict[uuid.UUID, OutsideQuestions] = {}
     for invoice in created:
-        # `correlation_id`, not a fresh uuid: `GET /api/audit/invoice/{id}` and
-        # `GET /api/invoices/{id}/audit-log` both resolve an invoice's trail by
-        # joining on `Invoice.correlation_id`, so a row keyed any other way is
-        # invisible on the very invoice it describes. `status` is recorded
-        # because it is the whole risk of this path — an import can land a row
-        # directly at `paid`/`done`, a state the workflow engine would have
-        # required an approval (and an approval signature) to reach.
-        await dispatch_audit(
-            db,
-            correlation_id=invoice.correlation_id,
-            organization_id=organization_id,
-            actor_id=actor_id,
-            action="invoice.imported_csv",
-            entity_type="invoice",
-            entity_id=invoice.id,
-            details={
-                "invoice_number": invoice.invoice_number,
-                "status": getattr(invoice.status, "value", invoice.status),
-                "vendor_id": str(invoice.vendor_id),
-                "source": IMPORT_PROVENANCE_SOURCE,
-            },
+        if _is_history(invoice):
+            continue
+        try:
+            settled[invoice.id] = await run.answers.settle(db, invoice)
+        except OutsideAnswerNeeded as needed:
+            unanswered[invoice.id] = needed.questions
+    if unanswered:
+        if run.answers.can_ask:
+            raise _FileAnswersNeeded(unanswered)
+        created, minted_vendors = await _leave_out(
+            db, result, created, minted_vendors, {i: file_rows[i] for i in unanswered}
         )
+
+    # One call for the file: in `lambda` audit mode that is one lookup of the
+    # tenant's database and a queue send per ten rows, not one of each per row
+    # (decisions §966). The stubs' rows go first, as they did when each was
+    # sent while its row was read (§967); a stub is audited even when its
+    # invoice row was then refused, since the vendor stays created.
+    await dispatch_audit_batch(
+        db,
+        organization_id=organization_id,
+        events=[
+            *minted_vendors,
+            *(
+                AuditEvent(
+                    # `correlation_id`, not a fresh uuid: `GET /api/audit/invoice/{id}`
+                    # and `GET /api/invoices/{id}/audit-log` both resolve an invoice's
+                    # trail by joining on `Invoice.correlation_id`, so a row keyed any
+                    # other way is invisible on the very invoice it describes.
+                    correlation_id=invoice.correlation_id,
+                    actor_id=actor_id,
+                    action="invoice.imported_csv",
+                    entity_type="invoice",
+                    entity_id=invoice.id,
+                    # `status` is recorded because it is the whole risk of this
+                    # path — an import can land a row directly at `paid`/`done`, a
+                    # state the workflow engine would have required an approval
+                    # (and an approval signature) to reach.
+                    details={
+                        "invoice_number": invoice.invoice_number,
+                        "status": getattr(invoice.status, "value", invoice.status),
+                        "vendor_id": str(invoice.vendor_id),
+                        "source": IMPORT_PROVENANCE_SOURCE,
+                    },
+                )
+                for invoice in created
+            ),
+        ],
+    )
     # After the flush, so every row of the batch is visible to every other
     # row's duplicate check, and inside the caller's transaction like the other
     # create paths: the warnings and their exceptions commit with the invoices.
     for invoice in created:
-        if getattr(invoice.status, "value", invoice.status) in _HISTORICAL_INVOICE_STATUSES:
-            continue
-        await refresh_warnings(db, invoice, org_settings=org_settings)
+        if not _is_history(invoice):
+            await refresh_warnings(
+                db, invoice, org_settings=org_settings, ahead=settled[invoice.id]
+            )
     # Every invoice carries its workflow, as on the other create paths
     # (decisions §891). Last, and all the rows together: the definition stays
     # share-locked until the import commits, which holds up an edit to that
@@ -1087,14 +1207,53 @@ async def import_invoices_csv(
     # instances, whatever its length (decisions §943).
     if created:
         # History: it went through nobody's steps here, and has none left.
-        settled = [
-            invoice
-            for invoice in created
-            if getattr(invoice.status, "value", invoice.status) in _HISTORICAL_INVOICE_STATUSES
-        ]
+        history = [invoice for invoice in created if _is_history(invoice)]
         definition = await definition_to_freeze(db, organization_id, entity_id)
-        await create_workflow_instances(db, created, definition=definition, settled=settled)
+        await create_workflow_instances(db, created, definition=definition, settled=history)
     return result
+
+
+async def _leave_out(
+    db: AsyncSession,
+    result: ImportResult,
+    created: list[Invoice],
+    minted: list[AuditEvent],
+    unsettled: dict[uuid.UUID, int],
+) -> tuple[list[Invoice], list[AuditEvent]]:
+    """Take the rows whose checks got no answer (``unsettled``, invoice id →
+    file row) back out of the attempt that is about to be saved, and report them.
+
+    Done after the file was read, not by skipping them on a further attempt: a
+    later row repeating a left-out one's number was refused against it, and must
+    not land in its place. Such a row is always live, so it is in no other row's
+    approved history and the other answers stand. A vendor stub only left-out
+    rows name goes with them, like any row that does not import.
+
+    Returns the invoices and the vendor audit events that remain."""
+    kept = [invoice for invoice in created if invoice.id not in unsettled]
+    still_named = {invoice.vendor_id for invoice in kept}
+    orphaned = {invoice.vendor_id for invoice in created if invoice.id in unsettled} - still_named
+    dropped_stubs = {event.entity_id for event in minted if event.entity_id in orphaned}
+    for model, ids in ((Invoice, list(unsettled)), (Vendor, dropped_stubs)):
+        # In parts: one statement takes a bounded number of parameters, and a
+        # file has no row limit.
+        for some in batched(ids, 1000):
+            await db.execute(delete(model).where(model.id.in_(some)))
+
+    result.imported -= len(unsettled)
+    result.skipped += len(unsettled)
+    result.errors.extend(
+        _coded(
+            row,
+            INVOICE_CHECKS_UNSETTLED,
+            "this invoice's checks could not be completed: the data they depend on kept "
+            "changing, or an outside service took too long. It was not imported; import the "
+            "file again to retry it, rows already imported are skipped",
+        )
+        for row in unsettled.values()
+    )
+    result.errors.sort(key=lambda error: error.row)
+    return kept, [event for event in minted if event.entity_id not in dropped_stubs]
 
 
 async def _resolve_or_create_vendor(
@@ -1105,10 +1264,16 @@ async def _resolve_or_create_vendor(
     vendor_code: str | None,
     entity_id: uuid.UUID | None = None,
     actor_id: uuid.UUID | None = None,
+    minted: list[AuditEvent],
+    new_id: uuid.UUID,
 ) -> tuple[Vendor | None, ImportRowError | None]:
     """The payee an invoice row names: by ``vendor_code``, else by name, else
     a new ``unverified`` stub. Returns ``(vendor, None)`` or ``(None, error)``;
     the error's ``row`` is 0 and the caller sets it.
+
+    A stub's ``vendor.imported_csv`` audit event is appended to ``minted``,
+    which the caller must hand to ``dispatch_audit_batch`` before it returns.
+    The stub takes ``new_id``, the same one on every attempt at the file.
 
     ``vendor_code`` resolves only when exactly one vendor in scope claims it
     (:func:`_vendors_claiming_code`) and claims it as its code. Two claimants —
@@ -1141,6 +1306,7 @@ async def _resolve_or_create_vendor(
             return vendor, None
 
     vendor = Vendor(
+        id=new_id,
         organization_id=organization_id,
         entity_id=entity_id,
         name=vendor_name or (vendor_code or "Unknown Vendor"),
@@ -1154,9 +1320,8 @@ async def _resolve_or_create_vendor(
     # An invoice import that names an unknown supplier MINTS a payee row. It is
     # a vendor create like any other and audits like one — otherwise the only
     # trace of a new payee entering the tenant is the invoice that referenced it.
-    await _audit_vendor_imported(
-        db, vendor=vendor, organization_id=organization_id, actor_id=actor_id
-    )
+    # The caller sends the file's rows together (decisions §967).
+    minted.append(_vendor_imported_event(vendor, actor_id=actor_id))
     return vendor, None
 
 

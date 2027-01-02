@@ -69,6 +69,7 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'currency': 'currency',
   },
   'llm_anomaly': {'reason': 'text'},
+  'anomaly_check_unfinished': {},
   'line_total_mismatch': {
     'lineItemsTotal': 'money',
     'headerAmount': 'money',
@@ -385,6 +386,9 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'exception.payee_unrecorded_after_merge': {},
   'exception.approval_chain_conflict': {'levels': 'list'},
   'exception.approval_chain_cfo_shortfall': {'levels': 'list'},
+  'exception.approval_chain_open_level_no_cfo': {'levels': 'list'},
+  'exception.approval_chain_open_level_too_few_cfos': {'levels': 'list'},
+  'exception.approval_chain_open_level_cfos_refused': {'levels': 'list'},
   'exception.compliance_hold_findings': {'count': 'count'},
   'exception.compliance_no_screenable_vendor': {},
   'exception.compliance_provider_unavailable': {'provider': 'text'},
@@ -601,6 +605,9 @@ String? _localizeWarningCode(
       final reason = _text(p['reason'], currency);
       if (reason == null) return null;
       return l.invoiceWarningLlmAnomaly(reason);
+    // The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones
+    case 'anomaly_check_unfinished':
+      return l.invoiceWarningAnomalyCheckUnfinished;
     // Line items total {lineItemsTotal} {currency} but the invoice amount is {headerAmount} {currency}
     case 'line_total_mismatch':
       final lineItemsTotal = _money(p['lineItemsTotal'], currency);
@@ -1502,6 +1509,21 @@ String? _localizeWarningCode(
       final levels = _list(p['levels'], currency);
       if (levels == null) return null;
       return l.exceptionDescriptionApprovalChainCfoShortfall(levels);
+    // Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.
+    case 'exception.approval_chain_open_level_no_cfo':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainOpenLevelNoCfo(levels);
+    // Approval chain cannot clear at {levels}: each approval this invoice needs there has to come from a different CFO, and too few people in this workspace have the CFO role. Give the CFO role to more people who were not involved in this invoice; once enough of them have approved, the invoice moves on.
+    case 'exception.approval_chain_open_level_too_few_cfos':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainOpenLevelTooFewCfos(levels);
+    // Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.
+    case 'exception.approval_chain_open_level_cfos_refused':
+      final levels = _list(p['levels'], currency);
+      if (levels == null) return null;
+      return l.exceptionDescriptionApprovalChainOpenLevelCfosRefused(levels);
     // Payment held for compliance review ({count, plural, one {# reason} other {# reasons}})
     case 'exception.compliance_hold_findings':
       final count = _count(p['count']);

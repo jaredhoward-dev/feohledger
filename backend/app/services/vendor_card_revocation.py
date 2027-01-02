@@ -27,6 +27,13 @@ duty. Such cards are reported as ``requires_payment_void`` and audited, never
 silently skipped — the same posture an in-flight ACH payment to a deactivated
 vendor already has.
 
+**A booked card somebody is working on.** Its payment may be being voided right
+now, and that void's card leg is best-effort: the issuer can fail it, leaving the
+payment ``voided`` and the card live. Whether the void will close the card is not
+known yet and must not be waited for (decisions §1005), so the card is reported
+``not_closed_retryable`` with the outcome :data:`CARD_BUSY`, never "void the
+payment", which would answer 409 by the time anyone tried.
+
 **Provider failures fail visibly, never silently.** Cancellation is
 provider-FIRST (``card_issuance.cancel_card_at_provider``): the row is only
 marked ``cancelled`` once the provider confirms. A refusal, an outage, cards
@@ -73,6 +80,9 @@ _CARD_DEAD_STATUSES = frozenset({"cancelled", "expired"})
 # one-live-payment-per-invoice index excludes, read from its one definition.
 _PAYMENT_NOT_LIVE_STATUSES = frozenset(LIVE_PAYMENT_TERMINAL_STATUSES)
 
+#: Outcome of a card whose payment or own row another transaction holds.
+CARD_BUSY = "card_busy"
+
 RevocationDisposition = Literal["closed", "not_closed_retryable", "requires_payment_void"]
 
 
@@ -117,6 +127,24 @@ def vendor_is_card_eligible(vendor: Vendor) -> bool:
     )
 
 
+async def _lock_cards(
+    db: AsyncSession, card_ids: list[uuid.UUID], *, skip_locked: bool = False
+) -> set[uuid.UUID]:
+    """Lock these cards ``FOR UPDATE``; return the ones locked."""
+    if not card_ids:
+        return set()
+    return set(
+        (
+            await db.execute(
+                select(VirtualCard.id)
+                .where(VirtualCard.id.in_(card_ids))
+                .order_by(VirtualCard.created_at.asc(), VirtualCard.id.asc())
+                .with_for_update(skip_locked=skip_locked)
+            )
+        ).scalars()
+    )
+
+
 async def revoke_vendor_cards(
     db: AsyncSession,
     *,
@@ -134,9 +162,16 @@ async def revoke_vendor_cards(
     ``vendor.sanctions_match``, ``vendor.merged``, ``vendor.cancel_cards_retry``)
     and rides every audit row this writes.
 
-    Idempotent: each card row is taken ``FOR UPDATE`` and re-read, so two
-    concurrent callers serialize and the second sees ``cancelled`` and skips
+    Idempotent: each card this may close is taken ``FOR UPDATE`` and re-read, so
+    two concurrent callers serialize and the second sees ``cancelled`` and skips
     it; the provider leg is itself idempotent on an already-closed card.
+
+    The caller holds the vendor, and the void of a card's payment holds the
+    payment and the card while it waits for the vendor, so waiting for a booked
+    card would be a deadlock (decisions §1005). A booked card and its payment are
+    therefore only TRIED. Got both, and the payment is live: nobody is voiding it,
+    ``requires_payment_void``. Got them, and it is no longer live: closed here.
+    Not got: :data:`CARD_BUSY`, to try again.
     """
     if vendor_is_card_eligible(vendor):
         return None
@@ -150,33 +185,46 @@ async def revoke_vendor_cards(
     )
 
     result = VendorCardRevocation(vendor_id=vendor.id)
-    cards = (
-        (
-            await db.execute(
-                select(VirtualCard)
-                .where(
-                    VirtualCard.vendor_id == vendor.id,
-                    VirtualCard.status.not_in(_CARD_DEAD_STATUSES | CARD_SPENT_STATUSES),
-                )
-                .order_by(VirtualCard.created_at.asc(), VirtualCard.id.asc())
-                .with_for_update()
-            )
+    live_cards = (
+        select(VirtualCard, Payment.status)
+        .outerjoin(Payment, Payment.id == VirtualCard.payment_id)
+        .where(
+            VirtualCard.vendor_id == vendor.id,
+            VirtualCard.status.not_in(_CARD_DEAD_STATUSES | CARD_SPENT_STATUSES),
         )
-        .scalars()
-        .all()
+        .order_by(VirtualCard.created_at.asc(), VirtualCard.id.asc())
+        .execution_options(populate_existing=True)
     )
-    if not cards:
-        return result
 
-    payment_ids = {c.payment_id for c in cards if c.payment_id is not None}
-    payment_status: dict[uuid.UUID, str] = {}
+    def booked(card: VirtualCard, payment_status: str | None) -> bool:
+        return card.payment_id is not None and payment_status not in _PAYMENT_NOT_LIVE_STATUSES
+
+    # 1. Cards no live payment names: wait for each. Their holders (a card event,
+    #    a hand cancel, a run linking one) never want the vendor.
+    first = (await db.execute(live_cards)).all()
+    held = await _lock_cards(db, [c.id for c, status in first if not booked(c, status)])
+    # 2. The rest, tried and never waited for: the payment first, the order the
+    #    void takes them in. A void may hold only the payment as yet.
+    #    Read again: a card locked above may have gained its payment meanwhile.
+    now = [c for c, _ in (await db.execute(live_cards)).all()]
+    payment_ids = {c.payment_id for c in now if c.payment_id is not None}
+    held_payments: set[uuid.UUID] = set()
     if payment_ids:
-        rows = await db.execute(
-            select(Payment.id, Payment.status).where(Payment.id.in_(payment_ids))
+        held_payments = set(
+            (
+                await db.execute(
+                    select(Payment.id)
+                    .where(Payment.id.in_(payment_ids))
+                    .with_for_update(read=True, skip_locked=True)
+                )
+            ).scalars()
         )
-        payment_status = {pid: status for pid, status in rows.all()}
+    held |= await _lock_cards(db, [c.id for c in now if c.id not in held], skip_locked=True)
 
-    for card in cards:
+    # 3. Judged on a read made under those locks.
+    for card, payment_status in (await db.execute(live_cards)).all():
+        is_booked = booked(card, payment_status)
+        busy = card.id not in held or (is_booked and card.payment_id not in held_payments)
         base_details = {
             "last_four": card.last_four,
             "vendor_id": str(vendor.id),
@@ -185,11 +233,7 @@ async def revoke_vendor_cards(
         }
         correlation_id = card.correlation_id or uuid.uuid4()
 
-        live_payment = (
-            card.payment_id is not None
-            and payment_status.get(card.payment_id) not in _PAYMENT_NOT_LIVE_STATUSES
-        )
-        if live_payment:
+        if is_booked and not busy:
             result.cards.append(
                 CardRevocationOutcome(
                     card_id=card.id,
@@ -211,8 +255,12 @@ async def revoke_vendor_cards(
             )
             continue
 
-        outcome = await cancel_card_at_provider(
-            card=card, org_settings=org_settings or {}, app_settings=app_settings
+        outcome = (
+            CARD_BUSY
+            if busy
+            else await cancel_card_at_provider(
+                card=card, org_settings=org_settings or {}, app_settings=app_settings
+            )
         )
         disposition = card_cancel_disposition(outcome)
         if disposition == "closed":

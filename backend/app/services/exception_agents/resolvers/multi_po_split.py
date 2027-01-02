@@ -77,6 +77,7 @@ from app.services.exception_agents.base import (
     ExceptionResolver,
 )
 from app.services.exception_agents.llm_rationale import build_rationale
+from app.services.outside_answers import NOTHING_ASKED, settle
 from app.services.po_matching import CURRENCY_DIFFERENT, CURRENCY_SAME, compare_currencies
 from app.utils.minor_units import input_step
 
@@ -434,7 +435,16 @@ class MultiPOSplitResolver(ExceptionResolver):
         )
 
     async def apply(
-        self, db, *, exception, invoice, evaluation, actor_id, actor_roles=None, org_settings=None
+        self,
+        db,
+        *,
+        exception,
+        invoice,
+        evaluation,
+        actor_id,
+        actor_roles=None,
+        org_settings=None,
+        ahead=NOTHING_ASKED,
     ) -> None:
         """Link the invoice to the matched PO set, re-match it through the
         matcher, and approve via the audited path. Idempotent + race-safe:
@@ -541,22 +551,29 @@ class MultiPOSplitResolver(ExceptionResolver):
         if locked.vendor_id is None and rows[0].vendor_id is not None:
             locked.vendor_id = rows[0].vendor_id
 
+        async def _require_clean_match() -> None:
+            # The link must produce a clean `matched` read AS this split;
+            # anything else (a leg short-received, an inspection, a stale total)
+            # means a human should look — escalate.
+            post = await match_invoice_under_org_rules(db, locked, org_settings)
+            if (
+                post.status != "matched"
+                or post.currency_check != CURRENCY_SAME
+                or set(post.po_ids) != {str(t[0]) for t in triples}
+            ):
+                raise _NotApprovable(locked.status)
+
+        # Before the ask and again after the refresh, and the ask itself, as in
+        # `missing_po_v1` (decisions §982).
+        await _require_clean_match()
+        answers = await settle(db, locked, org_settings=org_settings, known=ahead)
+
         # Re-match through the matcher, as `missing_po_v1` does, now that it
         # reads a split from its legs: `po_match` is the matcher's, not a
         # snapshot of the agent's own, so the next warning refresh writes the
         # same thing. `org_settings` carries the org's own match rule.
-        await refresh_warnings(db, locked, org_settings=org_settings)
-
-        # The link must produce a clean `matched` read AS this split; anything
-        # else (a leg short-received, an inspection, a stale total) means a
-        # human should look — escalate.
-        post = await match_invoice_under_org_rules(db, locked, org_settings)
-        if (
-            post.status != "matched"
-            or post.currency_check != CURRENCY_SAME
-            or set(post.po_ids) != {str(t[0]) for t in triples}
-        ):
-            raise _NotApprovable(locked.status)
+        await refresh_warnings(db, locked, org_settings=org_settings, ahead=answers)
+        await _require_clean_match()
 
         # A re-pointed PO (and an aligned payee) is a CHAIN_RESET_FIELDS
         # change: a level that signed while the invoice pointed at no PO did

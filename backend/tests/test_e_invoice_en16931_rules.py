@@ -308,7 +308,7 @@ def test_br_cl_01_invoice_type_code_must_be_untdid_1001():
     doc.invoice_type_code = "999"
     assert ("invoice_type_code", "BR-CL-01") in _pairs(code_list_errors(doc))
 
-    doc.invoice_type_code = "381"  # credit note
+    doc.invoice_type_code = "384"  # corrected invoice
     assert "BR-CL-01" not in _codes(code_list_errors(doc))
 
 
@@ -345,25 +345,69 @@ def test_br_co_09_accepts_the_greek_el_prefix():
     assert "BR-CO-09" not in _codes(code_list_errors(doc))
 
 
-def test_shape_only_lists_do_not_refuse_a_code_they_simply_do_not_hold():
-    """UN/ECE Rec 20 is thousands of codes and we vendor none of them. A
-    well-formed unit we don't recognise must pass — refusing it would 422 a
-    conforming PEPPOL send, which is worse than the gap it closes."""
+def test_unit_of_measure_is_a_membership_check_over_rec_20_and_rec_21():
     doc = _doc()
-    doc.lines[0].unit_code = "MTK"  # square metre — not in any table here
-    assert "BR-CL-23" not in _codes(code_list_errors(doc))
+    for unit in ("C62", "HUR", "KGM", "MTK", "H87", "EA", "XBX", "XPX"):
+        doc.lines[0].unit_code = unit
+        assert "BR-CL-23" not in _codes(code_list_errors(doc)), unit
 
-    doc.lines[0].unit_code = "not a unit code"
-    assert ("lines[0].unit_code", "BR-CL-23") in _pairs(code_list_errors(doc))
+    # `EACH` and `not a unit code` never fitted; the other three are shaped like
+    # a code and in neither recommendation (Rec 21's box is `XBX`, not `BX`).
+    for unit in ("PCS", "BX", "QQQ", "EACH", "not a unit code"):
+        doc.lines[0].unit_code = unit
+        assert ("lines[0].unit_code", "BR-CL-23") in _pairs(code_list_errors(doc)), unit
 
 
-def test_payment_means_gets_the_same_shape_only_treatment():
+def test_payment_means_is_a_membership_check_over_uncl4461():
     doc = _doc()
-    doc.payment_means_code = "58"  # SEPA credit transfer
-    assert "BR-CL-16" not in _codes(code_list_errors(doc))
+    for code in ("1", "58", "68", "98", "ZZZ"):
+        doc.payment_means_code = code
+        assert "BR-CL-16" not in _codes(code_list_errors(doc)), code
 
-    doc.payment_means_code = "ach"  # our internal token, not a UNCL4461 code
-    assert ("payment_means_code", "BR-CL-16") in _pairs(code_list_errors(doc))
+    # 71 and 999 are code-shaped but unassigned; `ach` is our internal token.
+    for code in ("71", "999", "ach"):
+        doc.payment_means_code = code
+        assert ("payment_means_code", "BR-CL-16") in _pairs(code_list_errors(doc)), code
+
+
+@pytest.mark.parametrize("side", ["seller", "buyer"])
+def test_the_electronic_address_scheme_is_a_membership_check_over_the_eas_list(side):
+    doc = _doc()
+    party = getattr(doc, side)
+    # 9960 arrived in version 17.0; XA is active in the EAS workbook only.
+    for scheme in ("0088", "0192", "9930", "9960", "EM", "XA"):
+        party.endpoint_scheme_id = scheme
+        assert "BR-CL-25" not in _codes(code_list_errors(doc)), scheme
+
+    # 9906 and 9956 were withdrawn from the list; 1234 was never on it.
+    for scheme in ("1234", "9906", "9956"):
+        party.endpoint_scheme_id = scheme
+        assert _pairs(code_list_errors(doc)) == {(f"{side}.endpoint_scheme_id", "BR-CL-25")}
+
+
+def test_an_unlisted_scheme_costs_the_document_its_profile_claim():
+    doc = _doc()
+    doc.seller.endpoint_scheme_id = "1234"
+    assert not is_bis3_conformant(doc)
+    assert BIS3_CUSTOMIZATION_ID.encode() not in generate_ubl(doc)
+
+
+def test_a_received_document_is_not_refused_for_its_codes():
+    """The lists judge what we SEND. A supplier's document with an odd unit is
+    their statement: it is still read, as it was under the shape check."""
+    from app.services.e_invoice.parse import parse_e_invoice
+
+    doc = _doc()
+    doc.lines[0].unit_code = "PCS"
+    doc.payment_means_code = "999"
+    doc.seller.endpoint_scheme_id = "1234"
+    assert _codes(code_list_errors(doc)) >= {"BR-CL-16", "BR-CL-23", "BR-CL-25"}
+
+    received = parse_e_invoice(generate_ubl(doc), "application/xml", "invoice.xml")
+    assert received is not None
+    assert received.lines[0].unit_code == "PCS"
+    assert received.payment_means_code == "999"
+    assert received.seller.endpoint_scheme_id == "1234"
 
 
 # ---------------------------------------------------------------------------
@@ -389,16 +433,88 @@ def test_every_currency_the_codebase_already_models_is_in_the_iso_list():
     assert set(_MINOR_UNIT_EXPONENTS) <= codelists.ISO_4217_CURRENCIES
 
 
-def test_every_payment_means_code_we_emit_is_shaped_like_one():
-    from app.services.e_invoice.payment_means import METHOD_TO_PAYMENT_MEANS
+def test_the_published_header_lists_are_held_whole():
+    from app.services.e_invoice import official_code_lists as lists
 
-    assert all(codelists.is_plausible_payment_means(c) for c in METHOD_TO_PAYMENT_MEANS.values())
+    assert len(lists.UNTDID_1001_INVOICE_TYPES) == 49
+    assert len(lists.UNTDID_1001_CREDIT_NOTE_TYPES) == 13
+    assert not lists.UNTDID_1001_INVOICE_TYPES & lists.UNTDID_1001_CREDIT_NOTE_TYPES
+    assert len(lists.EN16931_CURRENCIES) == 178
+    assert len(lists.EN16931_COUNTRY_CODES) == 251
+    # An organization's own address does not offer the e-invoice-only code.
+    assert "XI" not in codelists.ISO_3166_ALPHA2
+    # Stored amounts may still carry a withdrawn currency; a sent document may not.
+    assert "HRK" in codelists.ISO_4217_CURRENCIES
+    assert not codelists.is_valid_currency("HRK")
 
 
-def test_the_generators_default_unit_code_is_accepted():
-    from app.services.e_invoice.generate import _DEFAULT_UNIT_CODE
+def test_a_northern_ireland_vat_number_is_accepted():
+    """XI is not an ISO country, and the official BR-CO-09 lists it."""
+    doc = _doc()
+    doc.seller.tax_id = "XI123456789"
+    doc.seller.country_code = "GB"
+    doc.buyer.country_code = "XI"
+    assert code_list_errors(doc) == []
 
-    assert codelists.is_plausible_unit_code(_DEFAULT_UNIT_CODE)
+
+def test_offshore_yuan_is_a_listed_currency():
+    doc = _doc()
+    doc.currency = "CNH"
+    assert code_list_errors(doc) == []
+
+
+@pytest.mark.parametrize("code", ["471", "472", "473", "500", "501"])
+def test_the_newer_invoice_types_are_listed(code):
+    doc = _doc()
+    doc.invoice_type_code = code
+    assert code_list_errors(doc) == []
+    assert codelists.document_kind(code) == "invoice"
+
+
+@pytest.mark.parametrize("code", ["81", "381", "502", "503", "532"])
+def test_a_credit_note_type_is_known_as_a_credit_and_never_claims_the_invoice_profile(code):
+    """Our UBL root is `Invoice`, and a credit note has its own root."""
+    doc = _doc()
+    doc.invoice_type_code = code
+    assert codelists.document_kind(code) == "credit_note"
+    assert _pairs(code_list_errors(doc)) == {("invoice_type_code", "BR-CL-01")}
+
+
+@pytest.mark.parametrize("code", [None, "", "999", "320"])
+def test_an_unlisted_document_type_has_no_kind(code):
+    assert codelists.document_kind(code) is None
+
+
+def test_the_published_lists_are_held_whole():
+    """Counts from the Commission's version 18.0 listing. A refresh changes them
+    on purpose; an edit that drops codes would refuse a conforming send."""
+    from app.services.e_invoice import official_code_lists as lists
+
+    assert len(lists.UNECE_REC20_UNITS) == 1756
+    assert len(lists.UNECE_REC21_PACKAGES) == 406
+    assert len(lists.UNIT_CODES) == 2162
+    assert all(len(c) == 3 and c[0] == "X" for c in lists.UNECE_REC21_PACKAGES)
+    assert len(lists.UNCL4461_PAYMENT_MEANS) == 84
+    assert len(lists.CEF_EAS_SCHEMES) == 104  # the 103 of v18.0, and XA from EAS 17.0
+
+
+def test_every_payment_means_code_we_map_is_in_the_list():
+    from app.services.e_invoice.payment_means import (
+        METHOD_TO_PAYMENT_MEANS,
+        PAYMENT_MEANS_TO_METHOD,
+    )
+
+    emitted = set(METHOD_TO_PAYMENT_MEANS.values()) | set(PAYMENT_MEANS_TO_METHOD)
+    assert emitted <= codelists.UNCL4461_PAYMENT_MEANS
+
+
+def test_every_default_unit_our_generators_write_is_in_the_list():
+    from app.services.e_invoice.country_formats.cfdi import _DEFAULT_CLAVE_UNIDAD
+    from app.services.e_invoice.country_formats.dian import _DEFAULT_UNIT_CODE as dian_unit
+    from app.services.e_invoice.generate import _DEFAULT_UNIT_CODE as ubl_unit
+    from app.services.e_invoice.generate_cii import _DEFAULT_UNIT_CODE as cii_unit
+
+    assert {ubl_unit, cii_unit, dian_unit, _DEFAULT_CLAVE_UNIDAD} <= codelists.UNIT_CODES
 
 
 def test_the_mappers_default_vat_category_is_in_the_en16931_subset():
@@ -410,7 +526,7 @@ def test_the_mappers_default_vat_category_is_in_the_en16931_subset():
 def test_the_generators_default_invoice_type_code_is_in_untdid_1001():
     from app.services.e_invoice.generate import _DEFAULT_INVOICE_TYPE_CODE
 
-    assert codelists.is_valid_document_type(_DEFAULT_INVOICE_TYPE_CODE)
+    assert codelists.is_valid_invoice_type(_DEFAULT_INVOICE_TYPE_CODE)
 
 
 # ---------------------------------------------------------------------------
@@ -634,3 +750,39 @@ def test_the_br_dec_ids_reach_the_client_catalogue():
         "BR-DEC-20",
         "BR-DEC-23",
     } <= ids
+
+
+def test_a_northern_ireland_suppliers_invoice_can_be_sent():
+    """The whole outbound path, not one rule: the seller's country comes from
+    the VAT prefix, so XI also has to map to a country and pass its format."""
+    from app.services.e_invoice.validate import validate_document
+
+    invoice = Invoice(
+        invoice_number="NI-1",
+        vendor_name="Belfast Supplies Ltd",
+        vendor_tax_id="XI123456789",
+        amount=Decimal("120.00"),
+        currency="GBP",
+        invoice_date=date(2026, 1, 1),
+        due_date=date(2026, 1, 31),
+        subtotal=Decimal("100.00"),
+        tax_amount=Decimal("20.00"),
+        tax_rate=Decimal("20.00"),
+    )
+    line = InvoiceLineItem(
+        line_number=1,
+        description="Widget",
+        quantity=Decimal("1"),
+        unit_price=Decimal("100.00"),
+        total=Decimal("100.00"),
+        tax=Decimal("20.00"),
+    )
+    doc = invoice_to_einvoice_document(
+        invoice, [line], BuyerIdentity(name="Buyer Co", country_code="DE")
+    )
+    for party in (doc.seller, doc.buyer):
+        party.endpoint_id, party.endpoint_scheme_id = "123456789", "9932"
+
+    assert doc.seller.country_code == "GB"
+    assert validate_document(doc) == []
+    assert bis3_conformance_errors(doc) == []

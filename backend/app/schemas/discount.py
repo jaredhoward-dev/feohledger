@@ -31,7 +31,16 @@ class OfferSource(StrEnum):
     financing = "financing"
 
 
-class DiscountTier(BaseModel):
+class DiscountTierView(BaseModel):
+    """A STORED rung, as read back. No bounds: a row written before the write
+    refused an out-of-range percent (decisions §1016) must still list, not
+    answer 500 for the whole page."""
+
+    days: int
+    percent: PercentNumber
+
+
+class DiscountTier(DiscountTierView):
     """One rung of a sliding-scale offer: pay within `days` for `percent` off."""
 
     days: int = Field(..., ge=0, le=365)
@@ -66,13 +75,9 @@ class DiscountOfferCreate(BaseModel):
     `{scope, invoice_id, vendor_id, tiers, base_amount, currency, valid_from}` —
     a strict subset of the fields declared below, so nothing breaks.
 
-    The nested `DiscountTier` objects stay permissive, deliberately and
-    consistently with `BulkNegotiationRequest`: `DiscountTier` is also a
-    *response* model (`DiscountOfferResponse.tiers` / `.accepted_tier` are built
-    from the `discount_offers.tiers` JSONB), so forbidding there would turn a
-    stored row carrying an unexpected key into a 500 on read — a strictly worse
-    failure than the one being prevented, and on the wrong side of the request /
-    response boundary.
+    The nested `DiscountTier` objects stay permissive about unknown keys,
+    consistently with `BulkNegotiationRequest`. Stored rungs are read back
+    through `DiscountTierView`, which carries no bounds.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -106,12 +111,12 @@ class DiscountOfferResponse(BaseModel):
     vendor_id: str | None
     source: str
     status: str
-    tiers: list[DiscountTier]
+    tiers: list[DiscountTierView]
     base_amount: MoneyAmount
     currency: str
     valid_from: str | None
     valid_until: str | None
-    accepted_tier: DiscountTier | None
+    accepted_tier: DiscountTierView | None
     accepted_at: str | None
     captured_amount: OptionalMoneyAmount = None
     captured_at: str | None
@@ -156,7 +161,7 @@ class DiscountOfferResponse(BaseModel):
         """
         accepted = None
         if o.accepted_tier:
-            accepted = DiscountTier(
+            accepted = DiscountTierView(
                 days=int(o.accepted_tier["days"]), percent=Decimal(str(o.accepted_tier["percent"]))
             )
         return cls(
@@ -167,7 +172,7 @@ class DiscountOfferResponse(BaseModel):
             source=o.source,
             status=effective_status or o.status,
             tiers=[
-                DiscountTier(days=int(t["days"]), percent=Decimal(str(t["percent"])))
+                DiscountTierView(days=int(t["days"]), percent=Decimal(str(t["percent"])))
                 for t in (o.tiers or [])
             ],
             base_amount=o.base_amount,

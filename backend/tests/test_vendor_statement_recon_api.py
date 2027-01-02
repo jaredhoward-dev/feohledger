@@ -1203,6 +1203,114 @@ async def test_close_readiness_blocks_a_number_matched_line_of_unknown_size(real
     assert blocked["amount_mismatch_count"] == 1
 
 
+async def _add_open_run(
+    mk, org_id, *, vendor_id, amount, currency="USD", entity_id=None, statement_date=None
+) -> str:
+    """An open run with one line of ``amount`` missing on our side."""
+    async with mk() as s:
+        entity_id = entity_id or await _default_entity_id(s)
+        run = VendorStatementReconciliation(
+            organization_id=org_id,
+            entity_id=entity_id,
+            vendor_id=uuid.UUID(vendor_id) if vendor_id else None,
+            vendor_name="Superseded Co",
+            statement_date=statement_date or _TODAY,
+            currency=currency,
+            source_format="manual",
+            status="open",
+        )
+        s.add(run)
+        await s.flush()
+        s.add(
+            VendorStatementReconLine(
+                reconciliation_id=run.id,
+                organization_id=org_id,
+                entity_id=entity_id,
+                statement_invoice_number="GAP-1",
+                statement_amount=Decimal(amount),
+                classification="missing_on_our_side",
+            )
+        )
+        await s.commit()
+        return str(run.id)
+
+
+async def _blocking_runs(realdb, vendor_id: str | None) -> list[tuple[str, float]]:
+    async with realdb.client(key="a", role="ap_manager") as c:
+        res = (await c.get("/api/vendor-statements/close-readiness?materiality=1000")).json()
+    return [
+        (v["reconciliation_id"], v["unreconciled_amount"])
+        for v in res["blocking_vendors"]
+        if v["vendor_id"] == vendor_id
+    ]
+
+
+async def test_close_readiness_a_statement_in_another_currency_supersedes_nothing(realdb):
+    """A supplier that bills in two currencies sends two statements. The later
+    EUR one says nothing about the USD balance, so that still blocks."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Two Currency Co")
+    usd = await _add_open_run(mk, org_id, vendor_id=vendor_id, amount="50000.00")
+    await _add_open_run(mk, org_id, vendor_id=vendor_id, amount="1.00", currency="EUR")
+
+    assert await _blocking_runs(realdb, vendor_id) == [(usd, 50000.0)]
+
+
+async def test_close_readiness_one_entitys_statement_does_not_supersede_anothers(realdb):
+    """Each run is matched against its own entity's ledger, so in the
+    consolidated view a small open balance in one subsidiary must not hide a
+    material one in another."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Shared Supplier Co")
+    async with mk() as s:
+        other = Entity(
+            organization_id=org_id,
+            name="Second Sub",
+            slug=f"sub-{uuid.uuid4().hex[:8]}",
+            is_default=False,
+        )
+        s.add(other)
+        await s.commit()
+        other_id = other.id
+    material = await _add_open_run(mk, org_id, vendor_id=vendor_id, amount="50000.00")
+    await _add_open_run(mk, org_id, vendor_id=vendor_id, amount="1.00", entity_id=other_id)
+
+    assert await _blocking_runs(realdb, vendor_id) == [(material, 50000.0)]
+
+
+async def test_close_readiness_judges_the_latest_statement_not_the_latest_upload(realdb):
+    """Loading an older statement afterwards does not make it the latest one."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    vendor_id = await _add_vendor(mk, org_id, name="Backfilled Co")
+    latest = await _add_open_run(mk, org_id, vendor_id=vendor_id, amount="50000.00")
+    await _add_open_run(
+        mk,
+        org_id,
+        vendor_id=vendor_id,
+        amount="1.00",
+        statement_date=_TODAY - timedelta(days=31),
+    )
+    assert await _blocking_runs(realdb, vendor_id) == [(latest, 50000.0)]
+
+    # Two runs of one statement date: the re-run is the one judged.
+    rerun = await _add_open_run(mk, org_id, vendor_id=vendor_id, amount="7000.00")
+    assert await _blocking_runs(realdb, vendor_id) == [(rerun, 7000.0)]
+
+
+async def test_close_readiness_keeps_every_run_whose_vendor_is_gone(realdb):
+    """`vendor_id` is nullable so a run survives its vendor's delete. Two such
+    runs may be two suppliers, so neither supersedes the other."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    first = await _add_open_run(mk, org_id, vendor_id=None, amount="50000.00")
+    second = await _add_open_run(mk, org_id, vendor_id=None, amount="2000.00")
+
+    assert set(await _blocking_runs(realdb, None)) >= {(first, 50000.0), (second, 2000.0)}
+
+
 async def test_close_readiness_ignores_resolved_lines(realdb):
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id

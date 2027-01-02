@@ -54,6 +54,7 @@ from app.services.commerce_adapters.base import (
     CommerceLocation,
     CommerceProviderSpec,
     CommerceRejectedError,
+    CommerceTransientError,
     CommerceUnknownLocationError,
     CommerceUnmappedSkuError,
     InventoryAdjustment,
@@ -163,6 +164,11 @@ class WooCommerceAdapter(CommerceAdapter):
         try:
             return response.json()
         except ValueError:
+            if method != "GET":
+                # A 2xx we cannot read (a PHP notice printed before the JSON is
+                # common) after a WRITE: the stock may have moved, so this is a
+                # lost answer, not a refusal (decisions §1021).
+                raise CommerceTransientError(f"{step} returned an unreadable response") from None
             raise CommerceRejectedError(
                 f"{step} failed (the store did not answer with WooCommerce JSON)"
             ) from None

@@ -26,6 +26,7 @@ or the response body.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -52,6 +53,8 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
 BACKOFF_BASE_SECONDS = 30
+#: One deadline for a whole attempt: DNS, connect, TLS, send and the wait for the
+#: status line. httpx's own ``timeout`` is per read, so it is not this bound.
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 
@@ -73,7 +76,12 @@ async def _post(
 ) -> int:
     """POST the signed body. Returns the HTTP status code; raises on transport
     error (timeout / connection refused) so the caller classifies it as a no-code
-    failure."""
+    failure.
+
+    The status line is the whole answer: the response is streamed and its body
+    never read. The receiver is a host a tenant admin named, and a body with no
+    end would otherwise be collected in this worker's memory (decisions §1023).
+    """
     headers = {
         "Content-Type": "application/json",
         # Always the CURRENT secret's signature — a receiver's existing contract
@@ -97,8 +105,8 @@ async def _post(
     async with pinned_async_client(
         resolve=resolve_pinned_addresses, timeout=REQUEST_TIMEOUT_SECONDS
     ) as client:
-        resp = await client.post(target_url, content=body, headers=headers)
-        return resp.status_code
+        async with client.stream("POST", target_url, content=body, headers=headers) as resp:
+            return resp.status_code
 
 
 async def process_delivery(db: AsyncSession, delivery: WebhookDelivery) -> WebhookDelivery:
@@ -184,8 +192,12 @@ async def process_delivery(db: AsyncSession, delivery: WebhookDelivery) -> Webho
         # SSRF guard, re-checked at send time: the stored host is RE-resolved
         # so a DNS record that flipped to a private/loopback/metadata address
         # after create (TOCTOU / DNS rebinding) is refused, not POSTed to.
-        await ensure_public_webhook_target(sub.target_url)
-        code = await _post(sub.target_url, body, signature, delivery, previous_signature)
+        # One deadline over both: a receiver that drips its headers renews a
+        # per-read timeout for ever, and this row's claim (and the sequential
+        # sweep behind it) would wait on it (decisions §1023).
+        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+            await ensure_public_webhook_target(sub.target_url)
+            code = await _post(sub.target_url, body, signature, delivery, previous_signature)
         ok = 200 <= code < 300
     except _SecretUnavailable:
         pass  # logged above, without the delivery's target or any secret

@@ -176,10 +176,15 @@ MockClient _homeClient(
       final rows = wanted == null
           ? all
           : all.where((i) => i['status'] == wanted).toList();
-      return _json({'invoices': rows});
+      return _json({'items': rows, 'total': rows.length});
     }
     if (req.method == 'GET' && path == '/api/payments') {
-      return _json({'payments': <Map<String, dynamic>>[]});
+      return _json({
+        'items': <Map<String, dynamic>>[],
+        'total': 0,
+        'page': 1,
+        'page_size': 20,
+      });
     }
     if (req.method == 'GET' && path == '/api/vendors') {
       return _json({'items': <Map<String, dynamic>>[]});

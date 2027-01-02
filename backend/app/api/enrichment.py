@@ -36,6 +36,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_VENDOR_MANAGE
 from app.api.refusals import coded_refusal
 from app.models.exception import Exception as APException
@@ -67,6 +68,8 @@ from app.services.enrichment_adapters import (
     list_available_providers,
 )
 from app.services.gl_chart import load_invoice_chart
+from app.services.invoice_warning_catalog import ANOMALY_CHECK_UNFINISHED
+from app.services.merged_vendor_screen import lock_vendor_for_edit
 from app.services.payment_runs import payable_currency_code, payable_currency_matches
 from app.services.vendor_card_revocation import revoke_vendor_cards
 from app.services.vendor_consolidation import (
@@ -164,6 +167,7 @@ def _enrichment_settings(org: Organization) -> dict:
 @router.get(
     "/invoices/{invoice_id}/suggestions",
     response_model=EnrichmentSuggestionsResponse,
+    responses=refusal_responses({404: "No such invoice."}),
 )
 async def invoice_suggestions(
     invoice_id: uuid.UUID,
@@ -412,7 +416,12 @@ def _vendor_caused_exception():
     other = tuple(t for t in DISPUTE_EXCEPTION_TYPES if t not in special)
     return or_(
         APException.exception_type.in_(other),
-        and_(APException.exception_type == "fraud_flag", APException.raised_by_user_id.is_(None)),
+        and_(
+            APException.exception_type == "fraud_flag",
+            APException.raised_by_user_id.is_(None),
+            # Nor one that only says our own check was not finished.
+            APException.description_code.is_distinct_from(ANOMALY_CHECK_UNFINISHED),
+        ),
         and_(APException.exception_type == "missing_data", ~extraction_failed),
         and_(
             APException.exception_type == "duplicate",
@@ -500,7 +509,11 @@ async def _ontime_due_date_proxy_input(
     return {"gr_count": gr_count, "on_time_count": on_time_count, "source": "due_date_proxy"}
 
 
-@router.get("/vendors/{vendor_id}/score", response_model=VendorScoreResponse)
+@router.get(
+    "/vendors/{vendor_id}/score",
+    response_model=VendorScoreResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def vendor_score(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -663,6 +676,9 @@ async def vendor_consolidation_suggestions(
 @router.post(
     "/vendors/consolidation/merge",
     response_model=VendorMergeResponse,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendors cannot be merged; the code says why."}
+    ),
 )
 async def merge_vendor_consolidation(
     body: VendorMergeRequest,
@@ -827,6 +843,7 @@ def _build_suggestions(vendor: Vendor, firmo) -> list[dict]:  # noqa: ANN001
 @router.post(
     "/vendors/{vendor_id}/enrich",
     response_model=VendorEnrichmentResponse,
+    responses=refusal_responses({404: "No such vendor."}),
 )
 async def enrich_vendor(
     vendor_id: uuid.UUID,
@@ -924,6 +941,7 @@ async def enrich_vendor(
 @router.post(
     "/vendors/{vendor_id}/apply",
     response_model=VendorEnrichmentApplyResponse,
+    responses=refusal_responses({404: "No such vendor."}),
 )
 async def apply_vendor_enrichment(
     vendor_id: uuid.UUID,
@@ -956,6 +974,11 @@ async def apply_vendor_enrichment(
     an unknown one.
     """
     vendor = (await db.execute(_vendor_in_scope(vendor_id, entity_id))).scalar_one_or_none()
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    # Before anything on it changes, with the vendors it was merged into: a name
+    # change re-screens it, which may have to hold those (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
 

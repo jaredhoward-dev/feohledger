@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import (
     CARD_WEBHOOK_SECRET_FORMAT_DETAIL,
     credential_block_unopenable_detail,
@@ -189,6 +190,9 @@ async def get_provider_credentials(
             },
         }
     },
+    responses=refusal_responses(
+        {400: "The second factor did not verify.", 404: "Unknown credential block."}
+    ),
 )
 async def update_provider_credentials(
     block: str,
@@ -307,7 +311,11 @@ async def update_provider_credentials(
     return await _status_out(db, locked.id)
 
 
-@router.delete("/{block}", response_model=ProviderCredentialStatus)
+@router.delete(
+    "/{block}",
+    response_model=ProviderCredentialStatus,
+    responses=refusal_responses({404: "Unknown credential block."}),
+)
 async def reset_provider_credentials(
     block: str,
     org: Organization = Depends(get_tenant),

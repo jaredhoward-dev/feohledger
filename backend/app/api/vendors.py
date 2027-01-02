@@ -29,6 +29,7 @@ from app.api.deps import (
 )
 from app.api.erp_listing_sync import read_listing_committing_pages
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -129,6 +130,11 @@ from app.services.email_text import (
     workspace_label_for_email,
 )
 from app.services.erp_link_realm import connection_realm
+from app.services.merged_vendor_screen import (
+    lock_vendor_for_edit,
+    manual_screen_refusal,
+    undecided_merged_screen_refusal,
+)
 from app.services.privacy_erasure import vendor_user_is_erased
 from app.services.provider_credentials import (
     CREDENTIALS_UNAVAILABLE_DETAIL,
@@ -166,7 +172,12 @@ from app.services.vendor_notifications import (
     notify_vendor_of_change_request_outcome,
     vendor_notice_locale,
 )
-from app.services.vendor_screening import screen_best_effort, screen_vendor_record
+from app.services.vendor_rescreen import ChangedVendorScreens
+from app.services.vendor_screening import (
+    ScreenNotRecordedError,
+    screen_best_effort,
+    screen_vendor_record,
+)
 from app.services.vendor_sync import sync_vendors_from_erp
 from app.services.vendor_tax_id import rekey_tax_id, resolve_masked_tax_id
 from app.services.workflow_engine import VALID_TRANSITIONS
@@ -280,7 +291,11 @@ async def _stage_ap_bank_change(
     takes the same lock in `api/portal._stage_change`) both read "nothing
     pending" and both insert.
     """
-    await db.execute(select(Vendor.id).where(Vendor.id == vendor.id).with_for_update())
+    # `key_share`, the strength the edit already holds it at: a plain `FOR UPDATE`
+    # would wait for any invoice being added for this vendor.
+    await db.execute(
+        select(Vendor.id).where(Vendor.id == vendor.id).with_for_update(key_share=True)
+    )
     dup = (
         await db.execute(
             select(VendorChangeRequest).where(
@@ -1003,6 +1018,9 @@ async def bulk_screen_vendors(
         if vendor is None:
             skipped.append(VendorBulkScreenSkip(id=raw, reason="not found"))
             continue
+        if await manual_screen_refusal(db, vendor) is not None:
+            skipped.append(VendorBulkScreenSkip(id=raw, reason="vendor was merged into another"))
+            continue
 
         try:
             outcome = await screen_vendor_record(
@@ -1013,15 +1031,20 @@ async def bulk_screen_vendors(
                 check_type="manual",
                 actor_id=user.id,
             )
+        except ScreenNotRecordedError:
+            # The provider answered, perhaps with a hit: not a skipped row. The
+            # results before it are committed.
+            raise
         except Exception as exc:  # noqa: BLE001
             # Log the exception type only, never the message/traceback — a
             # sanctions adapter's error string could embed a vendor
             # identifier (invariant #7, PII out of logs).
             logger.warning(
                 "Bulk sanctions screen failed for vendor=%s: %s",
-                vendor.id,
+                vid,
                 exc.__class__.__name__,
             )
+            await db.rollback()
             skipped.append(
                 VendorBulkScreenSkip(id=raw, reason="sanctions provider screening failed")
             )
@@ -1030,15 +1053,24 @@ async def bulk_screen_vendors(
             card_revocations.append(
                 VendorCardRevocationResponse.from_result(outcome.card_revocation)
             )
+        # Each result on its own: a recorded hit is kept whatever happens to the
+        # rest, and no vendor stays locked while the next one's provider call
+        # runs (a hit locks the vendor it was merged into as well).
+        await db.commit()
+        if outcome.inputs_changed:
+            # The result was about its old name or tax id.
+            skipped.append(
+                VendorBulkScreenSkip(id=raw, reason="vendor changed while it was screened")
+            )
+            continue
         screened += 1
 
-    await db.commit()
     return VendorBulkScreenResponse(
         screened=screened, skipped=skipped, card_revocations=card_revocations
     )
 
 
-@router.post("/bulk/export")
+@router.post("/bulk/export", responses=refusal_responses({404: "None of the vendors exist."}))
 async def bulk_export_vendors(
     body: VendorBulkExportRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1512,7 +1544,11 @@ async def screening_review_queue(
     )
 
 
-@router.get("/{vendor_id}", response_model=VendorResponse)
+@router.get(
+    "/{vendor_id}",
+    response_model=VendorResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def get_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1628,7 +1664,16 @@ async def create_vendor(
     return VendorResponse.from_db(vendor)
 
 
-@router.patch("/{vendor_id}", response_model=VendorResponse)
+@router.patch(
+    "/{vendor_id}",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The status move is not allowed, or a change is already pending approval.",
+        }
+    ),
+)
 async def update_vendor(
     vendor_id: uuid.UUID,
     body: VendorUpdate,
@@ -1645,13 +1690,9 @@ async def update_vendor(
     # the committed row, or a merge committing between this read and the write
     # (`services/vendor_merge` locks the same rows) would leave a merged vendor
     # reopened as `unverified`.
-    result = await db.execute(
-        select(Vendor)
-        .where(Vendor.id == vendor_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    vendor = result.scalar_one_or_none()
+    # With the vendors it was merged into: the re-screen below may have to hold
+    # them, and taking them after this row could deadlock (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
 
@@ -1770,6 +1811,9 @@ async def update_vendor(
     "/{vendor_id}/bank-change",
     response_model=VendorChangeRequestResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "A bank-details change is already pending approval."}
+    ),
 )
 async def request_bank_change(
     vendor_id: uuid.UUID,
@@ -1805,7 +1849,13 @@ async def request_bank_change(
     return VendorChangeRequestResponse.from_db(req, names=names, reveal=False)
 
 
-@router.delete("/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{vendor_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor has retained history and cannot be deleted."}
+    ),
+)
 async def delete_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1903,7 +1953,17 @@ async def delete_vendor(
     await db.commit()
 
 
-@router.post("/{vendor_id}/screen", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/screen",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "`vendor_screen_merged`: the vendor was merged into another, which "
+            "`params` names; screen that one.",
+        }
+    ),
+)
 async def screen_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1921,7 +1981,12 @@ async def screen_vendor(
 
     Unlike the create/update screen, a manual re-screen is foreground: a
     provider failure surfaces as a 502 so the operator knows the screen did
-    not run (rather than silently appearing 'clear')."""
+    not run (rather than silently appearing 'clear').
+
+    A vendor merged into another is refused (409 `vendor_screen_merged`): its
+    invoices are the other vendor's, so that is the one to screen. A merge that
+    commits while the provider is being called does not lose the result: a hit
+    then blocks the vendor it was merged into (decisions §988)."""
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
@@ -1929,6 +1994,9 @@ async def screen_vendor(
     vendor = result.scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
+    refusal = await manual_screen_refusal(db, vendor)
+    if refusal is not None:
+        raise refusal.http()
 
     try:
         outcome = await screen_vendor_record(
@@ -1939,6 +2007,8 @@ async def screen_vendor(
             check_type="manual",
             actor_id=user.id,
         )
+    except ScreenNotRecordedError:
+        raise
     except Exception as exc:  # noqa: BLE001
         # Log the exception type, never the message/traceback. A sanctions
         # adapter's error string could embed a vendor identifier; interpolating
@@ -1957,7 +2027,11 @@ async def screen_vendor(
     return resp
 
 
-@router.get("/{vendor_id}/screening-history", response_model=list[SanctionsCheckResponse])
+@router.get(
+    "/{vendor_id}/screening-history",
+    response_model=list[SanctionsCheckResponse],
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def vendor_screening_history(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2003,7 +2077,11 @@ async def vendor_screening_history(
     return [SanctionsCheckResponse.from_db(c, labels[c.id]) for c in rows]
 
 
-@router.post("/{vendor_id}/block", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/block",
+    response_model=VendorResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def block_vendor_payments(
     vendor_id: uuid.UUID,
     body: VendorBlockRequest | None = None,
@@ -2053,7 +2131,17 @@ async def block_vendor_payments(
     return resp
 
 
-@router.post("/{vendor_id}/unblock", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/unblock",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "`vendor_unblock_merged_screen`: a vendor merged into this one, which "
+            "`params` names, has a sanctions hit nobody has decided.",
+        }
+    ),
+)
 async def unblock_vendor_payments(
     vendor_id: uuid.UUID,
     body: VendorBlockRequest | None = None,
@@ -2062,14 +2150,18 @@ async def unblock_vendor_payments(
     org_id: uuid.UUID = Depends(get_org_id),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    """Lift a payment block. Clears the block flag, reason, and timestamp."""
-    await ensure_in_entity_scope(
-        db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
-    )
-    vendor = await _get_vendor_or_404(db, vendor_id)
+    """Lift a payment block. Clears the block flag, reason, and timestamp.
+
+    Refused while a vendor merged into this one has an undecided sanctions hit
+    (decisions §988): this block is all that holds its invoices."""
+    # Locked: a hit being recorded on a merged vendor sets this block under the
+    # same lock, so it is either read below or lands after this commits.
+    vendor = await _lock_vendor(db, vendor_id, entity_id)
     # Two people clear a sanctions match: whoever adjudicated it may not also
     # lift the block it set (decisions §477; admin holds both permissions).
     refusal = await sanctions_adjudication.unblock_refusal(db, vendor, user.id)
+    if refusal is None:
+        refusal = await undecided_merged_screen_refusal(db, vendor)
     if refusal is not None:
         raise refusal.http()
     reason = (body.reason if body else None) or "manually unblocked by AP"
@@ -2124,22 +2216,17 @@ async def _adjudication_verdicts(
     )
 
 
-async def _lock_vendor_for_adjudication(
+async def _lock_vendor(
     db: AsyncSession, vendor_id: uuid.UUID, entity_id: uuid.UUID | None
 ) -> Vendor:
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    # Locked, so two reviewers cannot both pass the gate and stamp twice (the
-    # partial unique index would refuse the second as a 500 otherwise).
-    vendor = (
-        await db.execute(
-            select(Vendor)
-            .where(Vendor.id == vendor_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    # For the unblock and the adjudication routes. Locked, so two reviewers cannot
+    # both pass the gate and stamp twice (the partial unique index would refuse
+    # the second as a 500 otherwise).
+    # With the vendors it was merged into: a revoke may hold them (§988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
     return vendor
@@ -2149,6 +2236,12 @@ async def _lock_vendor_for_adjudication(
     "/{vendor_id}/screening/adjudicate",
     response_model=SanctionsAdjudicationResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The stored screen cannot be adjudicated, or is not the one that was reviewed.",
+        }
+    ),
 )
 async def adjudicate_sanctions_false_positive(
     vendor_id: uuid.UUID,
@@ -2166,7 +2259,7 @@ async def adjudicate_sanctions_false_positive(
     people behind its current bank details; 409
     `sanctions_adjudication_stale_screen` when `sanctions_check_id` (the screen
     the reviewer saw) is no longer the vendor's latest stored screen."""
-    vendor = await _lock_vendor_for_adjudication(db, vendor_id, entity_id)
+    vendor = await _lock_vendor(db, vendor_id, entity_id)
     refusal = await sanctions_adjudication.adjudicate_refusal(
         db, vendor, user.id, sanctions_check_id=body.sanctions_check_id
     )
@@ -2183,6 +2276,9 @@ async def adjudicate_sanctions_false_positive(
 @router.post(
     "/{vendor_id}/screening/adjudication/revoke",
     response_model=list[SanctionsAdjudicationResponse],
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "There is no adjudication in force to revoke."}
+    ),
 )
 async def revoke_sanctions_adjudication(
     vendor_id: uuid.UUID,
@@ -2197,7 +2293,7 @@ async def revoke_sanctions_adjudication(
     hold on the stored screen again at once. A revoked `match` re-sets the
     sticky block and closes the vendor's live cards in the same transaction,
     as the uncovered screen would have."""
-    vendor = await _lock_vendor_for_adjudication(db, vendor_id, entity_id)
+    vendor = await _lock_vendor(db, vendor_id, entity_id)
     refusal = await sanctions_adjudication.revoke_refusal(db, vendor)
     if refusal is not None:
         raise refusal.http()
@@ -2215,7 +2311,13 @@ async def revoke_sanctions_adjudication(
     return [SanctionsAdjudicationResponse.from_db(adj) for adj in rows]
 
 
-@router.post("/{vendor_id}/verify", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/verify",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor's status does not allow this decision."}
+    ),
+)
 async def verify_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2264,7 +2366,13 @@ async def verify_vendor(
     return VendorResponse.from_db(vendor)
 
 
-@router.post("/{vendor_id}/reject", response_model=VendorResponse)
+@router.post(
+    "/{vendor_id}/reject",
+    response_model=VendorResponse,
+    responses=refusal_responses(
+        {404: "No such vendor.", 409: "The vendor's status does not allow this decision."}
+    ),
+)
 async def reject_vendor(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2322,7 +2430,16 @@ async def reject_vendor(
     return resp
 
 
-@router.post("/{vendor_id}/cancel-cards", response_model=VendorCardRevocationResponse)
+@router.post(
+    "/{vendor_id}/cancel-cards",
+    response_model=VendorCardRevocationResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The vendor is active and not payment-blocked, so its cards are not revoked.",
+        }
+    ),
+)
 async def cancel_vendor_cards(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2371,7 +2488,11 @@ def _erp_link_items(links) -> list[VendorErpLinkItem]:
     ]
 
 
-@router.get("/{vendor_id}/erp-links", response_model=VendorErpLinksResponse)
+@router.get(
+    "/{vendor_id}/erp-links",
+    response_model=VendorErpLinksResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_erp_links(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2439,7 +2560,16 @@ async def _erp_adapter_for_link(org: Organization, control_db: AsyncSession):
     return adapter, connection_realm(erp_config)
 
 
-@router.post("/{vendor_id}/erp-links/search", response_model=VendorErpSearchResponse)
+@router.post(
+    "/{vendor_id}/erp-links/search",
+    response_model=VendorErpSearchResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The ERP cannot be searched now, or the vendor is already linked.",
+        }
+    ),
+)
 async def search_vendor_erp_records(
     vendor_id: uuid.UUID,
     body: VendorErpSearchRequest,
@@ -2492,7 +2622,16 @@ async def search_vendor_erp_records(
     )
 
 
-@router.post("/{vendor_id}/erp-links/link", response_model=VendorErpLinkResponse)
+@router.post(
+    "/{vendor_id}/erp-links/link",
+    response_model=VendorErpLinkResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor, or no such supplier record in the ERP.",
+            409: "The ERP cannot be read, or the vendor or record cannot be linked.",
+        }
+    ),
+)
 async def link_vendor_erp_record(
     vendor_id: uuid.UUID,
     body: VendorErpLinkRequest,
@@ -2563,7 +2702,16 @@ async def link_vendor_erp_record(
     )
 
 
-@router.post("/{vendor_id}/erp-links/unlink", response_model=VendorErpUnlinkResponse)
+@router.post(
+    "/{vendor_id}/erp-links/unlink",
+    response_model=VendorErpUnlinkResponse,
+    responses=refusal_responses(
+        {
+            404: "No such vendor, or it has no link in that ERP company.",
+            409: "An invoice of the vendor is in flight to that ERP company.",
+        }
+    ),
+)
 async def unlink_vendor_erp(
     vendor_id: uuid.UUID,
     body: VendorErpUnlinkRequest,
@@ -2618,7 +2766,15 @@ async def unlink_vendor_erp(
     )
 
 
-@router.post("/sync-erp")
+@router.post(
+    "/sync-erp",
+    responses=refusal_responses(
+        {
+            400: "No ERP is configured, or its type is not supported.",
+            409: "The ERP has lost its connection.",
+        }
+    ),
+)
 async def sync_vendors_from_erp_endpoint(
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
@@ -2629,7 +2785,13 @@ async def sync_vendors_from_erp_endpoint(
     entity_id: uuid.UUID = Depends(get_write_entity_id),
     control_db: AsyncSession = Depends(get_control_db),
 ):
-    """Pull vendors from the connected ERP and sync to local database."""
+    """Pull vendors from the connected ERP and sync to local database.
+
+    A vendor whose name or tax id the ERP changed is screened after the sync's
+    commit, with no vendor locked (decisions §1012). `rescreens_pending` counts
+    those still not screened (the provider was down): they stay due, and the
+    next sync or the re-screen sweep asks again. 503 when the provider answered
+    and an answer could not be stored; the sync itself is kept."""
     try:
         erp_config = await provider_config(org, "erp", db=control_db)
     except CredentialCryptoError:
@@ -2675,11 +2837,17 @@ async def sync_vendors_from_erp_endpoint(
     # same vendors again and reports them itself.
     staged_on_pages = 0
 
+    screens = ChangedVendorScreens(
+        db, organization_id=org_id, org_settings=org.settings, actor_id=user.id
+    )
+
     async def apply_partial_page(rows: list) -> None:
         # A page of a listing not yet read to its end (decisions §610): only
         # the vendors already linked by id are updated. Nothing absence-based
-        # runs here; the walk commits each page.
+        # runs here. Committed here, not by the walk, so the vendors it changed
+        # are screened with none of them locked.
         nonlocal staged_on_pages
+        rescreen_due: set[uuid.UUID] = set()
         page = await sync_vendors_from_erp(
             db,
             org_id,
@@ -2690,8 +2858,11 @@ async def sync_vendors_from_erp_endpoint(
             realm=realm,
             page_only=True,
             org_name=org_display_name,
+            rescreen_due=rescreen_due,
         )
+        await db.commit()
         staged_on_pages += page["email_changes_staged"]
+        await screens.run(rescreen_due)
 
     erp_vendors = await read_listing_committing_pages(
         db,
@@ -2703,6 +2874,7 @@ async def sync_vendors_from_erp_endpoint(
     )
 
     vendor_dicts = [dataclasses.asdict(v) for v in erp_vendors]
+    rescreen_due: set[uuid.UUID] = set()
 
     result = await sync_vendors_from_erp(
         db,
@@ -2715,9 +2887,19 @@ async def sync_vendors_from_erp_endpoint(
         # another one is re-judged, never matched by a colliding id.
         realm=realm,
         org_name=org_display_name,
+        rescreen_due=rescreen_due,
     )
     await db.commit()
     result["email_changes_staged"] += staged_on_pages
+
+    await screens.run(rescreen_due, include_left_over=True)
+    if screens.lost:
+        # Perhaps a hit. The vendors are synced and still due.
+        raise ScreenNotRecordedError(
+            f"The vendors were synced, but {screens.lost} sanctions screening result(s) "
+            "could not be saved. Sync again to screen those vendors."
+        )
+    result["rescreens_pending"] = await screens.still_due()
 
     message = (
         f"Synced {result['created']} new, "
@@ -2755,10 +2937,19 @@ async def sync_vendors_from_erp_endpoint(
             f"; {len(result['email_changes_held'])} email change(s) not staged"
             " (another change is already pending, or the ERP value is not an email)"
         )
+    if result["rescreens_pending"]:
+        message += (
+            f"; {result['rescreens_pending']} renamed vendor(s) not screened for sanctions yet"
+            " (the next sync tries again)"
+        )
     return {"success": True, "message": message, **result}
 
 
-@router.post("/import-csv", status_code=status.HTTP_200_OK)
+@router.post(
+    "/import-csv",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({400: "The file is not UTF-8 encoded."}),
+)
 async def import_vendors_from_csv(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -2829,7 +3020,11 @@ async def _get_vendor_or_404(db: AsyncSession, vendor_id: uuid.UUID) -> Vendor:
     return vendor
 
 
-@router.get("/{vendor_id}/portal-users", response_model=list[PortalUserResponse])
+@router.get(
+    "/{vendor_id}/portal-users",
+    response_model=list[PortalUserResponse],
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_portal_users(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2939,6 +3134,12 @@ def portal_reset_notice_email(
     "/{vendor_id}/portal-users",
     response_model=PortalInviteResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            404: "No such vendor.",
+            409: "The address already has a portal user, active or deactivated.",
+        }
+    ),
 )
 async def invite_vendor_portal_user(
     vendor_id: uuid.UUID,
@@ -3103,6 +3304,7 @@ async def _lock_portal_user_or_404(
 @router.post(
     "/{vendor_id}/portal-users/{vendor_user_id}/deactivate",
     response_model=PortalUserResponse,
+    responses=refusal_responses({404: "No such portal user."}),
 )
 async def deactivate_vendor_portal_user(
     vendor_id: uuid.UUID,
@@ -3166,6 +3368,7 @@ async def deactivate_vendor_portal_user(
 @router.post(
     "/{vendor_id}/portal-users/{vendor_user_id}/reactivate",
     response_model=PortalUserResponse,
+    responses=refusal_responses({404: "No such portal user.", 409: "The portal user was erased."}),
 )
 async def reactivate_vendor_portal_user(
     vendor_id: uuid.UUID,
@@ -3232,6 +3435,9 @@ async def reactivate_vendor_portal_user(
 @router.post(
     "/{vendor_id}/portal-users/{vendor_user_id}/reset-password",
     response_model=PortalInviteResponse,
+    responses=refusal_responses(
+        {404: "No such vendor or portal user.", 409: "The portal user is deactivated."}
+    ),
 )
 async def reset_vendor_portal_user_password(
     vendor_id: uuid.UUID,
@@ -3354,7 +3560,11 @@ async def reset_vendor_portal_user_password(
 # so it writes an append-only audit row (invariant #3).
 
 
-@router.get("/{vendor_id}/change-requests", response_model=list[VendorChangeRequestResponse])
+@router.get(
+    "/{vendor_id}/change-requests",
+    response_model=list[VendorChangeRequestResponse],
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_change_requests(
     vendor_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3452,20 +3662,24 @@ async def _lock_change_request_and_vendor(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Change request not found", include_shared=True
     )
-    vendor = (
-        await db.execute(
-            select(Vendor)
-            .where(Vendor.id == vendor_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    # With the vendors it was merged into, which the re-screen may hold (§988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
     if vendor is None:
         raise HTTPException(status_code=404, detail="Vendor not found")
     return await _get_scoped_change_request_for_update(db, request_id, entity_id), vendor
 
 
-@router.post("/change-requests/{request_id}/approve", response_model=VendorChangeRequestResponse)
+@router.post(
+    "/change-requests/{request_id}/approve",
+    response_model=VendorChangeRequestResponse,
+    responses=refusal_responses(
+        {
+            400: "The request's change type is unknown.",
+            404: "No such change request, or its vendor is gone.",
+            409: "The request is already resolved, or what it would change has moved since.",
+        }
+    ),
+)
 async def approve_change_request(
     request_id: uuid.UUID,
     body: VendorChangeReviewRequest | None = None,
@@ -3653,7 +3867,13 @@ async def _apply_approved_change(db, org, user, req, vendor, body):
     return VendorChangeRequestResponse.from_db(req, names=names, reveal=True)
 
 
-@router.post("/change-requests/{request_id}/reject", response_model=VendorChangeRequestResponse)
+@router.post(
+    "/change-requests/{request_id}/reject",
+    response_model=VendorChangeRequestResponse,
+    responses=refusal_responses(
+        {404: "No such change request.", 409: "The request is already resolved."}
+    ),
+)
 async def reject_change_request(
     request_id: uuid.UUID,
     body: VendorChangeReviewRequest | None = None,
