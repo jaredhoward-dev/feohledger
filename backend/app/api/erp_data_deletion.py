@@ -156,6 +156,7 @@ async def list_data_deletions(
     response_model=DataDeletionItem,
     responses=refusal_responses(
         {
+            400: "The second factor did not verify.",
             404: "There is nothing to delete for this company.",
             409: "The company is connected: disconnect it first.",
         }
