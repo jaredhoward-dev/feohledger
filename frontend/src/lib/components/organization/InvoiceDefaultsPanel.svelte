@@ -133,7 +133,10 @@
 	}
 
 	/* The page's text-entry recipe; see its comment on the checkbox / radio /
-	   colour carve-outs. */
+	   colour carve-outs. `:global(input)` reaches the input `CurrencyInput`
+	   renders inside this panel's label: a scoped `input` rule stops at the
+	   component boundary and left that one field on the browser's default box. */
+	label > :global(input),
 	input:not([type='checkbox']):not([type='radio']):not([type='color']),
 	select,
 	textarea {
@@ -152,6 +155,7 @@
 		resize: vertical;
 	}
 
+	label > :global(input:focus),
 	input:not([type='checkbox']):not([type='radio']):focus,
 	select:focus,
 	textarea:focus {
