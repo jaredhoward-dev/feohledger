@@ -58,6 +58,42 @@ labels each row `screened`: `this`, `merged` (with `screened_vendor_name`) or
 
 The live pre-payment screen reads none of this: it screens the vendor being paid.
 
+### A hit on a merged-away vendor
+
+A payment hold is read from the invoice's vendor, so a hit stored only on a
+retired vendor would hold nothing (`services/merged_vendor_screen`, decisions
+§988).
+
+- **A new manual screen of it is refused**, 409 `vendor_screen_merged`, with the
+  vendor to screen instead in `params` (`vendor_id`, `vendor_name`: the end of
+  the merge chain). `/bulk/screen` skips it: `vendor was merged into another`.
+  One exception: an undecided hit from before migration 0202 with no screen of
+  its own to adjudicate may be screened, since nothing else could settle it.
+- **A screen in flight while the merge commits is recorded, and its hit moves.**
+  `record_screen`, which every stored screen goes through, locks the vendor and
+  the ones it was merged into (`FOR NO KEY UPDATE`, so an invoice being entered
+  for one does not wait), in id order as a merge does. Either the merge
+  waits, reads the hit and refuses, or the screen reads the merge. Then an
+  undecided `match` or `review` sets `payments_blocked` on the canonical, closes
+  its live cards and writes `vendor.payment_blocked` there (`trigger:
+  merged_vendor_screen`, `merged_vendor_id`, `newly_blocked`). The check is
+  stored on the canonical with `screened_vendor_id` naming the retired vendor,
+  as a merge would have left it.
+- **An edit that ends in a screen takes those locks first**, before it changes
+  anything (`lock_vendor_for_edit`): `PATCH /vendors/{id}`, the W-9 and TIN
+  edits, an enrichment apply, a change-request approval, and a revoke. Holding
+  the retired vendor and then asking for the canonical could deadlock with a
+  sync, a bulk change or a merge.
+- **The same when a retired vendor's hit loses its adjudication**, by a revoke
+  or an edit of its name, tax id or bank details.
+- **The block stays until the hit is decided.** `/unblock` answers 409
+  `vendor_unblock_merged_screen` naming the merged vendor, which is still in the
+  review queue. Once it is adjudicated, someone holding `vendor.block` lifts the
+  block; for a `match`, not the adjudicator (403).
+
+A `pre_payment` screen is not stored as a vendor's status. It refuses or holds
+the payment it was run for.
+
 ### Hit categories (and adverse media)
 
 A provider reports not just a verdict but **what kind of hit** it was. The
@@ -127,19 +163,24 @@ org_settings, check_type, actor_id=None, correlation_id=None,
 sanctions_adapter=None)` is the single primitive. It runs the adapter, appends a
 `sanctions_checks` row, denormalises `screening_status` / `last_screened_at`,
 sets `payments_blocked` on a `match`, and writes a PII-free `vendor.screened`
-audit row. It mutates the session but does **not** commit — the caller owns the
+audit row. A provider answer that cannot be stored raises
+`ScreenNotRecordedError` (503), on every path below: it may be a hit, so the
+request fails and nothing it changed is kept (decisions §988). "Best-effort"
+below means only that a provider that is down or fails does not stop the write.
+It mutates the session but does **not** commit — the caller owns the
 transaction (mirrors `check_payment_compliance`). Returns a `ScreenOutcome`.
 
 Call sites:
 
 - **Vendor create / update** (`api/vendors.py`) — `check_type="initial"`. Update
   re-screens only when an identity field changed (`name`, `tax_id`,
-  `bank_details.country`, beneficial owners). Best-effort: a screening failure
-  never blocks the vendor write. Gated by `FEOH_VENDOR_SCREENING_ENABLED`.
+  `bank_details.country`, beneficial owners). Best-effort: a provider
+  failure never blocks the vendor write. Gated by `FEOH_VENDOR_SCREENING_ENABLED`.
 - **Other tax-ID writers** — `PATCH /api/tax/vendors/{id}/w9`, the
   `POST /api/tax/vendors/{id}/tin-verify` override, and ERP vendor sync
   (`services/vendor_sync.py`, for an existing row whose `name` or `tax_id` the
-  ERP changed) — `check_type="initial"`, best-effort. Every `tax_id` write goes
+  ERP changed) — `check_type="initial"`, best-effort. The sync screens after
+  its commit (§ Screens after an ERP sync). Every `tax_id` write goes
   through `services/vendor_tax_id.rekey_tax_id`, which reports whether the
   number actually changed; that, not the field's presence in the request, is
   what triggers the screen. ERP-*created* rows are not screened inline: they
@@ -147,6 +188,7 @@ Call sites:
   its first tick, and the pre-payment screen backstops them before any money
   moves.
 - **Manual re-screen** — `POST /api/vendors/{id}/screen` (`check_type="manual"`).
+  Refused for a vendor merged into another (§ A hit on a merged-away vendor).
 - **Approved bank-detail change** (`api/vendors.py::approve_change_request`) —
   `check_type="bank_change"`. The dual-control gate catches the *approval* of a
   staged `bank_details` change (the BEC / bank-redirect fraud tail); once the new
@@ -158,7 +200,7 @@ Call sites:
   payment hold, which also refuses its ERP push (decisions §286). A `paid`
   invoice is out of reach when the change lands, so voiding its payment
   re-raises the flag when the bank change was approved after that payment was
-  made. Best-effort — a screening
+  made. Best-effort — a provider
   failure never blocks applying the approved change. Gated by
   `FEOH_VENDOR_SCREENING_ENABLED`.
 
@@ -189,6 +231,48 @@ Call sites:
 - **Pre-payment** — `check_payment_compliance` keeps its own
   `check_type="pre_payment"` screen (different verdict contract).
 
+### Screens after an ERP sync
+
+`POST /api/vendors/sync-erp` never calls the provider while it holds a vendor
+(decisions §1012). Each page of a streamed listing, and the whole-listing run,
+does this:
+
+1. **The sync's commit marks the vendor due** (`vendor_sync._owe_rescreen`):
+   `last_screened_at` is cleared, a stored `clear` becomes `unscreened`, and the
+   `vendor.synced_from_erp` audit row carries `rescreen_due`. A stored `match` or
+   `review` stays and holds, without the adjudication made for the old name; on a
+   vendor merged into another it blocks that vendor (§988). A sticky block stays.
+2. **Then each is screened and committed on its own**, through the function the
+   sweep uses (`vendor_rescreen.screen_one_due_vendor`).
+
+What a gate sees between the two: every payment and card is screened live on the
+new name before money moves, so it is refused or held whatever the stored status
+says. The ERP push reads the stored status: a hit refuses it, and `unscreened`
+passes, as `clear` did.
+
+A vendor whose screen failed, or never ran because the process ended, is still
+due. The next sync asks again even if the ERP changed nothing, and so does the
+sweep (for an active vendor). `rescreens_pending` in the response counts them. An
+answer that could not be stored answers 503 once the other vendors are screened;
+the sync is kept. Only the marked vendors are asked about: one the sync created
+is left to the sweep.
+
+**A result for an old name does not count as a screen of the new one.** If the
+vendor's screened inputs changed while a manual or bulk screen was waiting,
+`record_screen` writes the trail row (`inputs_changed` on the audit row) but
+leaves the vendor's status and due date alone. An uncovered hit is still applied,
+though it never softens a stored `match`. The bulk screen lists such a vendor
+under `skipped`.
+
+Such a row is on the history but is never the screen an adjudicator judges
+(`services/screened_vendor`, `_screened_inputs_superseded` in `raw_response`,
+which an erasure keeps). One that changed nothing is passed over: the queue shows
+the current name's own screen. One whose hit holds the vendor leaves the queue
+row with no screen, and adjudicating answers 409
+`sanctions_adjudication_no_screen` until the vendor is screened again. A flagged
+vendor whose newest screen is not itself a hit, or that is due a screen since the
+ERP renamed it, is refused the same way.
+
 ## Blocking payments
 
 `check_payment_compliance` refuses a payment up front when
@@ -197,7 +281,8 @@ adapter is touched. A live sanctions `match` (from the pre-payment screen or a
 prior screen) keeps the vendor blocked until someone holding the `vendor.block`
 permission (admin and AP manager by default) explicitly unblocks via
 `POST /api/vendors/{id}/unblock`. `POST /api/vendors/{id}/block` is the manual
-override.
+override. An unblock is refused while a vendor merged into this one has an
+undecided hit.
 
 ## Review queue
 
@@ -337,7 +422,7 @@ shipping zero bulk actions. It now mirrors the invoices/expenses bulk shape:
   re-screen against the configured sanctions provider (same
   `screen_vendor_record` call as the single-row `POST /{id}/screen`); a
   per-vendor provider failure is skipped-and-reported rather than aborting
-  the rest of the batch.
+  the rest of the batch. Each result is committed on its own.
 - `POST /api/vendors/bulk/export` (`{ids}`) — CSV of the selection.
   Deliberately narrow columns (name/code/email/phone/status/source/
   created_at) — never `bank_details` or the raw `tax_id`.
@@ -355,9 +440,11 @@ flips to `match` / `review`. Disabled by default (`FEOH_VENDOR_RESCREEN_ENABLED`
 
 **The provider is called with no lock held**: the vendor is read unlocked,
 screened (`vendor_screening.call_sanctions_provider`), then re-read
-`FOR UPDATE`, re-checked (still active, still due, same screened inputs) and
+`FOR NO KEY UPDATE`, re-checked (still active, still due, same screened inputs) and
 recorded (`vendor_screening.record_screen`), so a bank-change approval, block or
-deactivation never waits on the provider.
+deactivation never waits on the provider. A result for a vendor that changed
+meanwhile is dropped (it stays due), except a hit on one merged away: no later tick would screen
+it, so it is recorded, three tries, and holds the canonical (§ A hit on a merged-away vendor).
 
 **Each vendor is screened and committed on its own**, and a vendor whose screen
 raises is logged (exception CLASS only), counted in `RescreenResult.vendor_failures`,

@@ -61,6 +61,10 @@ deadlocking:
   ``pending`` run leg cannot be voided (``payment_void_refusal``) while
   compliance holds arise only at dispatch.
 
+The invoice's vendor, where a path locks it too, comes after all three; a path
+that starts from the vendor never waits for one of them (decisions §1005,
+``backend/docs/vendor-management.md`` § Vendors and money rows).
+
 Paths that lock invoices and never a payment (approval, the ERP push, the
 run builder's ``lock_run_invoices``) are outside this order's concern: with no
 payment held they close no cycle with it. The webhook's pass stays bounded

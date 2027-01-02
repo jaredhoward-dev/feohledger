@@ -86,7 +86,12 @@ class ApiKeyUsageResponse(BaseModel):
     daily: list[ApiKeyUsageDay]
 
 
-@router.post("", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ApiKeyCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses({400: "The second factor did not verify."}),
+)
 async def create_api_key(
     body: CreateApiKeyRequest,
     org: Organization = Depends(get_tenant),

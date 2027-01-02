@@ -14,8 +14,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import count
 
 from fastapi import HTTPException
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.procurement import (
     IntakeRequest,
@@ -204,6 +207,42 @@ def next_requisition_number(existing_count: int) -> str:
     to supply ``requisition_number`` — this is only the convenience default."""
     year = datetime.now(UTC).year
     return f"REQ-{year}-{existing_count + 1:05d}"
+
+
+async def claim_po_number(db: AsyncSession, org_id: uuid.UUID, requisition_number: str) -> str:
+    """A PO number for the order ``requisition_number`` becomes:
+    ``PO-<requisition_number>``, or that with ``-2``, ``-3``, ... when a purchase
+    order in the workspace already holds it.
+
+    A requisition number is typed by hand and is not unique, but a PO number is
+    what an invoice cites, and ``po_matching`` reads the NEWEST PO holding it.
+    Two orders sharing one number sent every invoice for the first to the
+    second (decisions §1020).
+
+    The requisition row lock does not serialise two different requisitions with
+    one number, so conversions take turns on a transaction lock per workspace
+    (not per number: ``X``'s ``PO-X-2`` is also ``X-2``'s own). It is taken after
+    the requisition's row lock and by nothing else."""
+    base = f"PO-{requisition_number}"
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"po-number:{org_id}", 0)))
+    )
+    taken = set(
+        (
+            await db.execute(
+                select(PurchaseOrder.po_number).where(
+                    PurchaseOrder.organization_id == org_id,
+                    or_(
+                        PurchaseOrder.po_number == base,
+                        PurchaseOrder.po_number.startswith(f"{base}-", autoescape=True),
+                    ),
+                )
+            )
+        ).scalars()
+    )
+    if base not in taken:
+        return base
+    return next(n for i in count(2) if (n := f"{base}-{i}") not in taken)
 
 
 def convert_requisition_to_po(

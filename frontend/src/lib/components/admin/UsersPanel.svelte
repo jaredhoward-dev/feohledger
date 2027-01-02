@@ -11,6 +11,7 @@
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
+	import BadgeRow from '#lib/components/ui/BadgeRow.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { formatList } from '#lib/utils/list.ts';
@@ -389,24 +390,23 @@
 		!!editingUser?.is_owner && editingUser.id !== auth.user?.id
 	);
 
-	// The owner changing their own address proves it with the account step-up.
-	let ownerEmailChange = $state<{ id: string; changes: Parameters<typeof adminStore.updateUser>[1] } | null>(
-		null
-	);
-	async function submitOwnerEmail(proof: StepUpProof) {
-		const pending = ownerEmailChange;
-		if (!pending) return;
-		await adminStore.updateUser(pending.id, pending.changes, proof);
-		ownerEmailChange = null;
-		editingUser = null;
-		toast(m('admin.users.toast.updated'), 'success');
-		await auth.fetchUser();
-	}
+	/** Nobody changes their OWN address on this page: the profile's change is
+	 *  confirmed from the new mailbox, and the server refuses this one
+	 *  (`own_email_change_elsewhere`, decisions §973). */
+	const ownEmailElsewhere = $derived(editingUser !== null && editingUser.id === auth.user?.id);
 
-	// Bulk delete refuses the whole batch when it names the owner, so the
-	// owner's row has no checkbox either.
+	/** A row the server refuses to deactivate, remove or re-address: the
+	 *  owner's, or the waiting invitation of the owner a partner named, which
+	 *  can only be sent again (decisions §1003). */
+	function rowProtected(user: AdminUser): boolean {
+		return !!user.is_owner || !!user.owner_invitation_held;
+	}
+	const invitationHeld = $derived(editingUser?.owner_invitation_held === true);
+
+	// Bulk delete refuses the whole batch when it names a protected row, so
+	// that row has no checkbox either.
 	let selectableIds = $derived(
-		adminStore.users.filter((u) => u.id !== auth.user?.id && !u.is_owner).map((u) => u.id)
+		adminStore.users.filter((u) => u.id !== auth.user?.id && !rowProtected(u)).map((u) => u.id)
 	);
 	let allSelected = $derived(
 		selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id))
@@ -563,10 +563,6 @@
 			if (before.length !== after.length || before.some((r, i) => r !== after[i])) {
 				changes.role_names = editRoles;
 			}
-			if (changes.email && original.is_owner && isSelf(original.id)) {
-				ownerEmailChange = { id: original.id, changes };
-				return;
-			}
 			if (Object.keys(changes).length > 0) {
 				await adminStore.updateUser(original.id, changes);
 			}
@@ -590,6 +586,21 @@
 			const result = await adminStore.resetUserPassword(editingUser.id);
 			editingUser = null;
 			confirmReset = false;
+			if (!result.sent) {
+				toast(
+					m('admin.users.toast.resendHeld', {
+						email: result.email,
+						date: formatDate(result.set_password_link_expires_at, '—', {
+							month: 'short',
+							day: 'numeric',
+							hour: 'numeric',
+							minute: '2-digit'
+						})
+					}),
+					'info'
+				);
+				return;
+			}
 			linkSent = {
 				// A fresh link for someone not yet joined says so, not "password reset".
 				kind: result.pending ? 'created' : 'reset',
@@ -804,7 +815,7 @@
 				}}
 			>
 				<td class="checkbox-col">
-					{#if !isSelf(user.id) && !user.is_owner}
+					{#if !isSelf(user.id) && !rowProtected(user)}
 						<input
 							type="checkbox"
 							checked={selectedIds.has(user.id)}
@@ -817,30 +828,36 @@
 					<RowLink onclick={() => openEdit(user)} ariaLabel={m('admin.users.editAria', { name: user.full_name })}>
 						{user.full_name}
 					</RowLink>
-					{#if isSelf(user.id)}
-						<span class="you-badge">{m('admin.users.you')}</span>
+					{#if isSelf(user.id) || user.is_owner}
+						<span class="name-marks">
+							<BadgeRow>
+								{#if isSelf(user.id)}
+									<span class="you-badge">{m('admin.users.you')}</span>
+								{/if}
+								{#if user.is_owner}
+									<!-- The e2e hook rides a wrapper, as Badge takes no test id. -->
+									<span data-testid="owner-badge"
+										><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
+									>
+								{/if}
+							</BadgeRow>
+						</span>
 					{/if}
-					{#if user.is_owner}
-						<!-- The e2e hook rides a wrapper, as Badge takes no test id. -->
-						<span class="owner-mark" data-testid="owner-badge"
-							><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
-						>
-						{#if user.owner_named_by}
-							<span class="owner-named-by" data-testid="owner-named-by">
-								{m('admin.users.ownerNamedBy', { partner: user.owner_named_by })}
-							</span>
-						{/if}
+					{#if user.is_owner && user.owner_named_by}
+						<span class="owner-named-by" data-testid="owner-named-by">
+							{m('admin.users.ownerNamedBy', { partner: user.owner_named_by })}
+						</span>
 					{/if}
 				</td>
 				<td class="email-cell" title={user.email}>{user.email}</td>
 				<td>
-					<div class="role-badges">
+					<BadgeRow>
 						{#each user.roles as role}
 							<span class="role-badge">{roleLabel(role.name)}</span>
 						{:else}
 							<span class="no-roles">{m('admin.users.noRoles')}</span>
 						{/each}
-					</div>
+					</BadgeRow>
 				</td>
 				<td>
 					<!-- Added but not yet joined reads the same for a new account and an
@@ -919,7 +936,9 @@
 								: m('admin.users.row.confirmHeld')}
 						</RowAction>
 					{/if}
-					{#if !user.is_owner}
+					<!-- An owner's invitation deactivated earlier can still be
+					     activated: that is the way back. -->
+					{#if !rowProtected(user) || (user.owner_invitation_held && !user.is_active)}
 						<RowAction onclick={() => toggleActive(user)}>
 							{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
 						</RowAction>
@@ -927,7 +946,7 @@
 					<!-- Not on yourself (that is Sign out) nor on an inactive account
 					     (deactivating already ended its sessions). The panel only
 					     mounts for `user.manage`, the route's own permission. -->
-					{#if !isSelf(user.id) && user.is_active && !user.is_owner}
+					{#if !isSelf(user.id) && user.is_active && !rowProtected(user)}
 						<RowAction
 							variant="danger"
 							armed={confirmRevokeId === user.id}
@@ -955,6 +974,10 @@
 								>{m('admin.users.ownerSelfTransferHint')}</span
 							>
 						{/if}
+					{:else if user.owner_invitation_held}
+						<span class="sub-note" data-testid="owner-invitation-held"
+							>{m('admin.users.ownerInvitationHeld')}</span
+						>
 					{:else if !isSelf(user.id)}
 						<RowAction
 							variant="danger"
@@ -1086,10 +1109,27 @@
 					type="email"
 					bind:value={editEmail}
 					required
-					readonly={ownerAccountLocked}
-					aria-describedby={ownerAccountLocked ? 'owner-account-locked' : undefined}
+					readonly={ownerAccountLocked || ownEmailElsewhere || invitationHeld}
+					aria-describedby={ownerAccountLocked
+						? 'owner-account-locked'
+						: ownEmailElsewhere
+							? 'own-email-elsewhere'
+							: invitationHeld
+								? 'owner-invitation-locked'
+								: undefined}
 				/>
 			</label>
+			{#if ownEmailElsewhere}
+				<p class="modal-hint" id="own-email-elsewhere" data-testid="own-email-elsewhere">
+					{m('admin.users.ownEmailElsewhere')}
+					<a href="/profile">{m('admin.users.ownEmailElsewhere.link')}</a>
+				</p>
+			{/if}
+			{#if invitationHeld}
+				<p class="modal-hint" id="owner-invitation-locked" data-testid="owner-invitation-locked">
+					{m('admin.users.ownerInvitationHeld')}
+				</p>
+			{/if}
 			{#if ownerAccountLocked}
 				<p class="modal-hint" id="owner-account-locked" data-testid="owner-account-locked">
 					{m('admin.users.ownerAccountLocked')}
@@ -1134,7 +1174,7 @@
 							<input
 								type="checkbox"
 								checked={editRoles.includes(role.name)}
-								disabled={roleLocked(role) || adminRoleLocked(role)}
+								disabled={roleLocked(role) || adminRoleLocked(role) || invitationHeld}
 								onchange={() => (editRoles = toggleRole(role.name, editRoles))}
 							/>
 							{roleLabel(role.name)}
@@ -1272,22 +1312,6 @@
 	onclose={() => (overrideTarget = null)}
 />
 
-<!-- The owner's own new address: their account step-up -->
-<AccountStepUpDialog
-	open={ownerEmailChange !== null}
-	operation="workspace_owner_account"
-	title={m('admin.users.ownerEmail.title')}
-	confirmLabel={m('admin.users.ownerEmail.confirm')}
-	busyLabel={m('admin.users.ownerEmail.busy')}
-	testId="owner-email-dialog"
-	submit={submitOwnerEmail}
-	oncancel={() => (ownerEmailChange = null)}
->
-	<p class="modal-hint">
-		{m('admin.users.ownerEmail.body', { email: ownerEmailChange?.changes.email ?? '' })}
-	</p>
-</AccountStepUpDialog>
-
 {#if rehomeTarget}
 	<LazyDialog
 		load={rehomeDialog}
@@ -1372,9 +1396,9 @@
 	.users-table {
 		min-width: 0;
 	}
-	.users-table :global(table) { min-width: 1280px; }
+	.users-table :global(table) { min-width: 1300px; }
 	.col-roles { width: 220px; }
-	.col-status { width: 110px; }
+	.col-status { width: 130px; } /* de "Eingeladen" with its dot, ≈98px in CI's font */
 	.col-created { width: 130px; }
 	.col-actions { width: 420px; }
 
@@ -1409,8 +1433,6 @@
 	   the class itself is an e2e hook: three specs locate the current user's
 	   row by it.) Only the colour literals are retired to the palette pair. */
 	.you-badge {
-		margin-left: 8px;
-		vertical-align: middle;
 		font-size: 0.68rem;
 		font-weight: 600;
 		padding: 1px 6px;
@@ -1419,11 +1441,9 @@
 		color: var(--accent-on-tint);
 	}
 
-	/* The owner marker is the shared `Badge`; its wrapper only spaces it
-	   from the name and carries the `owner-badge` e2e hook. */
-	.owner-mark {
-		margin-left: 8px;
-		vertical-align: middle;
+	/* The markers after the name: "You", then the owner's `Badge`. */
+	.name-marks {
+		margin-left: 4px;
 	}
 
 	.owner-named-by {
@@ -1443,12 +1463,6 @@
 	}
 
 	/* --- Roles --- */
-
-	.role-badges {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
 
 	/* Not `<Badge>`: a role NAME, not a status — sentence-cased at whatever
 	   capitalisation the role carries, several to a cell. Same call as the

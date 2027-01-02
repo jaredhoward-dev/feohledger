@@ -23,7 +23,7 @@ from ``create_all``. Idempotent: a re-run finds the columns and marks nothing,
 so a row synced since keeps the record its own sync wrote.
 
 Revision ID: 0211_erp_field_origins
-Revises: 0208_invoice_review_round
+Revises: 0210_tax_1099_filed_forms
 Create Date: 2027-01-02
 """
 
@@ -32,7 +32,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0211_erp_field_origins"
-down_revision = "0208_invoice_review_round"
+down_revision = "0210_tax_1099_filed_forms"
 branch_labels = None
 depends_on = None
 

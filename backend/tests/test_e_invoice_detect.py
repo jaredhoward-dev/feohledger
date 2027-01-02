@@ -87,3 +87,9 @@ def test_detect_wrong_mime_still_sniffs_content():
 def test_detect_never_raises_on_truncated_pdf():
     # A %PDF header with garbage after it must not raise.
     assert detect_format(b"%PDF-1.7\nbroken", mime_type="application/pdf") is DetectedFormat.NONE
+
+
+def test_a_ubl_credit_note_is_recognised_so_it_never_goes_to_the_ai():
+    credit = _UBL.replace(b"schema:xsd:Invoice-2", b"schema:xsd:CreditNote-2")
+    credit = credit.replace(b"<Invoice ", b"<CreditNote ").replace(b"</Invoice>", b"</CreditNote>")
+    assert detect_format(credit, filename="credit.xml") is DetectedFormat.UBL_CREDIT_NOTE

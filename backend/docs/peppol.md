@@ -356,8 +356,8 @@ log line or the body.
 6. In a short-lived tenant session: dedupe pre-check → parse/validate the
    payload with the **existing** `e_invoice.parse_e_invoice`, on a worker
    thread (`asyncio.to_thread`: a payload starting `%PDF` is probed as a
-   Factur-X hybrid with PyMuPDF whatever mime is passed; malformed →
-   204, no invoice) → create `Invoice(status=new)` (vendor/amount/currency from
+   Factur-X hybrid with PyMuPDF whatever mime is passed; malformed, a
+   credit note or an unknown document type → 204, no invoice) → create `Invoice(status=new)` (vendor/amount/currency from
    the UBL; **amount is `Decimal`**) → freeze the invoice's `WorkflowInstance`
    snapshot (`create_workflow_instance`, same as every other ingress — without
    it a later workflow-definition edit retroactively governs an already-ingested

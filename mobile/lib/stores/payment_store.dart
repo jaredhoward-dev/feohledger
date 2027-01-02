@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/payment.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart' show RecordOutcome;
+import 'package:feohledger_mobile/utils/paged_fetch.dart';
 import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 import 'package:feohledger_mobile/utils/usd_figure_input.dart';
 
@@ -16,6 +18,12 @@ import 'package:feohledger_mobile/utils/usd_figure_input.dart';
 /// [loadError] — the caught error, which the screen words through
 /// `describeLoadError`.
 ///
+/// The list is server-paged ([PagedFetch]): [fetch] reads page 1, [loadMore]
+/// appends the next, and [total] is the server's count for the current
+/// filter, not the rows held. Under the "needs a US-dollar figure" filter
+/// that count is how many payments still lack one, however many are loaded
+/// (decisions §965). Only page 1 is kept offline; a saved copy is not paged.
+///
 /// One action lives here: [recordUsdFigure], the US-dollar figure a person
 /// states for the 1099 on a payment made in another currency, with
 /// [needsUsdFigure], the server-side filter to the payments that still lack
@@ -25,7 +33,8 @@ import 'package:feohledger_mobile/utils/usd_figure_input.dart';
 ///
 /// Money stays a display string end to end ([Payment.amountDisplay]); the
 /// store never sums it.
-class PaymentStore extends ChangeNotifier with SequencedFetch {
+class PaymentStore extends ChangeNotifier
+    with SequencedFetch, PagedFetch<Payment> {
   static final PaymentStore instance = PaymentStore._();
   PaymentStore._();
 
@@ -35,7 +44,6 @@ class PaymentStore extends ChangeNotifier with SequencedFetch {
   // need a figure would be served offline as the whole history.
   static const _needsUsdFigureCacheKey = 'payments_needs_usd_figure';
 
-  List<Payment> _payments = [];
   bool _loading = false;
   Object? _loadError;
   String? _actionError;
@@ -47,7 +55,7 @@ class PaymentStore extends ChangeNotifier with SequencedFetch {
   /// ?needs_usd_figure=true`, the 1099's own predicate on the server).
   bool get needsUsdFigure => _needsUsdFigure;
 
-  List<Payment> get payments => _payments;
+  List<Payment> get payments => pages.items;
   bool get loading => _loading;
 
   /// The last **fetch** failure, as caught, when no cached copy could stand
@@ -66,7 +74,7 @@ class PaymentStore extends ChangeNotifier with SequencedFetch {
   /// `SessionManager.endSession`, so one account's payments are never in
   /// memory for the next. Tests use it to decouple from run order.
   void reset() {
-    _payments = [];
+    pages.clear();
     _loading = false;
     _loadError = null;
     _actionError = null;
@@ -81,15 +89,17 @@ class PaymentStore extends ChangeNotifier with SequencedFetch {
   Future<void> setNeedsUsdFigure(bool value) async {
     if (_needsUsdFigure == value) return;
     _needsUsdFigure = value;
-    _payments = [];
+    pages.clear();
     _fromCache = false;
     await fetch();
   }
 
   /// Record, or correct, [paymentId]'s US-dollar figure — `PUT
   /// /api/payments/{id}/usd-reported-amount`. Moves no money. On success the
-  /// list is re-read: the row now carries the figure and a fresh verdict, and
-  /// under the filter it leaves the list. A refusal (the plausibility
+  /// list is re-read from page 1: the row now carries the figure and a fresh
+  /// verdict, and under the filter it leaves the list, which moves every later
+  /// row up one, so pages already appended no longer line up with the
+  /// server's and the next page would skip a row. A refusal (the plausibility
   /// question included) comes back as the outcome for the form to state, and
   /// nothing here changes.
   Future<RecordOutcome> recordUsdFigure(
@@ -105,6 +115,23 @@ class PaymentStore extends ChangeNotifier with SequencedFetch {
     return const RecordOutcome.recorded();
   }
 
+  /// One page of the history at the current filter: [fetch] reads page 1,
+  /// [loadMore] the rest.
+  @override
+  Future<PagedResult<Payment>> fetchPage(int page) =>
+      PaymentApi.list(needsUsdFigure: _needsUsdFigure, page: page);
+
+  @override
+  Object? pageItemKey(Payment item) => item.id;
+
+  /// A next page is read only over a settled first page: while a fetch is in
+  /// flight the rows on screen are about to be replaced.
+  @override
+  Future<void> loadMore() async {
+    if (_loading) return;
+    await super.loadMore();
+  }
+
   Future<void> fetch() async {
     // See SequencedFetch — a response superseded by a newer fetch() is
     // discarded rather than written over the newer list.
@@ -112,19 +139,30 @@ class PaymentStore extends ChangeNotifier with SequencedFetch {
     final needsUsdFigure = _needsUsdFigure;
     _loading = true;
     _loadError = null;
+    pages.restart();
     notifyListeners();
 
     try {
-      final result = await OfflineStore.instance.cachedFetch<List<Payment>>(
+      // The first page is what is kept offline; a saved copy carries no
+      // server total and cannot be paged.
+      final result = await OfflineStore.instance
+          .cachedFetch<PagedResult<Payment>>(
         key: needsUsdFigure ? _needsUsdFigureCacheKey : _cacheKey,
-        fetch: () => PaymentApi.list(needsUsdFigure: needsUsdFigure),
-        fromCache: (json) => (json as List)
-            .map((j) => Payment.fromJson(j as Map<String, dynamic>))
-            .toList(),
-        toCache: (payments) => payments.map((p) => p.toJson()).toList(),
+        fetch: () => fetchPage(1),
+        fromCache: (json) {
+          final items = (json as List)
+              .map((j) => Payment.fromJson(j as Map<String, dynamic>))
+              .toList();
+          return PagedResult(items, items.length);
+        },
+        toCache: (page) => page.items.map((p) => p.toJson()).toList(),
       );
       if (!isCurrentRequest(token)) return;
-      _payments = result.data;
+      if (result.fromCache) {
+        pages.setCached(result.data.items);
+      } else {
+        pages.setFirstPage(result.data);
+      }
       _fromCache = result.fromCache;
     } catch (e) {
       if (!isCurrentRequest(token)) return;

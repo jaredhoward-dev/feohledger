@@ -21,6 +21,10 @@ const sections: GuideSection[] = [
 				]
 			},
 			{
+				type: 'p',
+				text: 'The same vendor, memo number and amount can be recorded only once, so a credit is never taken twice. To spread one credit note over two invoices, record a memo for each part; two equal parts need different numbers.'
+			},
+			{
 				type: 'note',
 				tone: 'role',
 				text: 'Admins and AP managers create, apply, edit and void credit memos. Everyone else can view them.'
@@ -40,7 +44,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'An invoice can take a credit only when it is from the same vendor, in the same entity and the same currency, isn\'t yet paid or closed, and has at least the memo\'s amount still uncredited. Credits can never add up to more than the invoice.'
+				text: 'An invoice can take a credit only when it is from the same vendor, in the same entity and the same currency, isn\'t yet paid or closed, has no payment already sent and no virtual card out, and has at least the memo\'s amount still uncredited. Credits can never add up to more than the invoice.'
 			},
 			{
 				type: 'note',
@@ -63,7 +67,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'tip',
-				text: 'If the list says no invoice can take the credit, the vendor has no unpaid invoice in that currency with enough left — keep the memo open for their next invoice.'
+				text: 'If the list says no invoice can take the credit, the vendor has no invoice in that currency that is still to be paid with enough left — keep the memo open for their next invoice.'
 			}
 		]
 	}

@@ -117,7 +117,8 @@ async def test_vendor_rescreen_locks_the_row_it_screens():
     record.assert_awaited_once()
     # `with_for_update` is what makes `Session.get` bypass the identity map and
     # emit a real row lock. Without it the "lock" is a cache read.
-    assert session.get.await_args.kwargs.get("with_for_update") is True
+    # `key_share`: an invoice being added for the vendor does not wait.
+    assert session.get.await_args.kwargs.get("with_for_update") == {"key_share": True}
 
 
 @pytest.mark.asyncio

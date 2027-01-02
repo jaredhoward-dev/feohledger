@@ -17,10 +17,13 @@ from app.services.user_audit import restricted
 APP = Path(__file__).resolve().parent.parent / "app"
 
 #: Where an audit row's raw `details` may be passed on: the operator's WORM
-#: shipping, the signature check (reads, returns nothing of it), and the
-#: summary prompt, which is built from already-sanitised export entries.
+#: shipping, the signature check (reads, returns nothing of it), the summary
+#: prompt, which is built from already-sanitised export entries, and the batch
+#: writer, whose `event` is an `AuditEvent` on its way INTO the table or the
+#: queue, never an `AuditLog` row read back.
 RAW_DETAILS_ALLOWED = {
     "api/audit.py",  # check_approval_row(details=row.details): a check, not a response
+    "services/audit_dispatch.py",  # dispatch_audit_batch(details=event.details): a write
     "services/audit_log_shipper.py",
     "services/audit_shipping/base.py",
     "services/audit_summary.py",  # `e` is an AuditExportEntry (sanitised)

@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import ROLE_ADMIN, ensure_live_erp_entitled, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.database import get_control_db
@@ -413,7 +414,16 @@ def _browser_cookie_refusal(request: Request, slug: str) -> HTTPException | None
     )
 
 
-@router.get("/{provider}/authorize", response_model=AuthorizeResponse)
+@router.get(
+    "/{provider}/authorize",
+    response_model=AuthorizeResponse,
+    responses=refusal_responses(
+        {
+            404: "Unknown ERP provider.",
+            409: "The connection cannot be started from this address, or no app is configured.",
+        }
+    ),
+)
 async def oauth_authorize(
     provider: str,
     request: Request,
@@ -619,7 +629,11 @@ def _display_name(provider: str) -> str:
     return spec.display_name if spec is not None else provider
 
 
-@router.get("/pending", response_model=PendingConnectResponse)
+@router.get(
+    "/pending",
+    response_model=PendingConnectResponse,
+    responses=refusal_responses({409: "The choice of company has expired."}),
+)
 async def oauth_pending(
     request: Request,
     org: Organization = Depends(get_tenant),
@@ -639,7 +653,13 @@ async def oauth_pending(
     )
 
 
-@router.post("/pending/select", response_model=SelectCompanyResponse)
+@router.post(
+    "/pending/select",
+    response_model=SelectCompanyResponse,
+    responses=refusal_responses(
+        {409: "The choice has expired, or that company cannot be connected."}
+    ),
+)
 async def oauth_pending_select(
     body: SelectCompanyRequest,
     request: Request,
@@ -793,7 +813,12 @@ _STATUS_SYNC_NOW_LIMIT = 4
 _STATUS_SYNC_NOW_WINDOW_SECONDS = 3600
 
 
-@router.post("/status-sync", status_code=202, response_model=StatusSyncNowResponse)
+@router.post(
+    "/status-sync",
+    status_code=202,
+    response_model=StatusSyncNowResponse,
+    responses=refusal_responses({409: "The status sync cannot run now; the code says why."}),
+)
 async def oauth_status_sync_now(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN)),

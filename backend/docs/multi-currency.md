@@ -93,7 +93,9 @@ mutation. `currency_conversion.reporting_rate_pair` says whether an invoice need
 a rate and for which pair; the invoice header and line-item saves and recurring
 generation fetch it before they lock the row
 (`services/outside_answers.fetch_reporting_rate`, `invoice-warnings.md`
-§ Outside calls and row locks, decisions §934). Behaviour:
+§ Outside calls and row locks, decisions §934). A PO re-match (a goods receipt,
+an inspection, the ERP PO sync) never asks for a rate: an invoice without one
+stays unconverted until its own next save (decisions §983). Behaviour:
 
 - **Same currency** → rate `1`, no FX adapter call, `reporting_amount == amount`.
 - **Idempotent** → a row whose lock still *describes it* is left untouched; the
@@ -337,7 +339,8 @@ Surfaced on `GET /api/analytics/cfo` → `unrealized_fx`:
 `fx_rates[]` (each rate the exposure was marked at: `source_currency`,
 `target_currency`, `rate`, `as_of`, and `stale` when the provider is
 unreachable and this is its last good rate), and `available` (false when the FX lookup failed — the CFO dashboard degrades rather
-than 500-ing).
+than 500-ing). `/cfo` shows the oldest rate's time under the table, as a
+warning when any rate is `stale` (`ui/FxRatesAsOf.svelte`, decisions §985).
 
 ## FX provider
 

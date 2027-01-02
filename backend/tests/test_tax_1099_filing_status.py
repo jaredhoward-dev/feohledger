@@ -72,6 +72,11 @@ async def _changes(realdb) -> list[AuditLog]:
 async def test_a_final_answer_is_recorded_once_with_its_audit_row(realdb):
     filing_id = await _file_pending(realdb, vendors=2)
     before = await _row(realdb, filing_id)
+    # Which forms were sent comes from the filing's own rows (decisions §984),
+    # not from the breakdown in `result`.
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(text("UPDATE tax_1099_filings SET result = result - 'form_type'"))
+        await s.commit()
 
     first = await _check(realdb, filing_id, _partner(simulate_status="partial"))
     assert first.status_code == 200, first.text
@@ -93,7 +98,7 @@ async def test_a_final_answer_is_recorded_once_with_its_audit_row(realdb):
     assert after.confirmation_number == before.confirmation_number
     assert sorted(f["accepted"] for f in after.result["forms"]) == [False, True]
     # The record of what was sent is untouched.
-    for kept in ("box_breakdown", "partner_reference", "form_type"):
+    for kept in ("box_breakdown", "partner_reference"):
         assert after.result[kept] == before.result[kept]
 
     (audit,) = await _changes(realdb)

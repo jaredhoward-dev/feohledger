@@ -439,8 +439,7 @@
 		deepLinkId = c.id;
 		deepLinkFailedId = null;
 		syncUrl();
-		// Fetch the full record so the spend summary + line items are present
-		// (the list payload omits the heavier `spend` block on some backends).
+		// Fetch the record afresh: the row may be older than the contract.
 		let full: Contract;
 		try {
 			full = await getContract(c.id);

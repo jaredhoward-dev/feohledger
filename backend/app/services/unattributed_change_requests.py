@@ -101,3 +101,41 @@ async def unattributed_change_requests(
         for r in rows
         if r.proposed_value or r.status == "pending"
     ]
+
+
+# The key on a request history row's ``record_counts`` that keeps the list
+# (decisions §963), beside ``change_requests_origin_unknown``, its count. The
+# history reads it back through ``recorded_on_history``, which takes it out of
+# the counts a client sees.
+HISTORY_KEY = "unattributed_change_requests"
+
+
+def history_record_counts(
+    record_counts: dict, unattributed: list[UnattributedChangeRequest]
+) -> dict:
+    """What the erasure's history row stores in ``record_counts``: its counts,
+    and the requests it could not attribute when there are any, so an admin
+    who comes back to the page still sees which ones (decisions §963). Ids and
+    codes only, as on the response and the audit row. The response's own
+    ``record_counts`` is not changed."""
+    if not unattributed:
+        return record_counts
+    return {**record_counts, HISTORY_KEY: [r.as_detail() for r in unattributed]}
+
+
+def recorded_on_history(record_counts: dict | None) -> tuple[dict | None, list[dict] | None]:
+    """Split a history row's ``record_counts`` into the counts and the stored
+    list. The list is None on a row that stored none: an erasure before
+    decisions §963, or one with nothing to check. Only the fields the
+    response names are read back, each as a string."""
+    if not record_counts or HISTORY_KEY not in record_counts:
+        return record_counts, None
+    counts = {k: v for k, v in record_counts.items() if k != HISTORY_KEY}
+    stored = record_counts[HISTORY_KEY]
+    fields = ("request_id", "vendor_id", "change_type", "status")
+    listed = [
+        {f: str(item.get(f, "")) for f in fields}
+        for item in (stored if isinstance(stored, list) else [])
+        if isinstance(item, dict) and item.get("request_id")
+    ]
+    return counts, listed

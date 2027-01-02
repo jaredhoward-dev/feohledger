@@ -27,7 +27,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -152,6 +152,42 @@ async def record_clearing(
         amount=amount,
         currency=card.currency,
     )
+
+
+async def transaction_cleared(
+    db: AsyncSession, card: VirtualCard, transaction_id: str | None
+) -> Decimal | None:
+    """What ``transaction_id`` has already added to ``card``, or ``None`` when
+    the card's own total is the only figure there is (decisions §1019).
+
+    A provider whose settled figure is cumulative (Lithic) counts per
+    transaction, so a second transaction on a card starts at zero, not at what
+    the first one cleared. Applied clearings only: a refused decrease is on
+    record with a negative amount and changed nothing. ``None`` when the
+    delivery names no transaction, or some clearing on the card is on record
+    without one (or none is on record at all): then nothing says whose money
+    the card's total is, and the caller measures against all of it.
+    """
+    if not transaction_id:
+        return None
+    rows = (
+        await db.execute(
+            select(
+                CardTransactionEvent.provider_transaction_id,
+                func.sum(CardTransactionEvent.amount),
+            )
+            .where(
+                CardTransactionEvent.virtual_card_id == card.id,
+                CardTransactionEvent.kind == KIND_CLEARING,
+                CardTransactionEvent.amount > 0,
+            )
+            .group_by(CardTransactionEvent.provider_transaction_id)
+        )
+    ).all()
+    cleared = {txn: Decimal(total) for txn, total in rows}
+    if not cleared or None in cleared:
+        return None
+    return cleared.get(_clip(transaction_id), Decimal("0"))
 
 
 async def record_settlement_refused(

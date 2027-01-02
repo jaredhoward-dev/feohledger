@@ -641,3 +641,73 @@ async def test_commerce_secrets_are_sealed_refused_in_settings_and_dropped_on_a_
         ]
     assert "commerce_destination_changed" in reasons
     assert "commerce_disconnected" in reasons
+
+
+# --------------------------------------------------------------------------- #
+# Two admins saving at once (decisions §1021)
+# --------------------------------------------------------------------------- #
+
+
+def _once_before_the_lock(monkeypatch, other):
+    """Run ``other`` (another admin's request) just before the first save locks the row."""
+    from app.api import commerce as commerce_api
+
+    real = commerce_api.lock_organization
+    pending = [other]
+
+    async def _lock(db, org):
+        if pending:
+            await pending.pop()()
+        return await real(db, org)
+
+    monkeypatch.setattr(commerce_api, "lock_organization", _lock)
+
+
+async def test_a_location_save_keeps_a_store_changed_at_the_same_time(
+    realdb, sealed_shop, monkeypatch
+):
+    async with realdb.client(key=TENANT, role="admin") as c:
+
+        async def _save(domain):
+            resp = await c.put(
+                "/api/commerce/settings",
+                json={"settings": {"provider": "sealedshop", "shop_domain": domain}},
+            )
+            assert resp.status_code == 200, resp.text
+
+        await _save("a.example.com")
+        _once_before_the_lock(monkeypatch, lambda: _save("b.example.com"))
+        resp = await c.put("/api/commerce/locations", json={"location_id": "loc-1"})
+        assert resp.status_code == 200, resp.text
+        saved = (await c.get("/api/commerce/settings")).json()["settings"]
+    assert saved["shop_domain"] == "b.example.com"
+    assert saved["location_id"] == "loc-1"
+
+
+async def test_a_connection_save_keeps_a_location_mapped_at_the_same_time(realdb, monkeypatch):
+    await _connect(realdb, location=None)
+    async with realdb.client(key=TENANT, role="admin") as c:
+
+        async def _map():
+            resp = await c.put("/api/commerce/locations", json={"location_id": "mock-main"})
+            assert resp.status_code == 200, resp.text
+
+        _once_before_the_lock(monkeypatch, _map)
+        resp = await c.put("/api/commerce/settings", json={"settings": {"provider": "mock"}})
+        assert resp.status_code == 200, resp.text
+        saved = (await c.get("/api/commerce/settings")).json()["settings"]
+    assert saved["location_id"] == "mock-main"
+
+
+async def test_a_location_save_does_not_undo_a_disconnect(realdb, monkeypatch):
+    await _connect(realdb)
+    async with realdb.client(key=TENANT, role="admin") as c:
+
+        async def _disconnect():
+            assert (await c.delete("/api/commerce/settings")).status_code == 204
+
+        _once_before_the_lock(monkeypatch, _disconnect)
+        resp = await c.put("/api/commerce/locations", json={"location_id": "mock-warehouse"})
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "commerce_not_configured"
+        assert (await c.get("/api/commerce/settings")).json()["configured"] is False

@@ -2,6 +2,8 @@
 
 import csv
 import io
+import logging
+import traceback
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
@@ -40,8 +42,10 @@ from app.api.invoice_entry import (
     is_entry_only,
     may_import_history,
     missing_required_fields,
+    refuse_edit_under_a_read,
     refuse_entry_only_outside_window,
     stamp_entry_editor,
+    still_extracting,
 )
 from app.api.invoice_version import (
     INVOICE_STALE_APPROVAL,
@@ -118,8 +122,10 @@ from app.schemas.invoice import (
 from app.schemas.money import json_money, json_money_string
 from app.services import audit_summary
 from app.services.applied_credit_integrity import refuse_edit_stranding_applied_credits
+from app.services.approval_chain import SoleUserLookup
 from app.services.audit_access import build_field_diff
 from app.services.audit_dispatch import dispatch_audit
+from app.services.bulk_outside_answers import BatchAnswers
 from app.services.card_locks import lock_payments_then_invoices
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE, import_invoices_csv
 from app.services.erp_export_gate import live_claims
@@ -139,7 +145,15 @@ from app.services.invoice_warnings import (
 )
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
-from app.services.outside_answers import OutsideAnswers, settle, with_outside_answers
+from app.services.outside_answers import (
+    INVOICE_CHECKS_UNSETTLED,
+    NOTHING_ASKED,
+    OutsideAnswerNeeded,
+    OutsideAnswers,
+    OutsideQuestions,
+    settle,
+    with_outside_answers,
+)
 from app.services.paid_invoice_freeze import (
     invoice_has_payment,
     payee_of,
@@ -254,6 +268,8 @@ _FINANCIAL_FIELDS = frozenset(
         "remit_to_address",
     }
 )
+
+_log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -808,7 +824,11 @@ VENDOR_SUGGESTION_LIMIT = 8
 
 
 # Literal path, so registered before `/{invoice_id}` (see below).
-@router.get("/vendor-suggestions", response_model=list[VendorSuggestionResponse])
+@router.get(
+    "/vendor-suggestions",
+    response_model=list[VendorSuggestionResponse],
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def list_vendor_suggestions(
     search: str = Query("", max_length=255),
     invoice_id: uuid.UUID | None = None,
@@ -867,7 +887,11 @@ async def list_vendor_suggestions(
 # Registered BEFORE the parametric `/{invoice_id}` route — FastAPI matches in
 # declaration order and the literal segment would otherwise be parsed as a UUID
 # and 422. Same reason `/counts` sits above it.
-@router.get("/assignable-reviewers", response_model=list[AssignableReviewerResponse])
+@router.get(
+    "/assignable-reviewers",
+    response_model=list[AssignableReviewerResponse],
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def list_assignable_reviewers(
     invoice_id: uuid.UUID | None = None,
     control_db: AsyncSession = Depends(get_control_db),
@@ -931,7 +955,11 @@ async def list_assignable_reviewers(
     ]
 
 
-@router.get("/{invoice_id}", response_model=InvoiceResponse)
+@router.get(
+    "/{invoice_id}",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -957,7 +985,7 @@ async def get_invoice(
     return response
 
 
-@router.get("/{invoice_id}/priors")
+@router.get("/{invoice_id}/priors", responses=refusal_responses({404: "No such invoice."}))
 async def get_invoice_priors(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1009,7 +1037,11 @@ async def _load_invoice_for_summary(db: AsyncSession, invoice_id: uuid.UUID) -> 
     return invoice
 
 
-@router.get("/{invoice_id}/summary", response_model=AuditSummaryResponse)
+@router.get(
+    "/{invoice_id}/summary",
+    response_model=AuditSummaryResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_invoice_summary(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1033,7 +1065,11 @@ async def get_invoice_summary(
     )
 
 
-@router.post("/{invoice_id}/summary/regenerate", response_model=AuditSummaryResponse)
+@router.post(
+    "/{invoice_id}/summary/regenerate",
+    response_model=AuditSummaryResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def regenerate_invoice_summary(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1061,7 +1097,12 @@ def _buyer_identity_from_org(org: Organization, entity_name: str | None = None):
     return buyer_identity_from_company(entity_name or org.name, org.settings)
 
 
-@router.get("/{invoice_id}/einvoice")
+@router.get(
+    "/{invoice_id}/einvoice",
+    responses=refusal_responses(
+        {400: "The e-invoice format is not supported.", 404: "No such invoice."}
+    ),
+)
 async def export_einvoice(
     invoice_id: uuid.UUID,
     format: str = "ubl",
@@ -1191,7 +1232,16 @@ class PeppolSendResponse(BaseModel):
     already_sent: bool  # True when the idempotency short-circuit hit
 
 
-@router.post("/{invoice_id}/peppol-send", response_model=PeppolSendResponse)
+@router.post(
+    "/{invoice_id}/peppol-send",
+    response_model=PeppolSendResponse,
+    responses=refusal_responses(
+        {
+            400: "The invoice cannot be sent: a participant id is missing or not valid.",
+            404: "No such invoice.",
+        }
+    ),
+)
 async def peppol_send(
     invoice_id: uuid.UUID,
     body: PeppolSendRequest,
@@ -1363,7 +1413,11 @@ class PeppolTransmissionListResponse(BaseModel):
     transmissions: list[PeppolTransmissionSummary]
 
 
-@router.get("/{invoice_id}/peppol-transmissions", response_model=PeppolTransmissionListResponse)
+@router.get(
+    "/{invoice_id}/peppol-transmissions",
+    response_model=PeppolTransmissionListResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def list_peppol_transmissions(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1429,7 +1483,7 @@ async def list_peppol_transmissions(
     )
 
 
-@router.get("/{invoice_id}/line-items")
+@router.get("/{invoice_id}/line-items", responses=refusal_responses({404: "No such invoice."}))
 async def get_invoice_line_items(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1533,7 +1587,13 @@ def _canonical_lines(rows) -> list[tuple[str, ...]]:
 
 @router.put(
     "/{invoice_id}/line-items",
-    responses=refusal_responses({409: "The invoice's lines cannot be changed as it stands."}),
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's lines cannot be changed as it stands, or an AI read is "
+            "under way that would replace them (`invoice_still_extracting`).",
+        }
+    ),
 )
 async def save_invoice_line_items(
     invoice_id: uuid.UUID,
@@ -1589,6 +1649,7 @@ async def _save_line_items_locked(
     # own, and the status guard right after must not be read from a stale row.
     invoice = await get_invoice_for_update(db, invoice_id)
     refuse_entry_only_outside_window(user, invoice)
+    await refuse_edit_under_a_read(db, invoice)
     # Line items are financial content — frozen once the invoice is approved
     # (the approved amount was signed off; payment reads it), including at a
     # failed ERP push after approval. See `invoice_entry.financial_lock_refusal`.
@@ -1756,6 +1817,31 @@ async def create_invoice(
     user: User = Depends(require_roles(*INVOICE_ENTRY_ROLES)),
     entity_id: uuid.UUID = Depends(get_write_entity_id),
 ):
+    """Key an invoice in by hand.
+
+    An exchange rate or anomaly-model answer its checks need is asked with no
+    tenant transaction open (decisions §975): the attempt that found it needed
+    one is rolled back, invoice and all, and the create runs again.
+    """
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _create_invoice_once(
+            db, body, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
+    )
+
+
+async def _create_invoice_once(
+    db: AsyncSession,
+    body: InvoiceCreate,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at ``POST /invoices``; may be run again from the top."""
     # The code is resolved against the chart of the entity this invoice lands
     # under — never another subsidiary's, and an active account of it whenever
     # it has any (`services/gl_chart`, decisions §194/§199).
@@ -1817,6 +1903,9 @@ async def create_invoice(
     # vendor row; an unmatched name creates an `unverified` vendor stamped
     # `source="manual"` for an AP steward to confirm.
     _, vendor_action = await match_and_link_vendor(db, invoice, org.id, source="manual")
+    # Every refusal is behind us, the vendor link the anomaly rule reads is
+    # resolved, and nothing is audited yet.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
     # Manual entry is the one ingest path that produced NO audit row at all: the
     # invoice stays at `new`, so `transition_invoice` never fires, and every
     # sibling path (`invoice.uploaded`, `invoice.file_attached`,
@@ -1848,7 +1937,7 @@ async def create_invoice(
     # duplicate check, round-amount/rush-payment heuristics, etc. are dark
     # for the entire create-then-approve path — a byte-identical resubmission
     # could clear approval with zero warning or exception.
-    await refresh_warnings(db, invoice, org_settings=org.settings)
+    await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     # Snapshot the active workflow definition onto this invoice so any
     # later config edits don't retroactively change its routing.
     await create_workflow_instance(db, invoice)
@@ -1873,7 +1962,16 @@ def _refuse_locked_document(invoice: Invoice) -> None:
 
 
 @router.post(
-    "/{invoice_id}/file", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED
+    "/{invoice_id}/file",
+    response_model=InvoiceResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The file was refused (type, size or content).",
+            404: "No such invoice.",
+            409: "The invoice already has a file, or its document is locked.",
+        }
+    ),
 )
 async def attach_invoice_file(
     invoice_id: uuid.UUID,
@@ -1943,7 +2041,18 @@ async def attach_invoice_file(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.put("/{invoice_id}/file", response_model=InvoiceResponse, status_code=status.HTTP_200_OK)
+@router.put(
+    "/{invoice_id}/file",
+    response_model=InvoiceResponse,
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "The file was refused (type, size or content).",
+            404: "No such invoice, or it has no file to replace.",
+            409: "The invoice's document is locked.",
+        }
+    ),
+)
 async def replace_invoice_file(
     invoice_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -2019,7 +2128,14 @@ async def replace_invoice_file(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.delete("/{invoice_id}/file", response_model=InvoiceResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/{invoice_id}/file",
+    response_model=InvoiceResponse,
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {404: "No such invoice, or it has no file.", 409: "The invoice's document is locked."}
+    ),
+)
 async def delete_invoice_file(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2118,7 +2234,12 @@ async def refuse_places_beyond_currency(
     "/{invoice_id}",
     response_model=InvoiceResponse,
     responses=refusal_responses(
-        {409: "The invoice cannot be edited as it stands, or it changed since it was loaded."}
+        {
+            404: "No such invoice.",
+            409: "The invoice cannot be edited as it stands, it changed since it was loaded, "
+            "or an AI read is under way that would replace the edit "
+            "(`invoice_still_extracting`).",
+        }
     ),
 )
 async def update_invoice(
@@ -2184,6 +2305,11 @@ async def _update_invoice_locked(
                     "Reload and reapply your changes.",
                 ),
             )
+    # After the stale check: a client that loaded the invoice before the read
+    # began is told to reload, and then finds it locked with the reason. Every
+    # field, not only the money: a read rewrites the description, the addresses
+    # and the GL code too.
+    await refuse_edit_under_a_read(db, invoice)
     # An approved invoice is financially frozen — the signed-off amount is what
     # the payment run pays — and so is one whose ERP push failed after approval
     # (`/retry-erp` re-pushes it unapproved). Non-financial edits (notes,
@@ -2336,7 +2462,16 @@ class LinkContractRequest(BaseModel):
     contract_id: str
 
 
-@router.post("/{invoice_id}/link-contract", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/link-contract",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            400: "The contract id is not a valid id.",
+            404: "No such invoice, or no such contract in the invoice's entity.",
+        }
+    ),
+)
 async def link_contract(
     invoice_id: uuid.UUID,
     body: LinkContractRequest,
@@ -2350,60 +2485,24 @@ async def link_contract(
     Linking is allowed in any invoice status (spend attribution on a paid
     invoice is exactly when you want it). Re-running ``refresh_warnings``
     recomputes the contract-compliance flags for the new link.
+
+    An exchange rate or anomaly-model answer that refresh needs is asked with
+    the row unlocked (decisions §975).
     """
-    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
-    result = await db.execute(
-        select(Invoice)
-        .options(selectinload(Invoice.extraction_results))
-        .where(Invoice.id == invoice_id)
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _set_contract_link_locked(
+            db, invoice_id, body.contract_id, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
     )
-    invoice = result.scalar_one_or_none()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-
-    try:
-        contract_uuid = uuid.UUID(body.contract_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid contract_id")
-    # The contract must sit in the INVOICE's entity (or be unstamped), as a
-    # contract's own vendor link is (`vendor_matching.get_vendor_in_scope`): an
-    # id-only lookup attributed subsidiary A's spend to B's contract, from A's
-    # selector or the consolidated view. Out of scope is the same opaque 404 as
-    # an unknown id. An entity-less invoice falls back to the caller's selector.
-    contract = (
-        await db.execute(
-            apply_entity_scope(
-                select(Contract).where(Contract.id == contract_uuid),
-                Contract,
-                invoice.entity_id if invoice.entity_id is not None else entity_id,
-                include_shared=True,
-            )
-        )
-    ).scalar_one_or_none()
-    if not contract:
-        raise HTTPException(status_code=404, detail="Contract not found")
-
-    if invoice.contract_id != contract_uuid:
-        invoice.contract_id = contract_uuid
-        await dispatch_audit(
-            db,
-            correlation_id=invoice.correlation_id,
-            organization_id=invoice.organization_id,
-            actor_id=user.id,
-            action="invoice.contract_linked",
-            entity_type="invoice",
-            entity_id=invoice.id,
-            details={
-                "contract_id": str(contract_uuid),
-                "contract_number": contract.contract_number,
-            },
-        )
-        await refresh_warnings(db, invoice, org_settings=org.settings)
-    await db.flush()
-    return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/unlink-contract", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/unlink-contract",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def unlink_contract(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2411,34 +2510,96 @@ async def unlink_contract(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
-    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
-    result = await db.execute(
-        select(Invoice)
-        .options(selectinload(Invoice.extraction_results))
-        .where(Invoice.id == invoice_id)
+    """Take this invoice off its contract. Outside answers as for the link."""
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _set_contract_link_locked(
+            db, invoice_id, None, org=org, user=user, entity_id=entity_id, ahead=ahead
+        ),
     )
-    invoice = result.scalar_one_or_none()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
 
-    if invoice.contract_id is not None:
-        invoice.contract_id = None
+
+async def _set_contract_link_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    contract_id: str | None,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+) -> InvoiceResponse:
+    """One attempt at linking (``contract_id``) or unlinking (``None``) a
+    contract; may be run again from the top."""
+    await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
+    # Row-lock the invoice: the refresh below rewrites its warnings and may
+    # lock its reporting amount, and an edit landing between an unlocked read
+    # and this save would have both worked out from the row as it was.
+    invoice = await get_invoice_for_update(db, invoice_id)
+
+    contract_uuid: uuid.UUID | None = None
+    contract: Contract | None = None
+    if contract_id is not None:
+        try:
+            contract_uuid = uuid.UUID(contract_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid contract_id")
+        # The contract must sit in the INVOICE's entity (or be unstamped), as a
+        # contract's own vendor link is (`vendor_matching.get_vendor_in_scope`):
+        # an id-only lookup attributed subsidiary A's spend to B's contract,
+        # from A's selector or the consolidated view. Out of scope is the same
+        # opaque 404 as an unknown id. An entity-less invoice falls back to the
+        # caller's selector.
+        contract = (
+            await db.execute(
+                apply_entity_scope(
+                    select(Contract).where(Contract.id == contract_uuid),
+                    Contract,
+                    invoice.entity_id if invoice.entity_id is not None else entity_id,
+                    include_shared=True,
+                )
+            )
+        ).scalar_one_or_none()
+        if not contract:
+            raise HTTPException(status_code=404, detail="Contract not found")
+
+    if invoice.contract_id != contract_uuid:
+        invoice.contract_id = contract_uuid
+        # Every refusal is behind us and nothing is audited yet. The rate and
+        # the anomaly rule do not read the link, but a bill never checked since
+        # the rule was turned on, or with no rate locked yet, still asks.
+        ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
         await dispatch_audit(
             db,
             correlation_id=invoice.correlation_id,
             organization_id=invoice.organization_id,
             actor_id=user.id,
-            action="invoice.contract_unlinked",
+            action="invoice.contract_linked" if contract else "invoice.contract_unlinked",
             entity_type="invoice",
             entity_id=invoice.id,
-            details=None,
+            details=(
+                {"contract_id": str(contract_uuid), "contract_number": contract.contract_number}
+                if contract
+                else None
+            ),
         )
-        await refresh_warnings(db, invoice, org_settings=org.settings)
+        await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     await db.flush()
     return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/route-intercompany", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/route-intercompany",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            400: "The counterparty is not a valid id, or is the invoice's own entity.",
+            404: "No such invoice or counterparty entity.",
+            409: "The invoice has already been routed inter-company.",
+        }
+    ),
+)
 async def route_intercompany(
     invoice_id: uuid.UUID,
     body: RouteIntercompanyRequest,
@@ -2707,7 +2868,11 @@ async def get_invoice_chat_file(
     )
 
 
-@router.get("/{invoice_id}/chat", response_model=ChatThreadResponse)
+@router.get(
+    "/{invoice_id}/chat",
+    response_model=ChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice."}),
+)
 async def get_invoice_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2824,6 +2989,12 @@ async def _post_ap_chat_message(
     "/{invoice_id}/chat",
     response_model=ChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "Unknown message template, or a mentioned id that is not valid.",
+            404: "No such invoice.",
+        }
+    ),
 )
 async def post_invoice_chat(
     invoice_id: uuid.UUID,
@@ -2855,6 +3026,12 @@ async def post_invoice_chat(
     "/{invoice_id}/chat/attachments",
     response_model=ChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=refusal_responses(
+        {
+            400: "The file was refused (type, size or content), or the message is not valid.",
+            404: "No such invoice.",
+        }
+    ),
 )
 async def post_invoice_chat_attachment(
     invoice_id: uuid.UUID,
@@ -2901,7 +3078,11 @@ async def post_invoice_chat_attachment(
     )
 
 
-@router.post("/{invoice_id}/chat/resolve", response_model=ChatThreadResponse)
+@router.post(
+    "/{invoice_id}/chat/resolve",
+    response_model=ChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice, or it has no chat."}),
+)
 async def resolve_invoice_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -2931,7 +3112,11 @@ async def resolve_invoice_chat(
     return await _chat_thread_response(db, invoice)
 
 
-@router.post("/{invoice_id}/chat/reopen", response_model=ChatThreadResponse)
+@router.post(
+    "/{invoice_id}/chat/reopen",
+    response_model=ChatThreadResponse,
+    responses=refusal_responses({404: "No such invoice, or it has no chat."}),
+)
 async def reopen_invoice_chat(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3127,7 +3312,17 @@ async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dic
     return refusals
 
 
-@router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{invoice_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's status, or what is recorded against it, does not allow "
+            "deleting it.",
+        }
+    ),
+)
 async def delete_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3339,7 +3534,11 @@ def _invoice_to_export_dict(inv: Invoice) -> dict:
     }
 
 
-@router.post("/import-csv", status_code=status.HTTP_200_OK)
+@router.post(
+    "/import-csv",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({400: "The file is not UTF-8 encoded."}),
+)
 async def import_invoices_from_csv(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -3473,9 +3672,6 @@ INVOICE_BULK_NOT_FOUND = "invoice_bulk_not_found"
 #: `invoice_not_completable` shape).
 INVOICE_STATUS_IMMUTABLE = "invoice_status_immutable"
 
-#: `pending → new` on a row the extraction worker is still reading (§253).
-INVOICE_STILL_EXTRACTING = "invoice_still_extracting"
-
 #: `→ ready_for_review` on a row holding a recallable approval: a recall goes
 #: through `POST /{id}/recall-approval`, one invoice at a time (§374).
 INVOICE_RECALL_ONE_AT_A_TIME = "invoice_recall_one_at_a_time"
@@ -3594,53 +3790,92 @@ async def bulk_status_change(
             raise HTTPException(
                 status_code=422, detail="expected_updated_at keys must be invoice ids."
             ) from None
-    # Scoped to the selected entity like the single-invoice routes, and
-    # row-locked in id order: every status read below decides a transition, so
-    # it must not come from a row a concurrent approval or edit is changing.
-    result = await db.execute(
-        apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id)
-        .order_by(Invoice.id)
-        .with_for_update()
-    )
-    invoices = result.scalars().all()
+    actor_roles = {r.name for r in user.roles}
+    entry_only = is_entry_only(user)
+    # One sole-user answer for the batch's segregation refusals, read only if
+    # a row is refused (`approval_chain.SoleUserLookup`).
+    sole_user = SoleUserLookup(user.id, user.workspace_id)
 
+    # Judge every row, then move them. A move can need an exchange rate or an
+    # anomaly-model answer (`refresh_warnings`), and the batch holds every
+    # row's lock, so what is missing is asked with nothing held and the batch
+    # is judged again from the lock (decisions §980). Nothing is written,
+    # audited or sent before the last judging: an attempt that ends in a
+    # question leaves no trace.
+    answers = BatchAnswers(org.settings)
+    began: dict[uuid.UUID, DBInvoiceStatus] = {}
+    while True:
+        # Scoped to the selected entity like the single-invoice routes, and
+        # row-locked in id order: every status read below decides a transition,
+        # so it must not come from a row a concurrent approval or edit is
+        # changing.
+        result = await db.execute(
+            apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id)
+            .order_by(Invoice.id)
+            .with_for_update()
+        )
+        invoices = result.scalars().all()
+        # Closing by hand asks the rule `/complete` asks
+        # (`api/workflow.close_refusals`, decisions §357): only from `new` /
+        # `approved`, and never while a live payment or card holds the invoice —
+        # a staged or exported run, or a minted card, leaves it `approved`, and
+        # `done` would take it off the payable set with our rail still paying
+        # it. Read for the whole locked batch at once, under each attempt's lock.
+        close_refused: dict[uuid.UUID, dict] = {}
+        if target == DBInvoiceStatus.done:
+            from app.api.workflow import close_refusals
+
+            close_refused = await close_refusals(db, invoices)
+
+        refused: dict[uuid.UUID, BulkStatusSkip] = {}
+        settled: dict[uuid.UUID, OutsideAnswers] = {}
+        unanswered: dict[uuid.UUID, OutsideQuestions] = {}
+        for inv in invoices:
+            source = began.setdefault(inv.id, inv.status)
+            skip = _bulk_status_refusal(
+                inv,
+                target,
+                entry_only=entry_only,
+                close_refused=close_refused,
+                expected_versions=expected_versions,
+            )
+            if skip is not None:
+                refused[inv.id] = skip
+            elif not _bulk_move_is_checked(inv, target):
+                continue
+            elif inv.status != source:
+                # Someone moved it while the answers were awaited. From another
+                # status this target is another action (a submit is not a
+                # resubmit), so the caller decides again.
+                refused[inv.id] = _unsettled_skip(inv.id)
+            else:
+                try:
+                    settled[inv.id] = await answers.settle(db, inv)
+                except OutsideAnswerNeeded as needed:
+                    unanswered[inv.id] = needed.questions
+        if not unanswered or not answers.can_ask:
+            break
+        await db.rollback()
+        await answers.ask(unanswered)
+    refused.update({invoice_id: _unsettled_skip(invoice_id) for invoice_id in unanswered})
+
+    # Plain values: a row whose move is rolled back is expired with it.
+    rows = [(inv.id, inv.invoice_number, inv) for inv in invoices]
     updated = 0
     partials: list[BulkStatusPartial] = []
     # An id that does not exist, or sits outside the selected entity, is
     # reported rather than silently dropped from the batch.
-    found = {inv.id for inv in invoices}
+    found = {invoice_id for invoice_id, _number, _inv in rows}
     skipped: list[BulkStatusSkip] = [
         _coded_skip(i, coded_refusal(INVOICE_BULK_NOT_FOUND, "invoice not found"))
         for i in ids
         if i not in found
     ]
-    # Bulk-approving must NOT bypass the approval controls. Routing a transition
-    # straight to `approved` skipped segregation-of-duties, the max-amount cap,
-    # and the CFO gate — so an AP manager could bulk-approve their own uploads or
-    # push a CFO-gated invoice through. When the target is `approved`, run each
-    # invoice through the same review.approve_invoice path the single-invoice
-    # endpoint uses; an invoice that fails a control (403/422) is skipped, not
-    # aborting the batch.
-    #
-    # `rejected` is the same story on the other branch: a bare transition wrote no
-    # `review_rejected` exception, never bumped `rejection_count`, and — the part
-    # that actually corrupts a later approval — never CLEARED
-    # `WorkflowInstance.state_data["approval_levels"]`, so a reworked invoice
-    # resumed its approval chain at the level it was rejected at and counted a
-    # pre-correction approval as still valid. `review.reject_invoice` is the
-    # single chokepoint that clears it.
-    actor_roles = {r.name for r in user.roles}
-    entry_only = is_entry_only(user)
     # Who received and who inspected each invoice's goods, for the receiving /
     # inspecting ≠ approving gates in `approve_invoice` — resolved for the
-    # whole batch up front rather than per row.
+    # whole locked batch up front rather than per row.
     receivers: dict[uuid.UUID, frozenset[str]] = {}
     inspectors: dict[uuid.UUID, frozenset[str]] = {}
-    # One sole-user answer for the batch's segregation refusals, read only if
-    # a row is refused (`approval_chain.SoleUserLookup`).
-    from app.services.approval_chain import SoleUserLookup
-
-    sole_user = SoleUserLookup(user.id, user.workspace_id)
     if target == DBInvoiceStatus.approved:
         from app.services.approval_chain import (
             inspection_recorders_by_invoice,
@@ -3649,236 +3884,291 @@ async def bulk_status_change(
 
         receivers = await receipt_recorders_by_invoice(db, invoices)
         inspectors = await inspection_recorders_by_invoice(db, invoices)
-    # Closing by hand asks the rule `/complete` asks (`api/workflow.close_refusals`,
-    # decisions §357): only from `new` / `approved`, and never while a live
-    # payment or card holds the invoice — a staged or exported run, or a minted
-    # card, leaves it `approved`, and `done` would take it off the payable set
-    # with our rail still paying it. Read for the whole locked batch at once.
-    from app.services.review import holds_recallable_approval
 
-    close_refused: dict[uuid.UUID, dict] = {}
-    if target == DBInvoiceStatus.done:
-        from app.api.workflow import close_refusals
-
-        close_refused = await close_refusals(db, invoices)
-    for inv in invoices:
-        # A clerk's batch moves only invoices still in entry: from `new`,
-        # `rejected` or `failed`, never approved before (same skip-and-report contract).
-        if entry_only and (inv.status not in ENTRY_BULK_STATUS_SOURCES or not in_entry_window(inv)):
-            skipped.append(
-                _coded_skip(
-                    inv.id,
-                    coded_refusal(
-                        INVOICE_ENTRY_WINDOW_CLOSED,
-                        f"AP clerks can bulk-change only new, rejected or failed invoices "
-                        f"that were never approved ({inv.status.value})",
-                        status=inv.status.value,
-                    ),
-                )
-            )
+    for invoice_id, _number, inv in rows:
+        if invoice_id in refused:
+            skipped.append(refused[invoice_id])
             continue
-        if inv.id in close_refused:
-            skipped.append(_coded_skip(inv.id, close_refused[inv.id]))
-            continue
-        if inv.status in IMMUTABLE_STATUSES:
-            skipped.append(
-                _coded_skip(
-                    inv.id,
-                    coded_refusal(
-                        INVOICE_STATUS_IMMUTABLE,
-                        f"invoice is in an immutable status ({inv.status.value})",
-                        status=inv.status.value,
-                    ),
-                )
-            )
-            continue
-        if inv.status == DBInvoiceStatus.pending and target == DBInvoiceStatus.new:
-            # `pending → new` exists for the extraction worker's AI-reading
-            # pause only (decisions §253). A `pending` invoice is mid-read: sent
-            # back to draft by hand, the still-running extraction would then
-            # land its own transition on top of whatever was keyed meanwhile.
-            skipped.append(
-                _coded_skip(
-                    inv.id,
-                    coded_refusal(
-                        INVOICE_STILL_EXTRACTING,
-                        "the invoice is still being read; wait for extraction to finish",
-                    ),
-                )
-            )
-            continue
-        if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
-            # A failed read taken over by hand (decisions §697): its owner also
-            # reopens the workflow instance the failure closed. A once-approved
-            # `failed` (a failed ERP push) is refused, as the engine would.
-            from app.services.workflow_engine import (
-                INVOICE_ONCE_APPROVED_NOT_TO_DRAFT,
-                ONCE_APPROVED_NOT_TO_DRAFT,
-                take_over_failed_read,
-            )
-
-            if not await take_over_failed_read(db, inv, actor_id=user.id, via="bulk_status"):
-                skipped.append(
-                    _coded_skip(
-                        inv.id,
-                        coded_refusal(
-                            INVOICE_ONCE_APPROVED_NOT_TO_DRAFT, ONCE_APPROVED_NOT_TO_DRAFT
-                        ),
-                    )
-                )
-                continue
-            await refresh_warnings(db, inv, org_settings=org.settings)
-            updated += 1
-            continue
-        if target == DBInvoiceStatus.approved:
-            from app.services.review import approve_invoice, refuse_unless_in_review
-
-            # Bulk approve is a review decision like the four single doors
-            # (in-app, email, Slack, Teams), so it reads their one predicate:
-            # a row not in `ready_for_review` (a `new` draft, a `pending` row
-            # mid-read, a `rejected` one) is skipped with
-            # `invoice_not_in_review`, never approved past the review stage it
-            # never entered (decisions §418).
-            try:
-                refuse_unless_in_review(inv)
-            except HTTPException as exc:
-                skipped.append(_refused_skip(inv.id, exc, "invoice is not awaiting review", target))
-                continue
-            if expected_versions is not None:
-                seen = expected_versions.get(inv.id)
-                if seen is None or not matches_loaded_version(inv, seen):
-                    skipped.append(
-                        _coded_skip(
-                            inv.id, coded_refusal(INVOICE_STALE_APPROVAL, STALE_APPROVAL_MESSAGE)
-                        )
-                    )
-                    continue
-            try:
-                # A savepoint per row: `approve_invoice` can write before a
-                # control refuses (the approval-chain routing in `state_data`,
-                # the embedding), and the batch commits at the end. The single
-                # door and the email / chat doors roll a refused approval back
-                # whole; this makes a skipped row leave nothing behind too.
-                async with db.begin_nested():
-                    await approve_invoice(
-                        db,
-                        inv,
-                        actor_id=user.id,
-                        actor_name=user.full_name,
-                        actor_roles=actor_roles,
-                        org_settings=org.settings,
-                        receipt_recorders=receivers.get(inv.id, frozenset()),
-                        inspection_recorders=inspectors.get(inv.id, frozenset()),
-                        sole_user=sole_user,
-                    )
-            except HTTPException as exc:
-                # Segregation / threshold / CFO-gate violation — skip this one,
-                # keep processing the rest of the batch. The service's own
-                # `detail` names WHICH control fired; that's what the caller
-                # needs to know, not a generic label.
-                skipped.append(_refused_skip(inv.id, exc, "approval was refused", target))
-                continue
-            updated += 1
-            if inv.status == DBInvoiceStatus.ready_for_review:
-                # The door recorded this level's sign-off and the chain still
-                # needs another: signed, not approved (`BulkStatusPartial`).
-                partials.append(await _partial_approval(db, inv))
-        elif target == DBInvoiceStatus.rejected:
-            from app.services.review import reject_invoice
-
-            try:
-                await reject_invoice(
+        # A savepoint per row. A move can write before a control refuses (the
+        # approval-chain routing in `state_data`, the embedding), and the batch
+        # commits once at the end: a skipped row leaves nothing behind, and a
+        # row that fails outright costs only itself, so the count and the skips
+        # are what was saved. If the commit fails, nothing was.
+        try:
+            async with db.begin_nested():
+                partial = await _bulk_status_move(
                     db,
                     inv,
-                    actor_id=user.id,
-                    actor_name=user.full_name,
+                    target,
+                    user=user,
+                    actor_roles=actor_roles,
+                    org_settings=org.settings,
                     reason=reason_text,
+                    receipt_recorders=receivers.get(invoice_id, frozenset()),
+                    inspection_recorders=inspectors.get(invoice_id, frozenset()),
+                    sole_user=sole_user,
+                    # Settled above, under this lock. Without an entry the move
+                    # cannot need one; it is never left to ask from here.
+                    ahead=settled.get(invoice_id, NOTHING_ASKED),
                 )
-            except HTTPException as exc:
-                # Not in `ready_for_review` — skip, same as the approve branch.
-                skipped.append(_refused_skip(inv.id, exc, "rejection was refused", target))
-                continue
-            updated += 1
-        elif target == DBInvoiceStatus.ready_for_review and inv.status == DBInvoiceStatus.rejected:
-            # `rejected → ready_for_review` is a RESUBMIT: its owner opens the new
-            # review WorkflowStep the approval queue works from. A bare transition
-            # put the invoice back in the queue with no open step to act on.
-            from app.services.review import resubmit_invoice
+        except HTTPException as exc:
+            # The service's own `detail` names WHICH control fired; that's what
+            # the caller needs to know, not a generic label.
+            skipped.append(
+                _refused_skip(
+                    invoice_id,
+                    exc,
+                    _BULK_REFUSED_FALLBACK.get(target, "transition was refused"),
+                    target,
+                )
+            )
+            continue
+        except Exception as exc:  # noqa: BLE001 — reported on the row, never dropped
+            # Class name and where, never the message: a database error's text
+            # can carry the row.
+            frames = traceback.extract_tb(exc.__traceback__)
+            _log.error(
+                "bulk status change failed for invoice %s: %s at %s",
+                invoice_id,
+                exc.__class__.__name__,
+                " > ".join(f"{f.name}:{f.lineno}" for f in frames),
+            )
+            skipped.append(
+                _coded_skip(
+                    invoice_id,
+                    coded_refusal(
+                        INVOICE_BULK_REFUSED,
+                        "the change failed and this invoice was left as it was",
+                        status=target.value,
+                    ),
+                )
+            )
+            continue
+        updated += 1
+        if partial is not None:
+            partials.append(partial)
+    await db.commit()
 
-            try:
-                await resubmit_invoice(db, inv, actor_id=user.id)
-            except HTTPException as exc:
-                skipped.append(_refused_skip(inv.id, exc, "resubmit was refused", target))
-                continue
-            await refresh_warnings(db, inv, org_settings=org.settings)
-            updated += 1
-        elif target == DBInvoiceStatus.ready_for_review and holds_recallable_approval(inv):
+    numbers = {str(invoice_id): number for invoice_id, number, _inv in rows}
+    for skip in skipped:
+        skip.invoice_number = numbers.get(skip.id)
+    return BulkStatusResponse(updated=updated, skipped=skipped, partially_approved=partials)
+
+
+_BULK_REFUSED_FALLBACK = {
+    DBInvoiceStatus.approved: "approval was refused",
+    DBInvoiceStatus.rejected: "rejection was refused",
+}
+
+
+def _unsettled_skip(invoice_id: uuid.UUID) -> BulkStatusSkip:
+    """A row whose checks got no answer that still fits it (decisions §980)."""
+    return _coded_skip(
+        invoice_id,
+        coded_refusal(
+            INVOICE_CHECKS_UNSETTLED,
+            "this invoice's checks could not be completed: the data they depend on kept "
+            "changing, or an outside service took too long. It was not changed; try again",
+        ),
+    )
+
+
+def _bulk_status_refusal(
+    inv: Invoice,
+    target: DBInvoiceStatus,
+    *,
+    entry_only: bool,
+    close_refused: dict[uuid.UUID, dict],
+    expected_versions: dict[uuid.UUID, datetime] | None,
+) -> BulkStatusSkip | None:
+    """Why `POST /bulk/status` itself won't move the locked ``inv``, or None.
+    Writes nothing. The services and the engine refuse in the move."""
+    from app.services.review import holds_recallable_approval, refuse_unless_in_review
+    from app.services.workflow_engine import (
+        INVOICE_ONCE_APPROVED_NOT_TO_DRAFT,
+        ONCE_APPROVED_NOT_TO_DRAFT,
+        ever_approved,
+    )
+
+    # A clerk's batch moves only invoices still in entry: from `new`,
+    # `rejected` or `failed`, never approved before (same skip-and-report contract).
+    if entry_only and (inv.status not in ENTRY_BULK_STATUS_SOURCES or not in_entry_window(inv)):
+        return _coded_skip(
+            inv.id,
+            coded_refusal(
+                INVOICE_ENTRY_WINDOW_CLOSED,
+                f"AP clerks can bulk-change only new, rejected or failed invoices "
+                f"that were never approved ({inv.status.value})",
+                status=inv.status.value,
+            ),
+        )
+    if inv.id in close_refused:
+        return _coded_skip(inv.id, close_refused[inv.id])
+    if inv.status in IMMUTABLE_STATUSES:
+        return _coded_skip(
+            inv.id,
+            coded_refusal(
+                INVOICE_STATUS_IMMUTABLE,
+                f"invoice is in an immutable status ({inv.status.value})",
+                status=inv.status.value,
+            ),
+        )
+    if inv.status == DBInvoiceStatus.pending and target == DBInvoiceStatus.new:
+        # `pending → new` exists for the extraction worker's AI-reading pause
+        # only (decisions §253). A `pending` invoice is mid-read: sent back to
+        # draft by hand, the still-running extraction would then land its own
+        # transition on top of whatever was keyed meanwhile.
+        return _coded_skip(inv.id, still_extracting())
+    if (
+        inv.status == DBInvoiceStatus.failed
+        and target == DBInvoiceStatus.new
+        and ever_approved(inv)
+    ):
+        # A failed ERP push, not a failed read: `take_over_failed_read` leaves
+        # it alone (decisions §697), and the engine would refuse it too.
+        return _coded_skip(
+            inv.id, coded_refusal(INVOICE_ONCE_APPROVED_NOT_TO_DRAFT, ONCE_APPROVED_NOT_TO_DRAFT)
+        )
+    if target == DBInvoiceStatus.approved:
+        # Bulk approve is a review decision like the four single doors (in-app,
+        # email, Slack, Teams), so it reads their one predicate: a row not in
+        # `ready_for_review` (a `new` draft, a `pending` row mid-read, a
+        # `rejected` one) is skipped with `invoice_not_in_review`, never
+        # approved past the review stage it never entered (decisions §418).
+        try:
+            refuse_unless_in_review(inv)
+        except HTTPException as exc:
+            return _refused_skip(inv.id, exc, "invoice is not awaiting review", target)
+        if expected_versions is not None:
+            seen = expected_versions.get(inv.id)
+            if seen is None or not matches_loaded_version(inv, seen):
+                return _coded_skip(
+                    inv.id, coded_refusal(INVOICE_STALE_APPROVAL, STALE_APPROVAL_MESSAGE)
+                )
+    if target == DBInvoiceStatus.ready_for_review and inv.status != DBInvoiceStatus.rejected:
+        if holds_recallable_approval(inv):
             # `approved` / `failed → ready_for_review` is a RECALL of the
             # approval (decisions §374): one invoice at a time, with a reason,
             # through `POST /{id}/recall-approval` and its claim / ERP gate
             # (`review.recall_refusal`). A bare transition here would skip all
             # of it, and the SoD stamp and chain reset with it. (The engine
             # refuses the edge to anyone else anyway — `workflow_engine.
-            # RECALL_EDGES` — so a never-approved `failed` row falls through to
-            # the generic branch and is skipped with that refusal.)
-            skipped.append(
-                _coded_skip(
-                    inv.id,
-                    coded_refusal(
-                        INVOICE_RECALL_ONE_AT_A_TIME,
-                        "an approval is recalled one invoice at a time, with a reason: "
-                        "use Recall approval on the invoice",
-                    ),
-                )
+            # RECALL_EDGES` — so a never-approved `failed` row goes on to the
+            # move and is skipped with that refusal.)
+            return _coded_skip(
+                inv.id,
+                coded_refusal(
+                    INVOICE_RECALL_ONE_AT_A_TIME,
+                    "an approval is recalled one invoice at a time, with a reason: "
+                    "use Recall approval on the invoice",
+                ),
             )
-            continue
-        else:
-            if target == DBInvoiceStatus.ready_for_review:
-                # The `/complete` submit's own required-field check, so the bulk
-                # bar can't queue an invoice with no vendor, number or amount
-                # for approval that the single-invoice submit would refuse.
-                missing = missing_required_fields(inv)
-                if missing:
-                    from app.api.workflow import INVOICE_REQUIRED_FIELDS_MISSING
+        # The `/complete` submit's own required-field check, so the bulk bar
+        # can't queue an invoice with no vendor, number or amount for approval
+        # that the single-invoice submit would refuse.
+        missing = missing_required_fields(inv)
+        if missing:
+            from app.api.workflow import INVOICE_REQUIRED_FIELDS_MISSING
 
-                    skipped.append(
-                        _coded_skip(
-                            inv.id,
-                            coded_refusal(
-                                INVOICE_REQUIRED_FIELDS_MISSING,
-                                f"Required fields missing: {', '.join(missing)}",
-                                fields=missing,
-                            ),
-                        )
-                    )
-                    continue
-            # Same partial-success contract as the three branches above.
-            # `transition_invoice` 409s on a transition the state machine
-            # refuses, and an uncaught 409 here aborted the WHOLE request — so a
-            # mixed selection (say "mark done" over a list holding one
-            # `ready_for_review` invoice, which has no legal edge to `done`) not
-            # only failed, it rolled back every transition the batch had already
-            # made. The endpoint's declared response is `{updated, skipped}`;
-            # one member the machine won't move is a skip, not a batch failure.
-            try:
-                await transition_invoice(
-                    db,
-                    inv,
-                    target,
-                    actor_id=user.id,
-                    action_name="invoice.bulk_status_change",
-                )
-            except HTTPException as exc:
-                skipped.append(_refused_skip(inv.id, exc, "transition was refused", target))
-                continue
-            await refresh_warnings(db, inv, org_settings=org.settings)
-            updated += 1
-    await db.commit()
+            return _coded_skip(
+                inv.id,
+                coded_refusal(
+                    INVOICE_REQUIRED_FIELDS_MISSING,
+                    f"Required fields missing: {', '.join(missing)}",
+                    fields=missing,
+                ),
+            )
+    return None
 
-    numbers = {str(inv.id): inv.invoice_number for inv in invoices}
-    for skip in skipped:
-        skip.invoice_number = numbers.get(skip.id)
-    return BulkStatusResponse(updated=updated, skipped=skipped, partially_approved=partials)
+
+def _bulk_move_is_checked(inv: Invoice, target: DBInvoiceStatus) -> bool:
+    """Whether moving ``inv`` to ``target`` re-derives its warnings, and so can
+    need an outside answer. An approval or a rejection does not. Nor does a
+    move the engine will refuse: its row must cost no outside call."""
+    from app.services.workflow_engine import refuse_transition
+
+    if target in (DBInvoiceStatus.approved, DBInvoiceStatus.rejected):
+        return False
+    if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
+        return True  # `take_over_failed_read`'s own edge
+    try:
+        refuse_transition(inv, target, action_name="invoice.bulk_status_change")
+    except HTTPException:
+        return False
+    return True
+
+
+async def _bulk_status_move(
+    db: AsyncSession,
+    inv: Invoice,
+    target: DBInvoiceStatus,
+    *,
+    user: User,
+    actor_roles: set[str],
+    org_settings: dict | None,
+    reason: str,
+    receipt_recorders: frozenset[str],
+    inspection_recorders: frozenset[str],
+    sole_user: SoleUserLookup,
+    ahead: OutsideAnswers,
+) -> BulkStatusPartial | None:
+    """Move one locked row :func:`_bulk_status_refusal` let through, by the
+    service that owns the move. Raises that service's refusal."""
+    if target == DBInvoiceStatus.approved:
+        # Bulk-approving must NOT bypass the approval controls. Routing a
+        # transition straight to `approved` skipped segregation-of-duties, the
+        # max-amount cap, and the CFO gate — so an AP manager could bulk-approve
+        # their own uploads or push a CFO-gated invoice through. Each invoice
+        # runs through the same path the single-invoice endpoint uses.
+        from app.services.review import approve_invoice
+
+        await approve_invoice(
+            db,
+            inv,
+            actor_id=user.id,
+            actor_name=user.full_name,
+            actor_roles=actor_roles,
+            org_settings=org_settings,
+            receipt_recorders=receipt_recorders,
+            inspection_recorders=inspection_recorders,
+            sole_user=sole_user,
+        )
+        if inv.status == DBInvoiceStatus.ready_for_review:
+            # The door recorded this level's sign-off and the chain still
+            # needs another: signed, not approved (`BulkStatusPartial`).
+            return await _partial_approval(db, inv)
+        return None
+    if target == DBInvoiceStatus.rejected:
+        # The same story on the other branch: a bare transition wrote no
+        # `review_rejected` exception, never bumped `rejection_count`, and — the
+        # part that actually corrupts a later approval — never CLEARED
+        # `WorkflowInstance.state_data["approval_levels"]`, so a reworked
+        # invoice resumed its approval chain at the level it was rejected at and
+        # counted a pre-correction approval as still valid. This is the single
+        # chokepoint that clears it.
+        from app.services.review import reject_invoice
+
+        await reject_invoice(db, inv, actor_id=user.id, actor_name=user.full_name, reason=reason)
+        return None
+    if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
+        # A failed read taken over by hand (decisions §697): its owner also
+        # reopens the workflow instance the failure closed.
+        from app.services.workflow_engine import take_over_failed_read
+
+        await take_over_failed_read(db, inv, actor_id=user.id, via="bulk_status")
+    elif target == DBInvoiceStatus.ready_for_review and inv.status == DBInvoiceStatus.rejected:
+        # `rejected → ready_for_review` is a RESUBMIT: its owner opens the new
+        # review WorkflowStep the approval queue works from. A bare transition
+        # put the invoice back in the queue with no open step to act on.
+        from app.services.review import resubmit_invoice
+
+        await resubmit_invoice(db, inv, actor_id=user.id)
+    else:
+        await transition_invoice(
+            db, inv, target, actor_id=user.id, action_name="invoice.bulk_status_change"
+        )
+    await refresh_warnings(db, inv, org_settings=org_settings, ahead=ahead)
+    return None
 
 
 async def _partial_approval(db: AsyncSession, inv: Invoice) -> BulkStatusPartial:
@@ -3899,7 +4189,7 @@ async def _partial_approval(db: AsyncSession, inv: Invoice) -> BulkStatusPartial
     )
 
 
-@router.post("/bulk/export")
+@router.post("/bulk/export", responses=refusal_responses({404: "None of the invoices exist."}))
 async def bulk_export(
     body: BulkExportRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3954,7 +4244,12 @@ async def bulk_export(
         return rows
 
 
-@router.post("/bulk-recode-gl")
+@router.post(
+    "/bulk-recode-gl",
+    responses=refusal_responses(
+        {400: "`vendor_id` is not a valid id, or `from_date` is after `to_date`."}
+    ),
+)
 async def bulk_recode_gl_endpoint(
     body: BulkRecodeGLRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -3973,6 +4268,11 @@ async def bulk_recode_gl_endpoint(
     Eligibility: invoices in immutable statuses (sending_to_erp through
     paid) are skipped — re-coding a posted invoice would create
     reconciliation drift with the ERP.
+
+    A pass that writes saves each invoice by itself, judged again under its
+    lock, and nothing is held during an AI read (decisions §1002). So it
+    answers 200 with true counts even when some invoices were left out, and
+    what it saved stays saved if the request is cut short.
     """
     try:
         vendor_uuids = [uuid.UUID(v) for v in body.vendor_ids]

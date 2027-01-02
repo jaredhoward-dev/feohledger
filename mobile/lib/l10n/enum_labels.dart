@@ -106,6 +106,7 @@ const paymentFailureCodes = <String>[
   'invoice_blocked',
   'vendor_not_active',
   'erp_bill',
+  'pay_in_erp',
   'international',
   'not_configured',
   'payee_details_missing',
@@ -132,6 +133,7 @@ String? paymentFailureLabel(AppLocalizations l, String? code) {
     'invoice_blocked' => l.paymentFailureInvoiceBlocked,
     'vendor_not_active' => l.paymentFailureVendorNotActive,
     'erp_bill' => l.paymentFailureErpBill,
+    'pay_in_erp' => l.paymentFailurePayInErp,
     'international' => l.paymentFailureInternational,
     'not_configured' => l.paymentFailureNotConfigured,
     'payee_details_missing' => l.paymentFailurePayeeDetailsMissing,
@@ -161,5 +163,15 @@ String notificationEventLabel(AppLocalizations l, String eventType) =>
       // The admins' notice of a bounced extension email (backend decisions §887).
       'erasure_extension_undelivered' =>
         l.notificationEventErasureExtensionUndelivered,
+      // Admin notices about the workspace's plan, cash and ERP connection.
+      'cash_shortfall_projected' => l.notificationEventCashShortfallProjected,
+      'ai_invoice_usage' => l.notificationEventAiInvoiceUsage,
+      'erp_connection_expiring' => l.notificationEventErpConnectionExpiring,
+      'erp_call_quota' => l.notificationEventErpCallQuota,
+      // A partner linked the workspace (backend decisions §679), an erasure
+      // deferred by open records (§866), approvals handed to the owner (§868).
+      'partner_linked' => l.notificationEventPartnerLinked,
+      'erasure_deferred' => l.notificationEventErasureDeferred,
+      'approvals_handed_over' => l.notificationEventApprovalsHandedOver,
       _ => l.notificationEventOther,
     };

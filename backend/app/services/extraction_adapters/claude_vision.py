@@ -75,6 +75,7 @@ from app.services.extraction_adapters.statement_extraction import (
     CLAUDE_STATEMENT_EXTRACTION_PROMPT,
     parse_statement_payload,
 )
+from app.services.inference_geo import inference_geo_param
 
 # One row per answer field: (name, what to write, an example confidence). Both
 # prompt shapes below are built from this table, so the field list, its hints
@@ -380,11 +381,14 @@ def _byok_api_key(config: dict) -> str | None:
 
 
 async def _create_once(config: dict, body: dict, *, timeout: float) -> anthropic.types.Message:
-    """One Messages call through the shared client factory."""
+    """One Messages call through the shared client factory, run where the
+    tenant's residency choice says (`services/inference_geo`)."""
     async with claude_client.open_claude_client(
         byok_api_key=_byok_api_key(config), timeout=timeout, max_retries=_SDK_MAX_RETRIES
     ) as client:
-        return await client.messages.create(**body)
+        return await client.messages.create(
+            **body, **inference_geo_param(config.get("inference_geo"), body["model"])
+        )
 
 
 async def _create(config: dict, body: dict, *, label: str) -> anthropic.types.Message:
@@ -435,6 +439,20 @@ SCHEMA_TOO_LARGE_ERROR = (
 _SCHEMA_TOO_LARGE_MARKERS = ("grammar is too large", "simplify your tool schemas")
 
 
+#: The Anthropic workspace behind the key does not allow the location the
+#: tenant chose (its ``allowed_inference_geos``). Named so an admin with their
+#: own key knows which setting to change; the read is never sent again without
+#: the location (decisions §1011).
+INFERENCE_GEO_REFUSED_ERROR = (
+    "Claude refused the processing location the data-residency setting asks for "
+    "(inference_geo); allow it in the Anthropic workspace's data-residency settings"
+)
+
+# The docs promise a 400, not its wording. The field's own name is the one
+# marker relied on; any other wording stays the generic "Claude API error 400".
+_INFERENCE_GEO_MARKER = "inference_geo"
+
+
 def _api_error_text(exc: anthropic.BadRequestError) -> str:
     return f"{exc.message} {exc.body}".casefold()
 
@@ -442,6 +460,10 @@ def _api_error_text(exc: anthropic.BadRequestError) -> str:
 def _refuses_structured_outputs(exc: anthropic.BadRequestError) -> bool:
     text = _api_error_text(exc)
     return any(marker in text for marker in _STRUCTURED_OUTPUT_MARKERS)
+
+
+def _refuses_inference_geo(exc: anthropic.BadRequestError) -> bool:
+    return _INFERENCE_GEO_MARKER in _api_error_text(exc)
 
 
 def _schema_too_large(exc: anthropic.BadRequestError) -> bool:
@@ -455,9 +477,10 @@ def _call_failure(exc: Exception) -> str:
     Only the status, the API's error ``type`` and the request id are kept: the
     error body is the provider's prose, and nothing of the document or the
     key may reach a log line or the persisted extraction result (decisions
-    §638). Two 400s the adapter's own request causes are recognised by that
+    §638). Three 400s the adapter's own request causes are recognised by that
     prose and named by a fixed code instead (``SCHEMA_TOO_LARGE_ERROR``,
-    ``STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR``, §696). Anything that is not an
+    ``STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR``, §696;
+    ``INFERENCE_GEO_REFUSED_ERROR``, §1011). Anything that is not an
     API error (an SDK validation error, say) is named by its class alone.
     """
     if isinstance(exc, claude_client.ClaudeNotConfigured):
@@ -473,6 +496,8 @@ def _call_failure(exc: Exception) -> str:
         return f"{SCHEMA_TOO_LARGE_ERROR}{request_id}"
     if isinstance(exc, anthropic.BadRequestError) and _refuses_structured_outputs(exc):
         return STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR
+    if isinstance(exc, anthropic.BadRequestError) and _refuses_inference_geo(exc):
+        return INFERENCE_GEO_REFUSED_ERROR
     if isinstance(exc, anthropic.APIStatusError):
         kind = exc.type or type(exc).__name__
         request_id = f", request_id={exc.request_id}" if exc.request_id else ""
@@ -506,8 +531,11 @@ def _call_reason(exc: Exception) -> str:
         return INVOICE_REASON_TIMED_OUT
     if isinstance(exc, anthropic.APIConnectionError):
         return INVOICE_REASON_AI_UNAVAILABLE
-    if isinstance(exc, anthropic.BadRequestError) and _refuses_structured_outputs(exc):
-        # The configured model cannot answer to a schema: a settings fix.
+    if isinstance(exc, anthropic.BadRequestError) and (
+        _refuses_structured_outputs(exc) or _refuses_inference_geo(exc)
+    ):
+        # The configured model cannot answer to a schema, or the key's own
+        # workspace does not allow the chosen location: a settings fix.
         return INVOICE_REASON_AI_NOT_CONFIGURED
     if isinstance(exc, anthropic.APIStatusError):
         return reason_for_http_status(exc.status_code)
@@ -599,6 +627,8 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         api_key: the org's own Anthropic key (BYOK only)
         model: Model to use (default: ``FEOH_EXTRACTION_MODEL``)
         effort: optional ``output_config.effort`` (omitted when empty)
+        inference_geo: where the tenant's requests may run, or absent
+            (``extraction.with_inference_geo`` is its only writer)
     """
 
     provider_name = "claude_vision"

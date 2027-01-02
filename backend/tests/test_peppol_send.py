@@ -875,3 +875,38 @@ async def test_send_refuses_a_fils_amount_before_persisting(realdb):
             )
         ).scalar_one()
         assert rows == 0
+
+
+@pytest.mark.asyncio
+async def test_send_refuses_a_sender_scheme_off_the_eas_list(realdb):
+    """The scheme is digits, so it passed until the EAS list was held whole; the
+    receiver's validator rejects it as BR-CL-25. Refused before anything is
+    persisted, naming the field and the rule and not the participant."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    inv_id = await _seed_invoice(mk, org_id)
+    inv, items = await _load(mk, inv_id)
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        with pytest.raises(EInvoiceValidationError) as exc:
+            await send_invoice_over_peppol(
+                s,
+                invoice=inv,
+                line_items=items,
+                buyer=_BUYER,
+                sender_id=ParticipantId("1234", "DE000000000"),
+                receiver_id=_RECEIVER,
+                organization_id=org_id,
+                entity_id=inv.entity_id,
+                actor_id=uuid.uuid4(),
+                peppol_config=None,
+            )
+    assert str(exc.value) == "buyer.endpoint_scheme_id: BR-CL-25"
+    assert "DE000000000" not in str(exc.value.payload)
+
+    async with mk() as s:
+        rows = await s.execute(
+            select(PeppolTransmission).where(PeppolTransmission.invoice_id == inv_id)
+        )
+        assert rows.scalars().all() == []

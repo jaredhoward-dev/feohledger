@@ -17,7 +17,7 @@ from app.services.e_invoice.model import (
     EInvoiceParty,
 )
 from app.services.e_invoice.parse import parse_e_invoice
-from app.services.e_invoice.validate import assert_valid
+from app.services.e_invoice.validate import UnsupportedDocumentTypeError, assert_valid
 
 
 def _valid_doc() -> EInvoiceDocument:
@@ -243,3 +243,52 @@ def test_parse_e_invoice_translates_syntactically_broken_xml_to_malformed():
         parse_e_invoice(pdf_bytes, mime_type="application/pdf", filename="bad.pdf")
     assert exc_info.value.errors[0].code == "malformed"
     assert exc_info.value.errors[0].field == "document"
+
+
+# ---------------------------------------------------------------------------
+# A credit note is never read as a bill (decisions §1010)
+# ---------------------------------------------------------------------------
+
+_CII_FIXTURE = _UBL_FIXTURE.with_name("cii_invoice.xml")
+_TYPE_ELEMENTS = {
+    "ubl_invoice.xml": b"<cbc:InvoiceTypeCode>%s</cbc:InvoiceTypeCode>",
+    "cii_invoice.xml": b"<ram:TypeCode>%s</ram:TypeCode>",
+}
+
+
+def _with_type(path: Path, code: bytes | None) -> bytes:
+    xml, element = path.read_bytes(), _TYPE_ELEMENTS[path.name]
+    assert xml.count(element % b"380") == 1
+    return xml.replace(element % b"380", b"" if code is None else element % code)
+
+
+@pytest.mark.parametrize("path", [_UBL_FIXTURE, _CII_FIXTURE], ids=["ubl", "cii"])
+# Credit-note types, then codes on neither list.
+@pytest.mark.parametrize("code", [b"381", b"261", b"502", b"503", b"532", b"999", b"320"])
+def test_a_credit_or_unknown_type_is_refused(path, code):
+    """Its amounts are positive, so the type code is the only thing that says
+    the supplier owes us. It used to be ignored."""
+    with pytest.raises(UnsupportedDocumentTypeError) as exc:
+        parse_e_invoice(_with_type(path, code), "application/xml", path.name)
+    assert str(exc.value) == "invoice_type_code: unsupported"
+
+
+@pytest.mark.parametrize("path", [_UBL_FIXTURE, _CII_FIXTURE], ids=["ubl", "cii"])
+@pytest.mark.parametrize("code", [b"384", b"389", b"471", b"501"])
+def test_every_invoice_type_is_still_read(path, code):
+    doc = parse_e_invoice(_with_type(path, code), "application/xml", path.name)
+    assert doc.invoice_type_code == code.decode()
+
+
+def test_a_missing_type_is_read_only_where_the_root_says_invoice():
+    # UBL has a separate root for credit notes; CII has one root for both.
+    assert parse_e_invoice(_with_type(_UBL_FIXTURE, None), "application/xml", "a.xml")
+    with pytest.raises(UnsupportedDocumentTypeError):
+        parse_e_invoice(_with_type(_CII_FIXTURE, None), "application/xml", "a.xml")
+
+
+def test_a_ubl_credit_note_root_is_refused():
+    xml = _UBL_FIXTURE.read_bytes().replace(b"schema:xsd:Invoice-2", b"schema:xsd:CreditNote-2")
+    xml = xml.replace(b"<Invoice ", b"<CreditNote ").replace(b"</Invoice>", b"</CreditNote>")
+    with pytest.raises(UnsupportedDocumentTypeError):
+        parse_e_invoice(xml, "application/xml", "credit.xml")

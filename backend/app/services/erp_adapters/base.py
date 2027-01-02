@@ -1098,9 +1098,22 @@ class ErpAdapter:
     bill_amount_places: int | None = 2
     #: True for an adapter whose bills' payment status flows back to us
     #: (``bill_report`` / ``changed_bills``) AND whose payments we write back
-    #: (``post_payment``). Only then may a confirmed push leave the invoice
-    #: payable at ``posted_in_erp`` (``services/erp_status_sync``, §295).
+    #: (``post_payment``), or, where the ERP takes no write-back, whose bills
+    #: FeohLedger refuses to pay (:attr:`accepts_payment_writeback`). Only then
+    #: may a confirmed push rest at ``posted_in_erp``
+    #: (``services/erp_status_sync``, §295).
     supports_status_sync: bool = False
+    #: False for an adapter that reads its bills' status back but whose ERP
+    #: publishes no way to post our payment against the bill (Business Central,
+    #: decisions §1027). FeohLedger then never pays such a bill itself: the
+    #: dispatch check refuses it (``erp_status_sync.ERP_BILL_PAY_IN_ERP``),
+    #: because the ERP would go on showing it open and pay it again. The bill is
+    #: paid in the ERP and that payment is read back.
+    accepts_payment_writeback: bool = True
+    #: False for an adapter whose :meth:`changed_bills` cannot see every change
+    #: (Business Central: a part payment does not touch the invoice record).
+    #: Every pass then also reads each bill still payable here (§1027).
+    change_query_complete: bool = True
     #: True for an adapter whose bill reports set
     #: ``ErpBillReport.match_by_reference`` (no marker of ours on the bill):
     #: its bills match an invoice only within the realm the push recorded, so

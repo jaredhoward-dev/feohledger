@@ -2,12 +2,187 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:feohledger_mobile/utils/money.dart';
 
+/// 12345.6 as the web writes it: `new Intl.NumberFormat(locale, {style:
+/// 'currency', currency}).format(12345.6)` in Node 26 (CLDR 49). Not typed by
+/// hand and not to be edited to match the phone: a row that differs is a
+/// figure that reads differently on the two (decisions §989).
+const _webFigures = {
+  'en': {
+    'USD': '\$12,345.60',
+    'CAD': 'CA\$12,345.60',
+    'AUD': 'A\$12,345.60',
+    'NZD': 'NZ\$12,345.60',
+    'HKD': 'HK\$12,345.60',
+    'SGD': 'SGD\u00a012,345.60',
+    'MXN': 'MX\$12,345.60',
+    'JPY': '¥12,346',
+    'CNY': 'CN¥12,345.60',
+    'GBP': '£12,345.60',
+    'EGP': 'EGP\u00a012,345.60',
+    'SEK': 'SEK\u00a012,345.60',
+    'NOK': 'NOK\u00a012,345.60',
+    'CHF': 'CHF\u00a012,345.60',
+    'ZAR': 'ZAR\u00a012,345.60',
+    'BRL': 'R\$12,345.60',
+    'INR': '₹12,345.60',
+    'EUR': '€12,345.60',
+    'KWD': 'KWD\u00a012,345.600',
+    'PKR': 'PKR\u00a012,345.60',
+    'RSD': 'RSD\u00a012,345.60',
+  },
+  'de': {
+    'USD': '12.345,60\u00a0\$',
+    'CAD': '12.345,60\u00a0CA\$',
+    'AUD': '12.345,60\u00a0AU\$',
+    'NZD': '12.345,60\u00a0NZ\$',
+    'HKD': '12.345,60\u00a0HK\$',
+    'SGD': '12.345,60\u00a0SGD',
+    'MXN': '12.345,60\u00a0MX\$',
+    'JPY': '12.346\u00a0¥',
+    'CNY': '12.345,60\u00a0CN¥',
+    'GBP': '12.345,60\u00a0£',
+    'EGP': '12.345,60\u00a0EGP',
+    'SEK': '12.345,60\u00a0SEK',
+    'NOK': '12.345,60\u00a0NOK',
+    'CHF': '12.345,60\u00a0CHF',
+    'ZAR': '12.345,60\u00a0ZAR',
+    'BRL': '12.345,60\u00a0R\$',
+    'INR': '12.345,60\u00a0₹',
+    'EUR': '12.345,60\u00a0€',
+    'KWD': '12.345,600\u00a0KWD',
+    'PKR': '12.345,60\u00a0PKR',
+    'RSD': '12.345,60\u00a0RSD',
+  },
+  'es': {
+    'USD': '12.345,60\u00a0US\$',
+    'CAD': '12.345,60\u00a0CAD',
+    'AUD': '12.345,60\u00a0AUD',
+    'NZD': '12.345,60\u00a0NZD',
+    'HKD': '12.345,60\u00a0HKD',
+    'SGD': '12.345,60\u00a0SGD',
+    'MXN': '12.345,60\u00a0MXN',
+    'JPY': '12.346\u00a0JPY',
+    'CNY': '12.345,60\u00a0CNY',
+    'GBP': '12.345,60\u00a0GBP',
+    'EGP': '12.345,60\u00a0EGP',
+    'SEK': '12.345,60\u00a0SEK',
+    'NOK': '12.345,60\u00a0NOK',
+    'CHF': '12.345,60\u00a0CHF',
+    'ZAR': '12.345,60\u00a0ZAR',
+    'BRL': '12.345,60\u00a0BRL',
+    'INR': '12.345,60\u00a0INR',
+    'EUR': '12.345,60\u00a0€',
+    'KWD': '12.345,600\u00a0KWD',
+    'PKR': '12.345,60\u00a0PKR',
+    'RSD': '12.345,60\u00a0RSD',
+  },
+  'fr': {
+    'USD': '12\u202f345,60\u00a0\$US',
+    'CAD': '12\u202f345,60\u00a0\$CA',
+    'AUD': '12\u202f345,60\u00a0\$AU',
+    'NZD': '12\u202f345,60\u00a0\$NZ',
+    'HKD': '12\u202f345,60\u00a0HKD',
+    'SGD': '12\u202f345,60\u00a0\$SG',
+    'MXN': '12\u202f345,60\u00a0\$MX',
+    'JPY': '12\u202f346\u00a0JPY',
+    'CNY': '12\u202f345,60\u00a0CNY',
+    'GBP': '12\u202f345,60\u00a0£GB',
+    'EGP': '12\u202f345,60\u00a0EGP',
+    'SEK': '12\u202f345,60\u00a0SEK',
+    'NOK': '12\u202f345,60\u00a0NOK',
+    'CHF': '12\u202f345,60\u00a0CHF',
+    'ZAR': '12\u202f345,60\u00a0ZAR',
+    'BRL': '12\u202f345,60\u00a0R\$',
+    'INR': '12\u202f345,60\u00a0₹',
+    'EUR': '12\u202f345,60\u00a0€',
+    'KWD': '12\u202f345,600\u00a0KWD',
+    'PKR': '12\u202f345,60\u00a0PKR',
+    'RSD': '12\u202f345,60\u00a0RSD',
+  },
+  'ja': {
+    'USD': '\$12,345.60',
+    'CAD': 'CA\$12,345.60',
+    'AUD': 'A\$12,345.60',
+    'NZD': 'NZ\$12,345.60',
+    'HKD': 'HK\$12,345.60',
+    'SGD': 'SGD\u00a012,345.60',
+    'MXN': 'MX\$12,345.60',
+    'JPY': '￥12,346',
+    'CNY': '元\u00a012,345.60',
+    'GBP': '£12,345.60',
+    'EGP': 'EGP\u00a012,345.60',
+    'SEK': 'SEK\u00a012,345.60',
+    'NOK': 'NOK\u00a012,345.60',
+    'CHF': 'CHF\u00a012,345.60',
+    'ZAR': 'ZAR\u00a012,345.60',
+    'BRL': 'R\$12,345.60',
+    'INR': '₹12,345.60',
+    'EUR': '€12,345.60',
+    'KWD': 'KWD\u00a012,345.600',
+    'PKR': 'PKR\u00a012,345.60',
+    'RSD': 'RSD\u00a012,345.60',
+  },
+  'pt_BR': {
+    'USD': 'US\$\u00a012.345,60',
+    'CAD': 'CA\$\u00a012.345,60',
+    'AUD': 'AU\$\u00a012.345,60',
+    'NZD': 'NZ\$\u00a012.345,60',
+    'HKD': 'HK\$\u00a012.345,60',
+    'SGD': 'SGD\u00a012.345,60',
+    'MXN': 'MX\$\u00a012.345,60',
+    'JPY': 'JP¥\u00a012.346',
+    'CNY': 'CN¥\u00a012.345,60',
+    'GBP': '£\u00a012.345,60',
+    'EGP': 'EGP\u00a012.345,60',
+    'SEK': 'SEK\u00a012.345,60',
+    'NOK': 'NOK\u00a012.345,60',
+    'CHF': 'CHF\u00a012.345,60',
+    'ZAR': 'ZAR\u00a012.345,60',
+    'BRL': 'R\$\u00a012.345,60',
+    'INR': '₹\u00a012.345,60',
+    'EUR': '€\u00a012.345,60',
+    'KWD': 'KWD\u00a012.345,600',
+    'PKR': 'PKR\u00a012.345,60',
+    'RSD': 'RSD\u00a012.345,60',
+  },
+};
+
+/// Every currency the web's `Intl` lists, by the decimal places it writes: in
+/// Node 26 (CLDR 49), `Intl.supportedValuesOf('currency')` and each one's
+/// `resolvedOptions().maximumFractionDigits`. Printed, not typed.
+const _webDecimalPlaces = {
+  0: '''
+  AFN ALL BIF CLP COP DJF GNF HUF IDR IQD IRR ISK JPY KMF
+  KPW KRW LAK LBP MGA MMK PYG RWF SLL SOS SYP UGX VND VUV
+  XAF XOF XPF YER''',
+  2: '''
+  AED AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BMD BND
+  BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CNY CRC CUC CUP
+  CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS
+  GIP GMD GTQ GYD HKD HNL HRK HTG ILS INR JMD KES KGS KHR
+  KYD KZT LKR LRD LSL MAD MDL MKD MNT MOP MRU MUR MVR MWK
+  MXN MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR
+  PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SRD
+  SSP STN SVC SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD
+  UYU UZS VES WST XCD XCG XDR XSU ZAR ZMW ZWG ZWL''',
+  3: '''
+  BHD JOD KWD LYD OMR TND''',
+};
+
 /// The formatter every money figure in the app goes through.
 ///
 /// The behaviour under test is as much about what it REFUSES to do — invent a
 /// symbol, round a figure it cannot represent — as about what it prints. Nine
 /// call sites each used to hold their own `NumberFormat.currency(symbol: '\$')`.
 void main() {
+  // Currencies `intl`'s own table writes with a `$`, `£`, `¥` or `kr` in
+  // common with another.
+  const sharedSymbolCodes = [
+    'USD', 'CAD', 'AUD', 'NZD', 'HKD', 'SGD', 'TWD', 'MXN', 'ARS', 'CLP', //
+    'COP', 'UYU', 'JMD', 'TTD', 'XCD', 'GBP', 'GIP', 'EGP', 'JPY', 'CNY', //
+    'SEK', 'NOK', 'DKK', 'ISK', 'KWD', 'BHD', 'JOD',
+  ];
+
   group('normalizeCurrencyCode', () {
     test('accepts and upper-cases a 3-letter code', () {
       expect(normalizeCurrencyCode('usd'), 'USD');
@@ -61,6 +236,66 @@ void main() {
 
     test('an unlisted code degrades to naming itself, never to a symbol', () {
       expect(formatMoney(10, currency: 'XTS', locale: 'en'), contains('XTS'));
+    });
+  });
+
+  group('the symbol says which currency, as on the web', () {
+    for (final MapEntry(key: locale, value: figures) in _webFigures.entries) {
+      test('in $locale', () {
+        for (final MapEntry(key: code, value: figure) in figures.entries) {
+          expect(
+            formatMoney(12345.6, currency: code, locale: locale),
+            figure,
+            reason: '$code in $locale',
+          );
+          expect(
+            formatMoneyString('12345.60', currency: code, locale: locale),
+            figure,
+            reason: '$code in $locale, from a string',
+          );
+        }
+      });
+
+      test('no two currencies share a symbol in $locale', () {
+        final seen = <String, String>{};
+        for (final code in sharedSymbolCodes) {
+          final figure = formatMoney(1, currency: code, locale: locale);
+          final symbol = figure.replaceAll(RegExp(r'[\d.,\s]'), '');
+          expect(seen[symbol], isNull, reason: '$code and ${seen[symbol]}');
+          seen[symbol] = code;
+        }
+      });
+    }
+
+    test('a negative figure keeps the sign outside the symbol', () {
+      expect(formatMoney(-5, currency: 'CAD', locale: 'en'), r'-CA$5.00');
+      expect(formatMoney(-5, currency: 'SEK', locale: 'en'), '-SEK\u00a05.00');
+    });
+
+    test('with no locale set, the English symbols', () {
+      expect(formatMoney(5, currency: 'CAD'), r'CA$5.00');
+    });
+
+    test('every currency keeps the decimal places the web gives it', () {
+      // `intl`'s table and CLDR's differ, and move apart on an upgrade: PKR
+      // had two places in one patch release and none in the next (§1000).
+      var compared = 0;
+      for (final MapEntry(key: places, value: codes)
+          in _webDecimalPlaces.entries) {
+        for (final code in codes.trim().split(RegExp(r'\s+'))) {
+          final figure = formatMoney(1, currency: code, locale: 'en');
+          final decimals = RegExp(r'1(?:\.(0+))?$').firstMatch(figure)!.group(1);
+          expect(decimals?.length ?? 0, places, reason: code);
+          compared++;
+        }
+      }
+      expect(compared, 162);
+    });
+
+    test('the symbol leaves the decimal places alone', () {
+      expect(formatMoney(5, currency: 'KRW', locale: 'en'), '₩5');
+      expect(formatMoney(5, currency: 'KWD', locale: 'en'), 'KWD\u00a05.000');
+      expect(formatMoney(5, currency: 'KWD', locale: 'es'), '5,000\u00a0KWD');
     });
   });
 
@@ -153,6 +388,31 @@ void main() {
         formatMoneyCompact(1200000, currency: 'EUR', locale: 'en'),
         '€1.2M',
       );
+    });
+
+    test('names the currency as the full figure does', () {
+      expect(formatMoneyCompact(1200000, currency: 'CAD', locale: 'en'),
+          r'CA$1.2M');
+      expect(formatMoneyCompact(1200000, currency: 'SEK', locale: 'en'),
+          'SEK\u00a01.2M');
+      expect(formatMoneyCompact(1200000, currency: 'CAD', locale: 'de'),
+          '1,2\u00a0Mio.\u00a0CA\$');
+      expect(formatMoneyCompact(1200000, currency: 'CAD', locale: 'fr'),
+          '1,2\u00a0M\u00a0\$CA');
+      expect(formatMoneyCompact(1200000, currency: 'JPY', locale: 'pt_BR'),
+          'JP¥\u00a01,2\u00a0mi');
+      expect(formatMoneyCompact(1200000, currency: 'JPY', locale: 'ja'),
+          '￥120万');
+    });
+
+    test('a figure too small to abbreviate keeps its decimal places', () {
+      expect(formatMoneyCompact(5.5, currency: 'USD', locale: 'en'), r'$5.50');
+      for (final code in ['PKR', 'RSD']) {
+        expect(
+          formatMoneyCompact(5.5, currency: code, locale: 'en'),
+          '$code\u00a05.50',
+        );
+      }
     });
 
     test('abbreviates with no symbol when the currency is unproven', () {

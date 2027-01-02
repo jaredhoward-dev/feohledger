@@ -259,6 +259,7 @@ the web import modal (`ImportCsvModal.svelte`, shared by `/vendors` and
 | `csv_status_records_history` | invoices | `status` | `done` / `paid` (or a blank status) from a caller without admin / AP manager. |
 | `gl_codes_outside_chart` | invoices | its own body | § Choosing the right status. |
 | `csv_invoice_number_matches_*` | invoices | see below | § Near-duplicate invoice numbers. |
+| `invoice_checks_unsettled` | invoices | — | The row's checks got no exchange rate or anomaly answer in time (§ Outside answers are asked for with nothing open). Import the file again. |
 
 ## Every row carries its workflow
 
@@ -284,7 +285,13 @@ instances go to the database in one flush. Vendor resolution, the duplicate and
 warning checks and the import's own audit rows all run before either lock is
 taken. Each row gets the arm it would have got alone
 (`workflow_experiments.assign_variant`), and one `invoice.experiment_assigned`
-audit row. A workflow that imported rows carry can't be deleted, as with any
+audit row. Those rows, and the file's own `vendor.imported_csv` and
+`invoice.imported_csv` rows before the locks, are each handed over in one call
+(`audit_dispatch.dispatch_audit_batch`, decisions §966): with
+`FEOH_AUDIT_MODE=lambda` that is one lookup of the tenant's database and one
+queue request per ten rows, where it was one of each per row, and the
+experiment's map is written before its rows are sent
+(`audit-log-shipping.md` § How a row reaches the table). A workflow that imported rows carry can't be deleted, as with any
 invoice.
 
 ## Live rows are checked for warnings on import
@@ -314,6 +321,41 @@ reaches the warning check is what neither can see — an existing invoice with n
 linked vendor (emailed in or extracted, never matched), or the same supplier
 under a second vendor record.
 
+## Outside answers are asked for with nothing open
+
+A live row's checks can need two answers from an outside service: an exchange
+rate (a currency other than the reporting one) and the opt-in anomaly rule's
+verdict (`invoice-warnings.md` § Outside calls and row locks). The file is
+written in one transaction, so neither is asked from inside it (decisions §995):
+
+1. The file is read and its rows written, unsaved. Each `new` / `rejected` row
+   is compared with the answers in hand. History asks nothing.
+2. If any row lacks an answer, the attempt is rolled back, and every missing
+   answer is asked for with no transaction open
+   (`bulk_outside_answers.BatchAnswers`: each currency pair once per file, five
+   calls at a time, 60 seconds and three rounds for the request).
+3. The whole file is judged again against the database as it is then: vendors,
+   GL codes, duplicates and vendor history. An invoice that landed meanwhile
+   counts. Each file row keeps its ids from one attempt to the next, so the
+   answers still apply.
+
+A file with nothing to ask takes one attempt. Audit rows are sent only by the
+attempt that is saved.
+
+**A row still without an answer is left out**, with the row error
+`invoice_checks_unsettled`, and the rest of the file imports. A vendor stub only
+left-out rows named is not created. Import the same file again to get those rows
+in: the ones already imported are skipped as repeats and ask nothing. A later
+row of the file with the left-out row's number is still refused or skipped as
+its repeat, so it cannot land in its place.
+
+With the anomaly rule on, a file with many live rows from known vendors can need
+several imports, because each such row is its own model call. "Known" includes a
+vendor whose `done` / `paid` rows are in the same file.
+
+`import_invoices_csv` may therefore roll its session back. Call it with nothing
+else pending there.
+
 ## Near-duplicate invoice numbers are row errors, not skips
 
 The duplicate gate treats `INV-001`, `INV-1`, `inv 001` and `INV_001` as one
@@ -342,7 +384,7 @@ So, per row, for the vendor the row resolves to:
    (decisions §40). A NULL entity on either side is unstamped, not "another
    entity".
 3. **Same number once normalized as an earlier row of the same file** (which
-   was imported) → not imported; a row error naming that row:
+   was imported, or left out for want of an answer) → not imported; a row error naming that row:
    `{row, message, code: "csv_invoice_number_matches_row", params:
    {invoice_number, other_row, other_invoice_number}}`.
 
@@ -460,6 +502,17 @@ Two properties worth knowing:
   importer flushes the batch *before* writing its audit rows.
 - **Skipped and errored rows write nothing.** Nothing was created, so there is
   nothing to attribute — a duplicate that dedups out leaves no evidence behind.
+- **A file's rows are handed over together.** Each importer makes one
+  `audit_dispatch.dispatch_audit_batch` call after its flush: the vendor
+  importer for its `vendor.imported_csv` rows, the invoice importer for the
+  `vendor.imported_csv` rows of the stubs it minted followed by its
+  `invoice.imported_csv` rows (decisions §966, §967). With
+  `FEOH_AUDIT_MODE=local` those are the same rows, in the same order, in the
+  import's own transaction. With `lambda` the file costs one lookup of the
+  tenant's database and one queue request per ten rows, sent before the
+  import commits. A stub whose invoice row is then refused stays created, so
+  its row is still sent; a file that fails outright before the call has sent
+  nothing (`audit-log-shipping.md` § How a row reaches the table).
 
 `details` is PII-free by construction: `name` / `code` for a vendor (the same
 two fields `vendor.created` records) and `invoice_number` / `status` for an

@@ -13,6 +13,10 @@ introspects (signature checks / source-greps) but never executes:
     chokepoint for the lambda + auth-audit writes)
   * _send_to_sqs message-body shape, FIFO MessageGroupId, and the
     aws_endpoint_url → s3_endpoint_url fallback
+  * dispatch_audit_batch (decisions §966): one tenant lookup and groups of
+    at most ten per SendMessageBatch, each message equal to the single send's,
+    a refused or unconfirmed entry raising instead of being dropped, and local
+    mode writing the same rows as before
   * the closure's audit-queue drain (decisions §609): FIFO detection from the
     URL, the dead-letter backlog read off the queue's RedrivePolicy, and every
     way `await_audit_queue_drained` refuses to call the queue drained
@@ -261,6 +265,234 @@ def test_send_to_sqs_falls_back_to_s3_endpoint(monkeypatch):
 # ---------------------------------------------------------------------------
 # The workspace closure's audit-queue drain (decisions §609)
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# dispatch_audit_batch — many rows of one workspace (decisions §966)
+# ---------------------------------------------------------------------------
+
+
+class _BatchSqs:
+    """A boto3 SQS stand-in that accepts every entry unless told otherwise.
+
+    ``refuse`` maps a call number (0-based) to the entry ids that call puts in
+    ``Failed``; ``forget`` maps it to ids the reply names in neither list."""
+
+    def __init__(self, *, refuse=None, forget=None) -> None:
+        self.batches: list[dict] = []
+        self.singles: list[dict] = []
+        self._refuse = refuse or {}
+        self._forget = forget or {}
+
+    def send_message(self, **kwargs):
+        self.singles.append(kwargs)
+        return {}
+
+    def send_message_batch(self, **kwargs):
+        call = len(self.batches)
+        self.batches.append(kwargs)
+        refused = set(self._refuse.get(call, ()))
+        forgotten = set(self._forget.get(call, ()))
+        ids = [entry["Id"] for entry in kwargs["Entries"]]
+        return {
+            "Successful": [{"Id": i} for i in ids if i not in refused | forgotten],
+            "Failed": [
+                {"Id": i, "Code": "InternalError", "SenderFault": False, "Message": "x"}
+                for i in ids
+                if i in refused
+            ],
+        }
+
+
+def _events(count: int) -> list[audit_dispatch.AuditEvent]:
+    return [
+        audit_dispatch.AuditEvent(
+            correlation_id=uuid.uuid4(),
+            # Both shapes the single send serializes: an actor, and none.
+            actor_id=uuid.uuid4() if n % 2 else None,
+            action="invoice.imported_csv",
+            entity_type="invoice",
+            entity_id=uuid.uuid4(),
+            details={"invoice_number": f"ROW-{n}", "note": "naïve ü"} if n % 3 else None,
+        )
+        for n in range(count)
+    ]
+
+
+@contextmanager
+def _lambda_batch(monkeypatch, client, *, db_name="feoh_acme"):
+    monkeypatch.setattr(audit_dispatch.settings, "audit_mode", "lambda")
+    resolve = AsyncMock(return_value=db_name)
+    with (
+        _sqs_settings(monkeypatch, aws_endpoint_url="http://aws:4566"),
+        patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
+        patch.object(audit_dispatch.boto3, "client", MagicMock(return_value=client)),
+    ):
+        yield resolve
+
+
+async def test_batch_sends_groups_of_ten_after_one_tenant_lookup(monkeypatch):
+    org = uuid.uuid4()
+    events = _events(23)
+    client = _BatchSqs()
+    with _lambda_batch(monkeypatch, client) as resolve:
+        await audit_dispatch.dispatch_audit_batch(MagicMock(), organization_id=org, events=events)
+
+    resolve.assert_awaited_once_with(org)
+    assert [len(b["Entries"]) for b in client.batches] == [10, 10, 3]
+    assert all(b["QueueUrl"] == "http://q/audit.fifo" for b in client.batches)
+    assert client.singles == []
+    # Ids only pair a reply with its request: unique within each call.
+    for batch in client.batches:
+        ids = [entry["Id"] for entry in batch["Entries"]]
+        assert len(set(ids)) == len(ids)
+    # The file's order is the queue's order: FIFO keeps a batch's entries in
+    # the order listed, and the groups are sent one after another.
+    sent = [json.loads(e["MessageBody"]) for b in client.batches for e in b["Entries"]]
+    assert [m["correlation_id"] for m in sent] == [str(e.correlation_id) for e in events]
+
+
+async def test_a_batch_entry_is_the_single_sends_message_byte_for_byte(monkeypatch):
+    """Everything SQS stores for a row (body, message group, and any attribute
+    or dedup field either path ever gains) is the same by either door. `Id`
+    is the batch's own bookkeeping and `QueueUrl` is the request's."""
+    org = uuid.uuid4()
+    events = _events(13)
+    client = _BatchSqs()
+    with _lambda_batch(monkeypatch, client):
+        await audit_dispatch.dispatch_audit_batch(MagicMock(), organization_id=org, events=events)
+        for event in events:
+            await audit_dispatch.dispatch_audit(
+                MagicMock(),
+                correlation_id=event.correlation_id,
+                organization_id=org,
+                actor_id=event.actor_id,
+                action=event.action,
+                entity_type=event.entity_type,
+                entity_id=event.entity_id,
+                details=event.details,
+            )
+
+    batched = [
+        {k: v for k, v in entry.items() if k != "Id"}
+        for batch in client.batches
+        for entry in batch["Entries"]
+    ]
+    single = [{k: v for k, v in sent.items() if k != "QueueUrl"} for sent in client.singles]
+    assert len(single) == 13
+    assert batched == single
+    assert {tuple(sorted(entry)) for entry in batched} == {("MessageBody", "MessageGroupId")}
+    assert {sent["QueueUrl"] for sent in client.singles} == {b["QueueUrl"] for b in client.batches}
+
+
+async def test_a_refused_batch_entry_raises_and_stops_the_later_groups(monkeypatch):
+    """SendMessageBatch answers 200 with the refused entries in `Failed`. The
+    single send raises when its row is not accepted; so does this, before
+    another group goes out."""
+    events = _events(25)
+    client = _BatchSqs(refuse={1: {"4"}})
+    with _lambda_batch(monkeypatch, client):
+        with pytest.raises(audit_dispatch.AuditBatchSendError) as raised:
+            await audit_dispatch.dispatch_audit_batch(
+                MagicMock(), organization_id=uuid.uuid4(), events=events
+            )
+
+    assert len(client.batches) == 2, "a group was sent after one was refused"
+    text = str(raised.value)
+    assert "1 of 10" in text and "after 10 sent" in text and "5 not attempted" in text
+    assert "InternalError" in text
+    # Counts and SQS's codes only: never a row's content.
+    assert "ROW-" not in text and "invoice.imported_csv" not in text
+
+
+async def test_an_entry_the_reply_does_not_confirm_raises(monkeypatch):
+    client = _BatchSqs(forget={0: {"2"}})
+    with _lambda_batch(monkeypatch, client):
+        with pytest.raises(audit_dispatch.AuditBatchSendError):
+            await audit_dispatch.dispatch_audit_batch(
+                MagicMock(), organization_id=uuid.uuid4(), events=_events(3)
+            )
+
+
+async def test_a_failed_batch_request_raises_what_boto3_raised(monkeypatch):
+    client = _BatchSqs()
+    client.send_message_batch = MagicMock(side_effect=ConnectionError("queue unreachable"))
+    with _lambda_batch(monkeypatch, client):
+        with pytest.raises(ConnectionError):
+            await audit_dispatch.dispatch_audit_batch(
+                MagicMock(), organization_id=uuid.uuid4(), events=_events(2)
+            )
+
+
+async def test_an_unknown_organization_sends_nothing(monkeypatch):
+    client = _BatchSqs()
+    with _lambda_batch(monkeypatch, client) as resolve:
+        resolve.side_effect = ValueError("Organization not found")
+        with pytest.raises(ValueError):
+            await audit_dispatch.dispatch_audit_batch(
+                MagicMock(), organization_id=uuid.uuid4(), events=_events(2)
+            )
+    assert client.batches == []
+
+
+async def test_an_empty_batch_looks_nothing_up_and_sends_nothing(monkeypatch):
+    client = _BatchSqs()
+    with _lambda_batch(monkeypatch, client) as resolve:
+        await audit_dispatch.dispatch_audit_batch(
+            MagicMock(), organization_id=uuid.uuid4(), events=[]
+        )
+    resolve.assert_not_awaited()
+    assert client.batches == []
+
+
+def test_batch_groups_respect_the_request_byte_limit(monkeypatch):
+    """Ten small rows fit one request; bodies that together pass the limit are
+    cut earlier, in order, and an oversized one travels alone."""
+    monkeypatch.setattr(audit_dispatch, "SQS_BATCH_MAX_BYTES", 100)
+    bodies = ["a" * 40, "b" * 40, "c" * 40, "d" * 150, "é" * 30, "f" * 41]
+    groups = list(
+        audit_dispatch._batch_groups([{"MessageBody": b, "MessageGroupId": "g"} for b in bodies])
+    )
+    assert [[m["MessageBody"][0] for m in g] for g in groups] == [
+        ["a", "b"],
+        ["c"],
+        ["d"],
+        # 30 two-byte characters are 60 bytes: the next 41 do not fit beside them.
+        ["é"],
+        ["f"],
+    ]
+
+
+async def test_batch_in_local_mode_writes_each_row_as_the_single_call_does(monkeypatch):
+    monkeypatch.setattr(audit_dispatch.settings, "audit_mode", "local")
+    org = uuid.uuid4()
+    events = _events(12)
+    db = MagicMock()
+    batch_log, single_log = AsyncMock(), AsyncMock()
+    resolve = AsyncMock()
+    with (
+        patch.object(audit_dispatch, "_resolve_tenant_db_name", resolve),
+        patch.object(audit_dispatch, "_send_batch_to_sqs") as send,
+    ):
+        with patch("app.services.audit.log_action", batch_log):
+            await audit_dispatch.dispatch_audit_batch(db, organization_id=org, events=events)
+        with patch("app.services.audit.log_action", single_log):
+            for event in events:
+                await audit_dispatch.dispatch_audit(
+                    db,
+                    correlation_id=event.correlation_id,
+                    organization_id=org,
+                    actor_id=event.actor_id,
+                    action=event.action,
+                    entity_type=event.entity_type,
+                    entity_id=event.entity_id,
+                    details=event.details,
+                )
+
+    assert batch_log.await_args_list == single_log.await_args_list
+    assert batch_log.await_count == 12
+    send.assert_not_called()
+    resolve.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

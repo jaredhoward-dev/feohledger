@@ -1,13 +1,28 @@
-from pydantic import BaseModel, Field, StrictBool
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, Field, StrictBool, StringConstraints
 
 from app.models.gl_account import GL_CODE_MAX_LENGTH
 
+#: Trimmed before it is judged or stored: an invoice's code resolves to an
+#: account by exact text, so ``"6000 "`` beside ``"6000"`` is two accounts the
+#: chart shows alike (decisions §1026).
+GLCode = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=GL_CODE_MAX_LENGTH)
+]
+#: Trimmed the same way; blank means no parent.
+ParentCode = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=GL_CODE_MAX_LENGTH),
+    AfterValidator(lambda value: value or None),
+]
+
 
 class GLAccountCreate(BaseModel):
-    code: str = Field(..., max_length=GL_CODE_MAX_LENGTH)
-    name: str = Field(..., max_length=255)
-    account_type: str | None = None
-    parent_code: str | None = Field(default=None, max_length=GL_CODE_MAX_LENGTH)
+    code: GLCode
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    account_type: str | None = Field(default=None, max_length=50)
+    parent_code: ParentCode | None = None
 
 
 class GLAccountUpdate(BaseModel):
@@ -38,7 +53,7 @@ class GLAccountUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     account_type: str | None = Field(default=None, max_length=50)
-    parent_code: str | None = Field(default=None, max_length=GL_CODE_MAX_LENGTH)
+    parent_code: ParentCode | None = None
     #: Retirement. There is no DELETE on this router — see the route docstring.
     is_active: StrictBool | None = None
 

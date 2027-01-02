@@ -192,7 +192,7 @@ def test_vendor_matching_is_the_only_thing_the_skip_guards():
     from app.services.extraction import run_extraction
 
     src = inspect.getsource(run_extraction)
-    guard = src.index("if skip_vendor_match:\n            # Re-extraction")
+    guard = src.index("# Re-extraction of an already-bound invoice")
     call = src.index("await match_and_link_vendor(")
     assert guard < call, "match_and_link_vendor must be inside the else branch of the guard"
     assert 'vendor_action = "preserved"' in src

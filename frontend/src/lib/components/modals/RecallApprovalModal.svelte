@@ -12,14 +12,18 @@
 	 * by the invoice modal only when the server's `recall_approval` verdict is
 	 * `null`; the server re-checks everything under the row lock, so a refusal
 	 * that landed in between (a run staged meanwhile) is stated here, in the
-	 * reader's language, and nothing moves.
+	 * reader's language, and nothing moves. `needsNewSteps` is the server's
+	 * `recall_needs_new_steps`: an admin must replace the invoice's steps before
+	 * anyone can approve it again (decisions §1006).
 	 */
 	let {
 		invoiceId,
+		needsNewSteps = false,
 		onclose,
 		onrecalled
 	}: {
 		invoiceId: string;
+		needsNewSteps?: boolean;
 		onclose: () => void;
 		onrecalled: (invoice: Invoice) => void;
 	} = $props();
@@ -60,6 +64,13 @@
 		}}
 	>
 		<p class="intro">{m('invoices.modal.recall.body')}</p>
+		{#if needsNewSteps}
+			<p class="intro" data-testid="recall-needs-new-steps">
+				{m('invoices.modal.recall.needsNewSteps', {
+					action: m('invoices.modal.replaceSteps.open')
+				})}
+			</p>
+		{/if}
 		<label>
 			<span>{m('invoices.modal.recall.reasonLabel')}</span>
 			<textarea

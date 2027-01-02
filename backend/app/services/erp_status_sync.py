@@ -1926,6 +1926,12 @@ ERP_BILL_VOID_PENDING = "erp_bill_void_pending"
 #: (a sandbox → production switch). Held like the others, but a retry cannot
 #: clear it, so a non-blocking ``erp_reconciliation`` gives it an owner.
 ERP_BILL_UNLINKED = "erp_bill_unlinked"
+#: The ERP reports its bills back but takes no payment of ours
+#: (``ErpAdapter.accepts_payment_writeback`` False: Business Central, decisions
+#: §1027). Paid here, the bill would stay open there and be paid again, so it is
+#: refused without a read. Nothing is wrong with the invoice, so no exception is
+#: opened: it is paid in the ERP and the sweep records that payment.
+ERP_BILL_PAY_IN_ERP = "erp_bill_pay_in_erp"
 
 #: After a read fails for an org, its further dispatch checks hold without
 #: reading for this long: a degraded QuickBooks would otherwise cost every
@@ -2166,6 +2172,8 @@ async def _bill_to_read(
             },
         )
         return f"{ERP_BILL_UNLINKED}:{unlinked}"
+    if getattr(_adapter_or_none(erp_config), "accepts_payment_writeback", True) is False:
+        return ERP_BILL_PAY_IN_ERP
     adapter = _adapter_or_none(await credentialed() or {})
     if adapter is None:
         return ERP_BILL_UNVERIFIED
@@ -2666,7 +2674,12 @@ async def sync_org(org: Organization, *, now: datetime, result: StatusSyncResult
     )
     # No mark (a first pass, or a new connection after a reconnect), or one
     # older than CDC can reach: CDC alone cannot prove nothing was missed.
-    full = mark is None or mark < now - _CDC_REACH
+    # Nor can an ERP whose change query misses some changes (§1027).
+    full = (
+        mark is None
+        or mark < now - _CDC_REACH
+        or getattr(adapter, "change_query_complete", True) is False
+    )
     if mark is not None:
         since = min(since, mark)
     since = max(since, now - _CDC_REACH)
@@ -2772,7 +2785,8 @@ async def record_direct_mark(org_id: uuid.UUID, realm: str | None, now: datetime
 
 async def run_status_sync_once(*, now: datetime | None = None) -> StatusSyncResult:
     """One pass over every tenant connected to an ERP whose bills sync back
-    (QuickBooks Online, Xero, NetSuite — ``status_sync_adapter_keys``; an
+    (QuickBooks Online, Xero, NetSuite, Business Central —
+    ``status_sync_adapter_keys``; an
     OAuth ERP found by its connection block, one reached with stored
     credentials by its ``settings.erp.type``, §536): ask its company
     for the bills and bill payments changed since its last complete pass (at

@@ -539,6 +539,8 @@ export function voidCardOutcomeLabelKey(outcome: string): MessageKey | null {
 			return 'payments.void.card.outcome.cardsOff';
 		case 'card_provider_not_configured':
 			return 'payments.void.card.outcome.providerUnknown';
+		case 'card_issuer_changed':
+			return 'payments.void.card.outcome.issuerChanged';
 		default:
 			return null;
 	}
@@ -584,6 +586,7 @@ export const PAYMENT_FAILURE_CODES = [
 	'invoice_blocked',
 	'vendor_not_active',
 	'erp_bill',
+	'pay_in_erp',
 	'international',
 	'not_configured',
 	'payee_details_missing',
@@ -606,6 +609,7 @@ export const PAYMENT_FAILURE_LABEL_KEYS: Record<PaymentFailureCode, MessageKey> 
 	invoice_blocked: 'payments.failure.invoice_blocked',
 	vendor_not_active: 'payments.failure.vendor_not_active',
 	erp_bill: 'payments.failure.erp_bill',
+	pay_in_erp: 'payments.failure.pay_in_erp',
 	international: 'payments.failure.international',
 	not_configured: 'payments.failure.not_configured',
 	payee_details_missing: 'payments.failure.payee_details_missing',

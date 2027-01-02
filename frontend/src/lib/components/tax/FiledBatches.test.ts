@@ -72,6 +72,22 @@ describe('FiledBatches', () => {
 		expect(said.match(/Replaces the batch/g)).toHaveLength(1);
 	});
 
+	it('says what an older batch cannot be compared by, and nothing for the rest', () => {
+		expect(text([filing({ amounts_kept: 'form_totals' })])).toContain(
+			'checked against each form’s total only'
+		);
+		expect(text([filing({ amounts_kept: 'incomplete' })])).toContain('can’t be shown');
+		for (const amounts_kept of ['boxes', null, undefined]) {
+			expect(text([filing({ amounts_kept })])).not.toContain('Sent before');
+		}
+	});
+
+	it('says a rejection named no form, only where forms are left open', () => {
+		const said = text([filing({ status: 'partial', unresolved_count: 2 })]);
+		expect(said).toContain('rejected a form without saying which. 2 forms may not');
+		expect(text([filing({ status: 'partial', unresolved_count: 0 })])).not.toContain('which');
+	});
+
 	it('shows a status this build does not know as it came', () => {
 		expect(text([filing({ status: 'transmitted' })])).toContain('transmitted');
 	});

@@ -42,6 +42,7 @@ from app.models.notification import Notification
 from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
 from app.models.procurement import Budget, GRLineItem, POLineItem, PurchaseOrder
 from app.models.recurring_invoice import RecurringInvoiceTemplate
+from app.models.tax_filing import Tax1099FiledForm
 from app.models.vendor import Vendor, VendorErpLink
 from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_priors import VendorExtractionPrior
@@ -68,6 +69,8 @@ from app.services.erp_field_origin import (
 )
 from app.services.erp_link_realm import LEGACY_REALM_KEY, names_company
 from app.services.invoice_warnings import ERP_REPORT_PO_REMATCH_CLEARS
+from app.services.merged_vendor_screen import hold_canonical_if_undecided
+from app.services.sanctions_adjudication import uncover_for_material_edit
 from app.services.vendor_tax_id import rekey_tax_id
 
 #: A payment that no longer needs its records as they are.
@@ -717,6 +720,8 @@ class _Purge:
             _VENDOR_OWN_TABLES,
             Payment.payee_vendor_id,
             Vendor.merged_into_vendor_id,
+            # A form as it was filed: a tax record, held with no foreign key.
+            Tax1099FiledForm.vendor_id,
         )
         elsewhere = set(
             await self.db.scalars(
@@ -816,10 +821,24 @@ class _Purge:
             await self.db.execute(
                 delete(WorkflowSuggestion).where(WorkflowSuggestion.vendor_id == vendor.id)
             )
-        if identity and vendor.screening_status == "clear":
-            # A clearance was of the old identity. A match or a review stays.
-            vendor.screening_status = "unscreened"
+        if identity:
+            # As when a sync changes an identity (`vendor_sync._owe_rescreen`,
+            # §1012): due a screen, a clearance or an adjudication made for the
+            # old identity no longer counts, a hit stays and holds.
+            uncovered = await uncover_for_material_edit(
+                self.db, vendor=vendor, organization_id=self.org_id, actor_id=None
+            )
             vendor.last_screened_at = None
+            if vendor.screening_status == "clear":
+                vendor.screening_status = "unscreened"
+            if uncovered:
+                await hold_canonical_if_undecided(
+                    self.db,
+                    vendor=vendor,
+                    organization_id=self.org_id,
+                    org_settings=self.org_settings,
+                    actor_id=None,
+                )
         self.result.counts["vendors_cleared"] += 1
 
     async def _rename_in_notifications(self, vendor: Vendor, name: str) -> None:

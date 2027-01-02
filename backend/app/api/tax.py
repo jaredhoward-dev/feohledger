@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import Row, extract, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
     ROLE_ADMIN,
@@ -38,13 +39,14 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings as app_settings
 from app.database import get_control_db
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
-from app.models.tax_filing import Tax1099Filing
+from app.models.tax_filing import Tax1099FiledForm, Tax1099Filing
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.schemas.dates import IsoDate
@@ -52,6 +54,7 @@ from app.schemas.vendor import is_masked_tax_id
 from app.services.audit_dispatch import dispatch_audit
 from app.services.branding import get_brand_context
 from app.services.currency_conversion import payment_reporting_amount_sql
+from app.services.merged_vendor_screen import lock_vendor_for_edit
 from app.services.payment_usd_figure import tax_year_lock_sql
 from app.services.storage import (
     ALLOWED_CONTENT_TYPES,
@@ -75,6 +78,7 @@ from app.services.tax_1099_filed_state import (
     load_year_filings,
     mark_report,
     partner_submission_key,
+    sent_box_amounts,
 )
 from app.services.tax_1099_forms import (
     FORM_MISC,
@@ -324,7 +328,11 @@ async def get_1099_dashboard(
     return dashboard.to_dict()
 
 
-@router.get("/vendors/{vendor_id}/usd-figures", status_code=status.HTTP_200_OK)
+@router.get(
+    "/vendors/{vendor_id}/usd-figures",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_vendor_usd_figures(
     vendor_id: uuid.UUID,
     year: int = Query(..., ge=2000, le=2100),
@@ -430,7 +438,11 @@ def _usd_figure_row(row: Row) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@router.patch("/vendors/{vendor_id}/w9", status_code=status.HTTP_200_OK)
+@router.patch(
+    "/vendors/{vendor_id}/w9",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def update_vendor_w9_fields(
     vendor_id: uuid.UUID,
     body: W9UpdateRequest,
@@ -448,7 +460,11 @@ async def update_vendor_w9_fields(
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    vendor = await _get_vendor_or_404(db, vendor_id)
+    # Locked before anything on it changes, with the vendors it was merged into:
+    # the re-screen may have to hold those (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
 
     data = body.model_dump(exclude_unset=True)
     if "tax_id" in data:
@@ -492,7 +508,13 @@ async def update_vendor_w9_fields(
     return _vendor_tax_response(vendor)
 
 
-@router.post("/vendors/{vendor_id}/w9", status_code=status.HTTP_200_OK)
+@router.post(
+    "/vendors/{vendor_id}/w9",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {400: "The file type is not allowed for a W-9.", 404: "No such vendor."}
+    ),
+)
 async def upload_vendor_w9(
     vendor_id: uuid.UUID,
     file: UploadFile = File(...),
@@ -554,7 +576,18 @@ async def upload_vendor_w9(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/vendors/{vendor_id}/tin-verify", status_code=status.HTTP_200_OK)
+@router.post(
+    "/vendors/{vendor_id}/tin-verify",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "The vendor has no TIN on file.",
+            404: "No such vendor.",
+            409: "The configured TIN-validation provider is not supported, or the TIN on "
+            "file changed while it was being verified.",
+        }
+    ),
+)
 async def verify_vendor_tin(
     vendor_id: uuid.UUID,
     body: TINVerifyRequest,
@@ -589,13 +622,24 @@ async def verify_vendor_tin(
     tin = submitted if submitted is not None else vendor.tax_id
     if not tin:
         raise HTTPException(status_code=400, detail="Vendor has no TIN on file")
-    tax_id_changed = rekey_tax_id(vendor, tin)
     result = await adapter.validate(
         tin=tin,
         legal_name=vendor.name,
         tin_type_hint=_tin_type_hint(vendor.tax_classification),
     )
 
+    # Locked once the TIN provider has answered and before anything on the row
+    # changes, with the vendors it was merged into: the re-screen may have to
+    # hold those (decisions §988).
+    vendor = await lock_vendor_for_edit(db, vendor_id)
+    if vendor is None:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    if submitted is None and vendor.tax_id != tin:
+        raise HTTPException(
+            status_code=409,
+            detail="The vendor's TIN changed while it was being verified. Verify it again.",
+        )
+    tax_id_changed = rekey_tax_id(vendor, tin)
     if result.is_valid:
         vendor.tin_verified_at = datetime.now(UTC)
     else:
@@ -643,7 +687,17 @@ async def verify_vendor_tin(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/vendors/{vendor_id}/1099", status_code=status.HTTP_200_OK)
+@router.get(
+    "/vendors/{vendor_id}/1099",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "Unsupported form type, or nothing reportable for the year.",
+            404: "No such vendor.",
+            409: "Some payments have no US-dollar figure on record.",
+        }
+    ),
+)
 async def download_vendor_1099(
     vendor_id: uuid.UUID,
     year: int = Query(..., ge=2000, le=2100),
@@ -735,7 +789,16 @@ async def download_vendor_1099(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/1099/file", status_code=status.HTTP_200_OK)
+@router.post(
+    "/1099/file",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            400: "Unsupported form type.",
+            409: "A filing for this key is in progress or was rejected.",
+        }
+    ),
+)
 async def file_1099_batch(
     body: FileBatchRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -862,6 +925,19 @@ async def file_1099_batch(
     attempt = len(rejected_before) + 1
     replaces_filing_id = rejected_before[-1].id if rejected_before else None
 
+    forms = [
+        FilingFormPayload(
+            vendor_id=str(r.vendor_id),
+            form_type=body.form_type,
+            recipient_name=r.vendor_name,
+            recipient_tin=r.tax_id or "",
+            box_amount=amount,
+            box_amounts=sent_box_amounts(r, body.form_type),
+            tax_year=body.year,
+        )
+        for r, amount in filable_forms
+    ]
+
     # Claim the idempotency slot now, before any partner call. status="pending"
     # is a transient marker overwritten with the real outcome once the
     # partner responds (or the row is deleted below if the partner call
@@ -873,6 +949,17 @@ async def file_1099_batch(
         idempotency_key=idempotency_key,
         status="pending",
         submitted_by=user.id,
+        # What is sent, from the payload itself, in the claim's transaction
+        # (decisions §984). The TIN and the name stay out.
+        sent_forms=[
+            Tax1099FiledForm(
+                vendor_id=uuid.UUID(form.vendor_id),
+                form_type=form.form_type,
+                amount=form.box_amount,
+                box_amounts={box: str(amount) for box, amount in form.box_amounts.items()},
+            )
+            for form in forms
+        ],
     )
     db.add(filing)
     try:
@@ -897,22 +984,6 @@ async def file_1099_batch(
             detail="A concurrent 1099 filing submission is in progress for this key",
         ) from None
 
-    forms = [
-        FilingFormPayload(
-            vendor_id=str(r.vendor_id),
-            form_type=body.form_type,
-            recipient_name=r.vendor_name,
-            recipient_tin=r.tax_id or "",
-            box_amount=amount,
-            box_amounts={
-                a.box: a.amount
-                for a in r.box_allocations
-                if a.form_type == body.form_type and a.amount > 0
-            },
-            tax_year=body.year,
-        )
-        for r, amount in filable_forms
-    ]
     # The per-box detail the transmission itself carries only as one total.
     # Persisted + returned so a preparer can see the split behind each filed
     # figure, and so the record of what was filed is not narrower than the
@@ -1019,7 +1090,16 @@ async def file_1099_batch(
     )
 
 
-@router.post("/1099/filings/{filing_id}/check-status", status_code=status.HTTP_200_OK)
+@router.post(
+    "/1099/filings/{filing_id}/check-status",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            404: "No such 1099 filing.",
+            409: "The filing's status cannot be read through the current provider.",
+        }
+    ),
+)
 async def check_1099_filing_status(
     filing_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1183,6 +1263,7 @@ async def _get_filing_or_404(
     query = select(Tax1099Filing).where(
         Tax1099Filing.id == filing_id, Tax1099Filing.organization_id == org_id
     )
+    query = query.options(selectinload(Tax1099Filing.sent_forms))
     if for_update:
         query = query.with_for_update().execution_options(populate_existing=True)
     filing = (await db.execute(query)).scalar_one_or_none()

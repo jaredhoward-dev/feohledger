@@ -151,8 +151,12 @@ count, the `spend_limit`, `remaining`, and an `over_limit` flag. The sum runs in
 the DB over the `Numeric` `amount` column and is handled as `Decimal`; only the
 API response coerces to float (matching every other money field on the wire).
 **Rejected invoices are excluded** — a rejected bill never became real spend.
-The summary is attached to `GET /contracts/{id}` and to the lifecycle/update
-responses.
+The sum covers invoices in the contract's own currency only, never converted.
+The summary is attached to **every** contract response, the list, create and
+upload included (decisions §1015): the web list's Spend column and its
+past-the-limit mark are read from it, and any response replaces the open
+contract on screen. The list computes its whole page in one grouped query
+(`compute_spend_summaries`), which the single contract goes through too.
 
 Linking is done from the invoice:
 
@@ -281,7 +285,15 @@ front of them is the review it asks for.
 `POST /{id}/create-po` spins a `PurchaseOrder` out of a contract, auto-populated
 from its terms: vendor, line items, and total are copied from the contract.
 `po_number` defaults to `PO-<contract_number>-<short>`; `total` defaults to the
-sum of the lines the PO carries, falling back to `total_value`.
+sum of the lines the PO carries, falling back to `total_value` when no line was
+named.
+
+**A line that states no total is ordered at its quantity times its price**, on
+the currency's grid (decisions §1015). A contract line's `total` is optional and
+the form leaves it blank unless it is typed. Its amount counts in the PO's total,
+in the not-to-exceed cap and in the check on named lines, and is the `total`
+the PO line stores. A line with no quantity or no price (a description, a rate)
+has no amount and adds nothing.
 
 **Which lines the PO carries** (`docs/decisions.md` §831). A PO's lines never
 state more than the PO:
@@ -290,7 +302,8 @@ state more than the PO:
   their sum (the behaviour before §831).
 - `line_item_ids` (the contract's own line ids): only those lines, copied
   whole (quantity, unit price, total, item code as SKU). With no `total` the
-  PO is their sum.
+  PO is their sum, and never less than zero: naming only a credit line makes a
+  PO of 0, not one for the contract's whole value (§1015).
 - A stated `total` with no `line_item_ids`: **no lines**. A total the caller
   typed is not the contract's lines; copying all of them put lines summing past
   the PO's own total onto it.
@@ -370,7 +383,10 @@ Mounted at `/api/contracts`.
 | `POST /contracts/bulk/export` | CSV export of a hand-picked set (`{ids}`), scoped to the entity selector (an out-of-scope id is dropped as not found) | read |
 
 Plus the invoice-side link endpoints (`POST /api/invoices/{id}/link-contract`
-and `/unlink-contract`, `admin` / `ap_manager` / `cfo`).
+and `/unlink-contract`, `admin` / `ap_manager` / `cfo`). Both lock the invoice
+row for the save, and ask for an exchange rate or anomaly answer the warning
+refresh needs with the row unlocked; 503 `invoice_checks_unsettled` when the
+invoice kept changing under three answers, with nothing saved (decisions §975).
 
 ### RBAC
 
@@ -424,7 +440,7 @@ endpoints):
 | `contract.deleted` | `DELETE /contracts/{id}` |
 | `contract.document_uploaded` | `POST /{id}/upload` |
 | `contract.active` / `contract.terminated` / `contract.cancelled` | lifecycle endpoints |
-| `contract.renewed` | `POST /{id}/renew` |
+| `contract.renewed` | `POST /{id}/renew` (`details` carries the new `end_date`, `fields` naming what changed, and `{old, new}` for a `total_value` or `spend_limit` it moved, since the spend limit is the cap; decisions §1015) |
 | `contract.po_created` | `POST /{id}/create-po` (`details` carries the new `po_id` / `po_number` and `line_count`, the lines copied) |
 | `invoice.contract_linked` / `invoice.contract_unlinked` | invoice link/unlink |
 
@@ -460,6 +476,9 @@ in deployed envs to enable renewal alerts.
 
 ## Tests
 
+- `backend/tests/test_contract_figures.py`: a PO from lines that state no total
+  and the cap it is held to, the figures a renewal's audit row names, and the
+  list's spend matching the contract's own page.
 - `frontend/tests-e2e/contracts/contracts.spec.ts` — UI list render, API-driven
   create surfaced in the table, an activate reflected on the row.
 - `frontend/tests-e2e/contracts/url-state.spec.ts` — the list's URL state

@@ -207,7 +207,7 @@ MockClient _detailClient(
     }
     // InvoiceStore.approve/reject/update refetch the list after the write.
     if (req.method == 'GET' && path == '/api/invoices') {
-      return _json({'invoices': <Map<String, dynamic>>[]});
+      return _json({'items': <Map<String, dynamic>>[], 'total': 0});
     }
     if (req.method == 'GET' && path.startsWith('/api/invoices/')) {
       return onGet?.call() ?? _json(invoice);
@@ -576,7 +576,7 @@ void main() {
         return _json({'approve': null, 'reject': null});
       }
       if (req.method == 'GET' && path == '/api/invoices') {
-        return _json({'invoices': <Map<String, dynamic>>[]});
+        return _json({'items': <Map<String, dynamic>>[], 'total': 0});
       }
       if (req.method == 'GET' && path.startsWith('/api/invoices/')) {
         return _json(
@@ -962,6 +962,76 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('SENTINEL'), findsNothing);
+  });
+
+  // Backend decisions §996: the AI read replaces the fields when it lands, so
+  // Edit is held, with the reason, until it does.
+  group('an invoice still being read', () {
+    const reading = {
+      'edit_financials': {
+        'code': 'invoice_still_extracting',
+        'message': 'SERVER ENGLISH SENTINEL',
+        'params': <String, dynamic>{},
+      },
+    };
+    final notice = find.byKey(const ValueKey('invoice-still-reading'));
+
+    IconButton editButton(WidgetTester tester) => tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.edit),
+        matching: find.byType(IconButton),
+      ),
+    );
+
+    testWidgets('holds Edit with the reason, and opens it when the read lands', (
+      tester,
+    ) async {
+      var landed = false;
+      await _arrange(
+        _detailClient(
+          _invoiceJson('1', status: 'pending'),
+          onGet: () => _json(
+            landed
+                ? _invoiceJson('1', status: 'new', vendor: 'Read Vendor')
+                : _invoiceJson('1', status: 'pending'),
+          ),
+          reviewActions: reading,
+        ),
+      );
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, notice);
+
+      expect(
+        tester.widget<Text>(notice).data,
+        'This invoice is still being read. Wait for extraction to finish.',
+      );
+      expect(editButton(tester).onPressed, isNull);
+
+      landed = true;
+      await tester.pump(const Duration(seconds: 2));
+      await _pumpUntil(tester, find.text('Read Vendor'));
+
+      expect(find.text('Read Vendor'), findsOneWidget);
+      expect(notice, findsNothing);
+      expect(editButton(tester).onPressed, isNotNull);
+    });
+
+    testWidgets('can be edited when the server says no read is coming', (
+      tester,
+    ) async {
+      await _arrange(
+        _detailClient(
+          _invoiceJson('1', status: 'pending'),
+          reviewActions: const {'edit_financials': null},
+        ),
+      );
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, find.text('Acme Corp'));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(notice, findsNothing);
+      expect(editButton(tester).onPressed, isNotNull);
+    });
   });
 
   testWidgets('a paid-invoice refusal is stated from its code, not the '
@@ -1831,6 +1901,34 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final needsNewSteps in [true, false]) {
+    testWidgets('the recall prompt says when an admin must replace the steps '
+        '(recall_needs_new_steps: $needsNewSteps)', (tester) async {
+      await _arrange(
+        _detailClient(
+          _invoiceJson('1', status: 'approved', approvedBy: 'Some Approver'),
+          reviewActions: {
+            'recall_approval': null,
+            if (needsNewSteps) 'recall_needs_new_steps': true,
+          },
+          roles: ['ap_manager'],
+        ),
+      );
+
+      await tester.pumpWidget(_localized());
+      await _pumpUntil(tester, find.text('Recall approval'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Recall approval'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Recall this approval?'), findsOneWidget);
+      expect(
+        find.textContaining('chooses Replace Approval Steps'),
+        needsNewSteps ? findsOneWidget : findsNothing,
+      );
+    });
+  }
 
   // The edit sheet's lock notice reads the same verdict the recall bar does:
   // it names the recall only when the server offers it.

@@ -292,6 +292,7 @@ class _MutatingThenRefused:
         actor_id,
         actor_roles=None,
         org_settings=None,
+        ahead=None,
     ):
         invoice.amount = Decimal("999.00")
         await db.flush()

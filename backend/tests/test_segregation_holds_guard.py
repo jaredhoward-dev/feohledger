@@ -127,6 +127,7 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("scheduled_reports", "created_by"): (NOT_A_SET, "recorded, never compared"),
     ("report_definitions", "created_by_user_id"): (NOT_A_SET, "ownership of a saved report"),
     ("tax_1099_filings", "submitted_by"): (NOT_A_SET, "recorded, never compared"),
+    ("tax_1099_filed_forms", "vendor_id"): (NOT_A_SET, "the vendor a 1099 was sent for"),
     ("cash_plans", "created_by_user_id"): (NOT_A_SET, "recorded, never compared"),
     ("cash_plans", "selected_offer_ids"): (NOT_A_SET, "discount offers"),
     ("cash_plans", "unretimed_offer_ids"): (NOT_A_SET, "discount offers"),

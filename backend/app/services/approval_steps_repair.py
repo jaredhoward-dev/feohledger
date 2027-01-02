@@ -21,8 +21,12 @@ as they would by entering it again.
 bad level can depend on its amount or coding, which people can edit: raise it
 into that level, replace the steps, lower it again, and an approver the old
 steps named would be gone. So the replaced steps are kept on the instance, and
-:func:`restore_replaced_steps` puts them back as soon as an approval under them
+:func:`put_back_replaced_steps` puts them back as soon as an approval under them
 is no longer refused, whoever edited and in whatever order.
+
+**A recall may lead here.** :func:`recall_can_be_repaired` lets an approval be
+recalled into steps that cannot be read when an admin could then replace them
+(§1006).
 
 **No signature carries over.** The chain is cleared and starts at the first
 level; the signatures it held are listed on the audit row, and every Approve
@@ -35,6 +39,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 from fastapi import HTTPException, status
@@ -138,6 +143,65 @@ def approval_is_stuck(invoice: Invoice, instance, *, org_settings: dict | None) 
     return False
 
 
+def recall_leaves_it_stuck(invoice: Invoice, instance, *, org_settings: dict | None) -> bool:
+    """Whether ``invoice``, its approval recalled, would be stuck in the sense
+    of :func:`approval_is_stuck`: a recall clears the chain, so it is asked of
+    the steps alone."""
+    from app.services.approval_chain import clear_chain_state
+
+    if instance is None:
+        return False
+    state = copy.deepcopy(instance.state_data or {})
+    clear_chain_state(state)
+    recalled = SimpleNamespace(
+        steps_config_snapshot=instance.steps_config_snapshot, state_data=state
+    )
+    return approval_is_stuck(invoice, recalled, org_settings=org_settings)
+
+
+async def recall_can_be_repaired(
+    db: AsyncSession, invoice: Invoice, instance, *, recaller_id: uuid.UUID, org_settings
+) -> bool:
+    """Whether an approval of ``invoice`` recalled by ``recaller_id`` could be
+    given again once an admin replaces its steps (decisions §1006).
+
+    The recaller and the admin both join the segregation set, so the active
+    workflow must be completable without either: by some admin's choice, the
+    recaller's own first, since that takes out one person instead of two.
+
+    Not asked under a lock on the workflow. Unlike the invoice's own steps it
+    can be corrected afterwards, and the replacement judges it again.
+    """
+    from app.api.deps import ROLE_ADMIN, holds_any_role
+    from app.database import control_session_factory
+    from app.services.memberships import list_members
+    from app.services.workflow_engine import resolve_active_workflow_definition
+    from app.services.workflow_step_types import step_config
+
+    if not recall_leaves_it_stuck(invoice, instance, org_settings=org_settings):
+        return False
+    definition = await resolve_active_workflow_definition(
+        db, invoice.organization_id, invoice.entity_id
+    )
+    if _unusable_definition(definition) is not None:
+        return False
+    async with control_session_factory() as control:
+        members = await list_members(control, invoice.organization_id)
+    admins = [member.id for member in members if holds_any_role(member, (ROLE_ADMIN,))]
+    for admin_id in sorted(admins, key=lambda uid: uid != recaller_id):
+        if not await _nobody_could_approve(
+            db,
+            invoice,
+            instance,
+            actor_id=admin_id,
+            recaller_id=recaller_id,
+            approval_config=step_config(definition.steps_config, "approval"),
+            org_settings=org_settings,
+        ):
+            return True
+    return False
+
+
 async def _open_seat_signers(organization_id: uuid.UUID, *, cfo_only: bool) -> set[str]:
     """Everyone who could sign a step or level that names nobody: the active
     members holding ``invoice.approve`` here, through a custom role too, or
@@ -163,9 +227,11 @@ async def _nobody_could_approve(
     actor_id: uuid.UUID,
     approval_config: dict,
     org_settings: dict | None,
+    recaller_id: uuid.UUID | None = None,
 ) -> bool:
     """Whether the people left could not complete the new steps, with
-    ``actor_id`` refused for having replaced the old ones. Once replaced the
+    ``actor_id`` refused for having replaced the old ones, and ``recaller_id``
+    for a recall that has not happened yet. Once replaced the
     steps can be read, so there is no second try: the invoice would wait for
     good. A step or level that names nobody takes any approver, so it needs
     one, and one person signs one level only."""
@@ -189,6 +255,7 @@ async def _nobody_could_approve(
     from app.services.workflow_approvers import nobody_left_to_approve
 
     organization_id = invoice.organization_id
+    recaller = {str(recaller_id)} if recaller_id is not None else set()
     refused: set[str] = set()
     if approval_config.get("require_segregation", True) is not False:
         refused = escalation_ineligible(
@@ -196,7 +263,7 @@ async def _nobody_could_approve(
             approval_config,
             await receipt_recorders(db, invoice),
             await inspection_recorders(db, invoice),
-        ) | {str(actor_id)}
+        ) | {str(actor_id), *recaller}
     cfo_only = await cfo_signature_required(db, invoice, approval_config, org_settings=org_settings)
     strategy = approval_config.get("approver_strategy")
 
@@ -219,6 +286,7 @@ async def _nobody_could_approve(
         invoice,
         instance,
         recaller_id=actor_id,
+        also_refused=recaller,
         approval_config=approval_config,
         org_settings=org_settings,
     ):
@@ -270,6 +338,23 @@ async def _held_active_definition(db: AsyncSession, invoice: Invoice) -> Workflo
     return None
 
 
+def _unusable_definition(definition: WorkflowDefinition | None) -> str | None:
+    """Why ``definition`` cannot govern an invoice whose steps it replaces, as
+    ``params.reason``, or ``None``; who could sign under it is not asked."""
+    from app.services.approval_chain import steps_are_unreadable
+    from app.services.workflow_step_types import step_config, step_enabled, steps_of
+
+    if definition is None:
+        return "missing"
+    steps = definition.steps_config
+    if not steps_of(steps, "approval") or not step_enabled(steps, "approval"):
+        # Replacing broken controls with none would let anyone approve.
+        return "no_approval"
+    if steps_are_unreadable(step_config(steps, "approval")):
+        return "unreadable"
+    return None
+
+
 async def _refusal(
     db: AsyncSession,
     invoice: Invoice,
@@ -281,9 +366,8 @@ async def _refusal(
 ) -> dict | None:
     """The one rule: what the door answers ``actor``, or ``None``."""
     from app.api.deps import ROLE_ADMIN, holds_any_role
-    from app.services.approval_chain import steps_are_unreadable
     from app.services.review import awaiting_review
-    from app.services.workflow_step_types import step_config, step_enabled, steps_of
+    from app.services.workflow_step_types import step_config
 
     if not holds_any_role(actor, (ROLE_ADMIN,)):
         return role_not_permitted()
@@ -295,25 +379,18 @@ async def _refusal(
             "An invoice's approval steps are replaced only while it is in review and its own "
             "steps can't be read.",
         )
-    steps = definition.steps_config if definition is not None else None
-    if definition is None:
-        reason = "missing"
-    elif not steps_of(steps, "approval") or not step_enabled(steps, "approval"):
-        # Replacing broken controls with none would let anyone approve.
-        reason = "no_approval"
-    elif steps_are_unreadable(new_config := step_config(steps, "approval")):
-        reason = "unreadable"
-    elif await _nobody_could_approve(
-        db,
-        invoice,
-        instance,
-        actor_id=actor.id,
-        approval_config=new_config,
-        org_settings=org_settings,
-    ):
+    reason = _unusable_definition(definition)
+    if reason is None:
+        if not await _nobody_could_approve(
+            db,
+            invoice,
+            instance,
+            actor_id=actor.id,
+            approval_config=step_config(definition.steps_config, "approval"),
+            org_settings=org_settings,
+        ):
+            return None
         reason = "no_approver"
-    else:
-        return None
     return coded_refusal(
         INVOICE_STEPS_NO_REPLACEMENT, _NO_REPLACEMENT_MESSAGES[reason], reason=reason
     )
@@ -467,6 +544,15 @@ def replaced_config_in_force(
     return approval_config
 
 
+@dataclass(frozen=True, slots=True)
+class RestoredSteps:
+    """Steps :func:`put_back_replaced_steps` put back, not yet on the trail."""
+
+    approval_config: dict
+    #: The ``details`` of the audit row :func:`audit_restored_steps` writes.
+    audit_details: dict
+
+
 async def restore_replaced_steps(
     db: AsyncSession,
     invoice: Invoice,
@@ -475,16 +561,78 @@ async def restore_replaced_steps(
     actor_id: uuid.UUID | None,
     org_settings: dict | None,
 ) -> bool:
-    """Put back the steps :func:`replace_unreadable_steps` took off ``invoice``
-    when, as it now stands, an approval under them would no longer be refused.
-    True when they were.
+    """:func:`put_back_replaced_steps`, audited and announced at once. True when
+    steps were put back.
 
-    Asked by every door that edits the invoice, by an AI read before it moves the
-    invoice on, by Submit for review, and by the approve door for a change that
-    came another way. The caller holds the
-    invoice's row lock, which a replacement takes too. Signatures given under
-    the replacement do not carry over, and its Approve links stop working. An
-    invoice approved under the replacement keeps it.
+    For a door whose refusals and outside questions are behind it: every edit
+    of the invoice, and an AI read before it moves the invoice on. The approve
+    door and ``/complete`` still have both ahead of them, so they put the steps
+    back for their gates and audit it last (decisions §1008).
+    """
+    from app.services.approval_chain_conflict import surface_segregation_conflict
+    from app.services.review import awaiting_review
+    from app.services.review_notifications import notify_awaiting_approvers
+
+    restored = await put_back_replaced_steps(db, invoice, instance, org_settings=org_settings)
+    if restored is None:
+        return False
+    await audit_restored_steps(db, invoice, restored, actor_id=actor_id)
+    if awaiting_review(invoice):
+        await surface_segregation_conflict(
+            db,
+            invoice,
+            instance,
+            approval_config=restored.approval_config,
+            org_settings=org_settings,
+        )
+        await notify_awaiting_approvers(
+            db,
+            invoice,
+            actor_id=actor_id,
+            instance=instance,
+            approval_config=restored.approval_config,
+            org_settings=org_settings,
+        )
+    return True
+
+
+async def audit_restored_steps(
+    db: AsyncSession, invoice: Invoice, restored: RestoredSteps, *, actor_id: uuid.UUID | None
+) -> None:
+    """The one audit row of a restore. In ``lambda`` audit mode it is sent at
+    once and no rollback recalls it, so it is written when nothing the caller
+    decides can still undo the restore (decisions §1008)."""
+    from app.services.audit_dispatch import dispatch_audit
+
+    await dispatch_audit(
+        db,
+        correlation_id=invoice.correlation_id,
+        organization_id=invoice.organization_id,
+        actor_id=actor_id,
+        action=STEPS_RESTORED_ACTION,
+        entity_type="invoice",
+        entity_id=invoice.id,
+        details=restored.audit_details,
+    )
+
+
+async def put_back_replaced_steps(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance,
+    *,
+    org_settings: dict | None,
+) -> RestoredSteps | None:
+    """Put back the steps :func:`replace_unreadable_steps` took off ``invoice``
+    when, as it now stands, an approval under them would no longer be refused;
+    ``None`` when nothing was.
+
+    **Writes the rows only: nothing is audited, and nobody is told.** The caller
+    owes the :func:`audit_restored_steps` row before it commits.
+
+    The caller holds the invoice's row lock, which a replacement takes too.
+    Signatures given under the replacement do not carry over, and its Approve
+    links stop working. An invoice approved under the replacement keeps it.
     """
     from app.models.invoice_status import PRE_APPROVAL_STATUSES
     from app.services.approval_chain import (
@@ -492,17 +640,14 @@ async def restore_replaced_steps(
         discard_signed_chain,
         init_chain_for_invoice,
     )
-    from app.services.approval_chain_conflict import surface_segregation_conflict
-    from app.services.audit_dispatch import dispatch_audit
     from app.services.review import awaiting_review, start_review_round
-    from app.services.review_notifications import notify_awaiting_approvers
     from app.services.workflow_engine import advance_workflow
 
     if invoice.status not in PRE_APPROVAL_STATUSES:
-        return False
+        return None
     approval_config = replaced_config_in_force(invoice, instance, org_settings=org_settings)
     if approval_config is None:
-        return False
+        return None
     old = instance.state_data[REPLACED_STEPS_KEY]
 
     await db.execute(
@@ -525,8 +670,7 @@ async def restore_replaced_steps(
     )
     if kept is not None:
         instance.definition_id = kept
-    in_review = awaiting_review(invoice)
-    if in_review:
+    if awaiting_review(invoice):
         await advance_workflow(
             db,
             instance,
@@ -536,15 +680,9 @@ async def restore_replaced_steps(
         )
         if approval_config.get("approver_strategy") == "chain":
             init_chain_for_invoice(instance, invoice, approval_config, org_settings=org_settings)
-    await dispatch_audit(
-        db,
-        correlation_id=invoice.correlation_id,
-        organization_id=invoice.organization_id,
-        actor_id=actor_id,
-        action=STEPS_RESTORED_ACTION,
-        entity_type="invoice",
-        entity_id=invoice.id,
-        details={
+    return RestoredSteps(
+        approval_config=approval_config,
+        audit_details={
             "previous_steps": replaced,
             "new_steps": old["steps"],
             "previous_definition_id": str(replaced_id),
@@ -552,16 +690,3 @@ async def restore_replaced_steps(
             "discarded_approvals": discarded,
         },
     )
-    if in_review:
-        await surface_segregation_conflict(
-            db, invoice, instance, approval_config=approval_config, org_settings=org_settings
-        )
-        await notify_awaiting_approvers(
-            db,
-            invoice,
-            actor_id=actor_id,
-            instance=instance,
-            approval_config=approval_config,
-            org_settings=org_settings,
-        )
-    return True

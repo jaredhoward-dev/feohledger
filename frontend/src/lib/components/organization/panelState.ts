@@ -266,6 +266,13 @@ export interface ResidencyAlignment {
 	reason: string | null;
 }
 
+/** Organization → Data residency: whether requests to Claude are limited to the region. */
+export interface AiProcessing {
+	status: string; // "pinned" | "not_pinned"
+	inference_geo: string | null;
+	reason: string | null; // no_region_chosen | region_not_offered | model_unsupported
+}
+
 /**
  * Organization → Chat notifications (Slack / Teams). The incoming-webhook URL
  * is WRITE-ONLY end to end: `newWebhook` is only the draft being typed, never

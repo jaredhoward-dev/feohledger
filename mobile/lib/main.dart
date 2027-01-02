@@ -6,10 +6,12 @@ import 'package:flutter/scheduler.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
-import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/screens/legal_accept_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
+import 'package:feohledger_mobile/screens/notification_routes.dart';
+import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/stores/app_update_store.dart';
@@ -121,12 +123,17 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   /// requires acceptance can clear any pushed routes off the accept screen.
   bool _wasLegalRequired = false;
 
+  /// The held link the sign-in screen was showing for, if any. Whoever signs
+  /// in next may be in another workspace, so it opens only in its own
+  /// (decisions §1029).
+  NotificationLink? _heldAtSignIn;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AuthStore.instance.addListener(_onAuthChanged);
-    PushService.instance.pendingInvoiceLink.addListener(_openPendingDeepLink);
+    PushService.instance.pendingLink.addListener(_openPendingDeepLink);
     // The website build asks whether a newer APK is out (decisions §707); a
     // no-op on every other build. Signed in or not: it carries no session.
     unawaited(AppUpdateStore.instance.checkIfDue());
@@ -137,8 +144,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     AuthStore.instance.removeListener(_onAuthChanged);
-    PushService.instance.pendingInvoiceLink
-        .removeListener(_openPendingDeepLink);
+    PushService.instance.pendingLink.removeListener(_openPendingDeepLink);
     super.dispose();
   }
 
@@ -152,27 +158,44 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   /// Open a notification's deep link once the shell is reachable. Every
   /// route-opening entry point from outside the tree (a notification tap,
-  /// background or cold start) lands in [PushService.pendingInvoiceLink] and
+  /// background or cold start) lands in [PushService.pendingLink] and
   /// is opened here, so booting, sign-in, the biometric lock and the Terms /
   /// Privacy accept step (decisions §498) all hold it rather than letting an
   /// approvable invoice open on top of them. Re-run on every change that can
   /// make the shell reachable.
+  ///
+  /// A push stays in the phone's tray after its session ends, so its record
+  /// opens only in the workspace the push was sent for (decisions §1029). In
+  /// any other, or when the push names none, the tap opens the notification
+  /// center of the workspace that is signed in; a tap that met the sign-in
+  /// screen first is dropped instead.
   void _openPendingDeepLink() {
-    if (!_shellReachable ||
-        PushService.instance.pendingInvoiceLink.value == null) {
+    final pending = PushService.instance.pendingLink.value;
+    if (pending == null) return;
+    if (!_shellReachable) {
+      final atSignIn =
+          !_booting && (_biometricLocked || !AuthStore.instance.loggedIn);
+      if (atSignIn) _heldAtSignIn = pending;
       return;
     }
     // Deferred to the end of the frame: this can run inside
     // notifyListeners(), mid-build, where pushing a route asserts.
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_shellReachable) return;
-      final invoiceId = PushService.instance.takePendingInvoiceLink();
-      if (invoiceId == null) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => InvoiceDetailScreen(invoiceId: invoiceId),
-        ),
-      );
+      final link = PushService.instance.takePendingLink();
+      final heldAtSignIn = identical(link, _heldAtSignIn);
+      _heldAtSignIn = null;
+      if (link == null) return;
+      final auth = AuthStore.instance;
+      final ours = link.isForWorkspace(auth.user?.organizationId);
+      if (!ours && heldAtSignIn) return;
+      // Another workspace's, no screen for it here, or not for this role: the
+      // notification center. In its own workspace, its row for the same notice
+      // says why (a push is sent only beside an in-app row).
+      final screen =
+          (ours ? notificationScreenFor(link, auth) : null) ??
+          const NotificationsScreen();
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
     });
     SchedulerBinding.instance.ensureVisualUpdate();
   }
@@ -301,7 +324,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       unawaited(PushService.instance.registerWithBackend());
     }
     // A link held for a session that has just ended is not the next one's.
-    if (signedOut) PushService.instance.takePendingInvoiceLink();
+    if (signedOut) PushService.instance.takePendingLink();
     // Signing in, or accepting the Terms / Privacy, can make the shell
     // reachable; a held deep link opens then.
     _openPendingDeepLink();

@@ -534,7 +534,9 @@ can never go negative. Its status guard is the other half of the contract: a
 credit is refused on a `paid` or `done` invoice, because netting only happens
 when a payment is built or executed and neither status will see another one — a
 credit applied there would be consumed while reducing nothing. A
-`payment_scheduled` invoice stays creditable: the executor's
+`payment_scheduled` invoice stays creditable while its payment has not been sent
+(once it has, or while a virtual card is out, the credit is refused: decisions
+§1026): the executor's
 `net_amount_changed` refusal (below) fails the stale booked payment retry-safely
 and the rebuilt run pays net (`docs/decisions.md` §202). Pinned by
 `tests/test_payment_create_credit_memo_netting.py` (standalone) and
@@ -1055,8 +1057,8 @@ re-sent.
   the run builder's refusal of the same name. Dispatch would refuse it anyway, so
   booking a fresh attempt would only add noise.
 - `net_amount_changed` — a credit memo applied while the payment sat `failed`
-  (`credit_memos.py` refuses only a `paid` or `done` invoice, and never looks at
-  an existing payment) means the failed row's `amount` is no longer what the
+  (`credit_memos.py` refuses an invoice whose live payment was sent, and a
+  `failed` payment is not live) means the failed row's `amount` is no longer what the
   vendor is owed. The retry re-derives `net_payable_amount` and **skips**; the amount is never
   silently adjusted, so the operator builds a fresh run through the full gate
   set.
@@ -1064,6 +1066,10 @@ re-sent.
   booked with no longer applies today (its deadline passed), or one now applies
   that it was not booked with (§ An accepted early-payment discount is paid).
   Same rule as `net_amount_changed`: never re-priced here.
+- `erp_bill_pay_in_erp` — the invoice's ERP takes no payment of ours (Business
+  Central with status sync on, decisions §1027): refused before any read, on
+  every rail. A retry refuses again; cancel the run and pay the bill in the ERP,
+  and the sync records it.
 - `erp_bill_not_open:<state>` / `erp_bill_unverified` / `erp_bill_void_pending` /
   `erp_bill_unlinked:<why>` — the live read of the
   invoice's QuickBooks bill immediately before the rail (decisions §296): the
@@ -1281,7 +1287,7 @@ void. The outcome lands on the `payment.voided` audit row as `card_outcome`:
 | `card_cancelled` | closed at the provider and in our DB |
 | `card_already_charged` | already spent — the provider cannot un-spend it; AP must chase the refund. `card_settlement_block` is what then stops a later run settling against it |
 | `card_already_cancelled` / `no_card_linked` | nothing to do |
-| `cards_not_configured` / `card_provider_not_configured` / `card_cancel_rejected` / `card_cancel_error:<Type>` | the provider could not confirm; the card is left live (unverified cancels are never recorded) |
+| `cards_not_configured` / `card_provider_not_configured` / `card_issuer_changed` / `card_cancel_rejected` / `card_cancel_error:<Type>` | the provider could not confirm; the card is left live (unverified cancels are never recorded) |
 
 `virtual_cards.payment_id` is **not** unique — a cancel-then-reissue leaves the
 dead row pointing at the same payment — so the lookup orders live-first (at most
@@ -1651,7 +1657,11 @@ whoever the invoice names now, and two things change that while an invoice is
 paid without flagging it: a **vendor merge** moves paid invoices to the
 canonical vendor (§379), and a **bank change** skips paid invoices (§286). The
 void reads the invoice's vendor `FOR SHARE`, so a bank-change approval racing it
-is seen by whichever of the two runs second.
+is seen by whichever of the two runs second. The vendor is the last row it locks,
+after the payment, the invoice, the card and every provider call; a merge or a
+block that meets a void does not wait for it with the vendor held
+([vendor-management.md](vendor-management.md) § Vendors and money rows, decisions
+§1005).
 
 | The voided payment | The invoice now | Flag (`fraud_flag`, blocks the run and the ERP push) | Raisers (one flag each; none can clear their own) |
 |---|---|---|---|

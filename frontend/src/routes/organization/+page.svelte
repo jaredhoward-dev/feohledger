@@ -73,6 +73,7 @@
 		type ExtractionFields,
 		type NachaFields,
 		type PaymentsFields,
+		type AiProcessing,
 		type ResidencyAlignment,
 		type SsoFields,
 		type FraudRules,
@@ -1489,18 +1490,22 @@
 	// See docs/data-residency.md.
 	interface ResidencyResponse {
 		region: string;
+		chosen: boolean;
 		default_region: string;
 		supported_regions: string[];
 		placement: Record<string, string>;
 		alignment: ResidencyAlignment;
+		ai_processing: AiProcessing;
 	}
 
 	let residencyRegion = $state(''); // the select's bound value
 	let residencySavedRegion = $state(''); // last persisted effective region
+	let residencyChosen = $state(true); // false: the saved region is only the default
 	let residencyDefault = $state('');
 	let residencyRegions = $state<string[]>([]);
 	let residencyPlacement = $state<Record<string, string>>({});
 	let residencyAlignment = $state<ResidencyAlignment | null>(null);
+	let residencyAi = $state<AiProcessing | null>(null);
 	let loadingResidency = $state(true);
 	let residencyError = $state('');
 	let savingResidency = $state(false);
@@ -1508,10 +1513,12 @@
 	function applyResidency(data: ResidencyResponse) {
 		residencyRegion = data.region;
 		residencySavedRegion = data.region;
+		residencyChosen = data.chosen ?? true;
 		residencyDefault = data.default_region;
 		residencyRegions = data.supported_regions ?? [];
 		residencyPlacement = data.placement ?? {};
 		residencyAlignment = data.alignment ?? null;
+		residencyAi = data.ai_processing ?? null;
 	}
 
 	async function loadResidency() {
@@ -2157,10 +2164,12 @@
 							intro={residencyIntro}
 							loading={loadingResidency}
 							savedRegion={residencySavedRegion}
+							chosen={residencyChosen}
 							defaultRegion={residencyDefault}
 							regions={residencyRegions}
 							placement={residencyPlacement}
 							alignment={residencyAlignment}
+							aiProcessing={residencyAi}
 							saving={savingResidency}
 							onsave={saveResidency}
 						/>

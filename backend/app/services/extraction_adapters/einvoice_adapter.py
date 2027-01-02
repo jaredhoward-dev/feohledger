@@ -21,10 +21,12 @@ import asyncio
 from app.services.e_invoice import (
     EInvoiceDocument,
     EInvoiceValidationError,
+    UnsupportedDocumentTypeError,
     parse_e_invoice,
 )
 from app.services.e_invoice.payment_means import payment_means_to_method
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_NOT_AN_INVOICE,
     INVOICE_REASON_UNREADABLE_FILE,
     ExtractedField,
     ExtractedLineItem,
@@ -75,7 +77,11 @@ class EInvoiceExtractionAdapter(ExtractionAdapter):
                 success=False,
                 provider="einvoice",
                 error="; ".join(f"{e.field}: {e.code}" for e in exc.errors),
-                reason=INVOICE_REASON_UNREADABLE_FILE,
+                reason=(
+                    INVOICE_REASON_NOT_AN_INVOICE
+                    if isinstance(exc, UnsupportedDocumentTypeError)
+                    else INVOICE_REASON_UNREADABLE_FILE
+                ),
             )
         except ValueError:
             # Not a structured e-invoice. In practice detect() runs first in

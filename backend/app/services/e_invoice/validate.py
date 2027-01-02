@@ -32,7 +32,13 @@ _TOLERANCE = Decimal("0.01")
 #: unions this in instead of guessing. None of these is folded into the 422's
 #: ``msg`` (see :func:`is_rule_id`), so no client-side map can name them —
 #: their message already spells the problem out in words.
-GENERIC_ERROR_CODES: tuple[str, ...] = ("implausible", "inconsistent", "malformed", "missing")
+GENERIC_ERROR_CODES: tuple[str, ...] = (
+    "implausible",
+    "inconsistent",
+    "malformed",
+    "missing",
+    "unsupported",
+)
 
 
 @dataclass
@@ -121,6 +127,14 @@ class EInvoiceValidationError(ValueError):
     def payload(self) -> list[dict[str, Any]]:
         """This error as an HTTP 422 ``detail`` body — see :func:`error_payload`."""
         return error_payload(self.errors)
+
+
+class UnsupportedDocumentTypeError(EInvoiceValidationError):
+    """A received document that is a credit note, or whose type we cannot tell.
+
+    Its own class because the file is not damaged: the reader has to be told not
+    to enter it as a bill.
+    """
 
 
 def validate_document(doc: EInvoiceDocument, *, check_tax: bool = True) -> list[FieldError]:

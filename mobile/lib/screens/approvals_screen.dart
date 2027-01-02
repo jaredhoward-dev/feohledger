@@ -143,7 +143,13 @@ class _ApprovalsScreenState extends State<ApprovalsScreen>
             loadingMore: store.pendingLoadingMore,
             loadMoreFailed: store.pendingLoadMoreError != null,
             total: store.pendingTotal,
-            header: _header(l, store.pendingTotal, verdictsUnavailable),
+            // A saved copy's total is its own length, not the server's, so
+            // no count is stated over one (as the list's footer, §968).
+            header: _header(
+              l,
+              store.pendingFromCache ? null : store.pendingTotal,
+              verdictsUnavailable,
+            ),
             empty: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -172,21 +178,24 @@ class _ApprovalsScreenState extends State<ApprovalsScreen>
 
   /// The queue's count — the server's total, not the rows loaded so far — and,
   /// when the rows carry no verdicts, the notice that none could be checked.
-  Widget _header(AppLocalizations l, int total, bool verdictsUnavailable) {
+  ///
+  /// [total] is null over a saved copy of the queue: no count is stated.
+  Widget _header(AppLocalizations l, int? total, bool verdictsUnavailable) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Text(
-            l.approvalsPendingCount(total),
-            style: TextStyle(
-              // shade700 clears AA contrast (shade600 is 4.38:1 at 14px).
-              color: Colors.grey.shade700,
-              fontWeight: FontWeight.w500,
+        if (total != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              l.approvalsPendingCount(total),
+              style: TextStyle(
+                // shade700 clears AA contrast (shade600 is 4.38:1 at 14px).
+                color: Colors.grey.shade700,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
-        ),
         if (verdictsUnavailable)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

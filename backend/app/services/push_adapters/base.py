@@ -8,7 +8,9 @@ path, and runs post-commit like the email and chat legs of
 
 The message is deliberately small: the notification's title (the same line the
 in-app bell shows), no body, and a ``data`` map of opaque ids the app needs to
-open the right screen on a tap (``invoice_id``). Never bank details, tax IDs,
+open the right screen on a tap, in the right workspace (the record's and the
+workspace's; ``notification_dispatch.push_data``). Never a workspace's name,
+bank details, tax IDs,
 addresses, payment-method numbers or amounts: a push lands on a lock screen and
 passes through the platform's push service.
 """

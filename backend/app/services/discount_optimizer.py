@@ -185,6 +185,12 @@ def optimize(
     lets every downstream consumer of that list keep assuming a real number
     there.
 
+    **One invoice, one discount** (decisions §1016). An invoice is paid once and
+    that payment takes one discount, so of several offers naming the same
+    ``invoice_id`` only the highest-ranked eligible one can be selected or
+    counted in any total; the rest stay in the ranking, unselected. An offer
+    with no ``invoice_id`` shares an invoice with nothing.
+
     Returns a deterministic :class:`OptimizationResult`.
     """
     cost_of_capital_pct = Decimal(cost_of_capital_pct)
@@ -260,13 +266,17 @@ def optimize(
     total_savings_selected = _ZERO
     cumulative_outlay = _ZERO  # running discounted cash across *selected* opps only
     unconvertible_count = 0
+    # Invoices whose one discount a higher-ranked eligible offer already holds.
+    spoken_for: set[str] = set()
 
     for opp, roi, capturable, unconvertible in scored:
         # Eligible = a worthwhile discount we can still capture (deadline open).
         # `bool(...)` because `worthwhile` is tri-state (None == unrankable);
         # nothing unrankable reaches this loop, but the coercion keeps the
         # invariant local rather than depending on the filter above.
-        eligible = bool(roi.worthwhile) and capturable
+        eligible = bool(roi.worthwhile) and capturable and opp.invoice_id not in spoken_for
+        if eligible and opp.invoice_id is not None:
+            spoken_for.add(opp.invoice_id)
         if unconvertible:
             unconvertible_count += 1
         elif eligible:

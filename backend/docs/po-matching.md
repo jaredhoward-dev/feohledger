@@ -213,8 +213,10 @@ and prices; § Short receipt), so a re-sync that moved the total and kept the
 old lines valued receipts wrongly: a PO amended from 10 × 10 to 20 × 10 kept 10
 ordered units, and a 10-unit receipt was valued at the whole 200. When the adapter sends lines, the sync now
 brings the stored ones in line (`api/purchase_orders._refresh_po_lines`,
-decisions §327), comparing at the column scales so the ERP's `3` and the stored
-`3.0000` are the same line:
+decisions §327), comparing each figure as it is stored so the ERP's `3` and the
+stored `3.0000` are the same line. A price or line total is held to the PO's
+currency (cents, or the fils of a three-decimal currency; three places when the
+PO records none), so a KWD line keeps its fils (decisions §1020):
 
 - **No goods received against the lines:** they are replaced.
 - **Goods received against some:** a goods-receipt line points at its PO line
@@ -986,6 +988,15 @@ its own `po_id`, or its goods receipt's PO. Both lock the invoices they
 re-match (`lock_invoices=True`), so each serialises with an approval of one of
 them (decisions §389, §401). Nothing re-evaluates an untouched invoice on a
 schedule.
+
+**A re-match calls nothing outside** (decisions §983). The walk behind a
+receipt, an inspection (typed or synced) and the ERP PO sync runs while locks
+are held, and none of those writes changes what the anomaly model is shown or
+which exchange rate an invoice needs. So each invoice keeps its anomaly finding,
+with its hold, and its locked rate (`refresh_warnings(keep_outside_answers=True)`),
+and every other check is recomputed. An invoice nobody has asked about yet (the
+rule was switched on later, or no rate could be read) stays that way until its
+own next save; with no rate, its amount gates stay closed.
 
 **The ERP PO sync is the one refresh that never closes a row** — it may only
 raise. A row it no longer finds stays open, annotated

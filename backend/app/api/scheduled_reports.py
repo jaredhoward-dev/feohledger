@@ -44,6 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, ROLE_CFO, get_org_id, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import (
     SCHEDULED_REPORT_NO_RECIPIENTS,
     SCHEDULED_REPORT_NO_RECIPIENTS_MESSAGE,
@@ -131,7 +132,11 @@ async def create_scheduled_report(
     return ScheduledReportResponse.from_db(row)
 
 
-@router.get("/{schedule_id}", response_model=ScheduledReportResponse)
+@router.get(
+    "/{schedule_id}",
+    response_model=ScheduledReportResponse,
+    responses=refusal_responses({404: "No such scheduled report."}),
+)
 async def get_scheduled_report(
     schedule_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -140,7 +145,13 @@ async def get_scheduled_report(
     return ScheduledReportResponse.from_db(await _get_or_404(db, schedule_id))
 
 
-@router.patch("/{schedule_id}", response_model=ScheduledReportResponse)
+@router.patch(
+    "/{schedule_id}",
+    response_model=ScheduledReportResponse,
+    responses=refusal_responses(
+        {404: "No such scheduled report.", 409: "The scheduled report would have no recipients."}
+    ),
+)
 async def update_scheduled_report(
     schedule_id: uuid.UUID,
     body: ScheduledReportUpdate,
@@ -201,7 +212,11 @@ async def update_scheduled_report(
     return ScheduledReportResponse.from_db(row)
 
 
-@router.delete("/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{schedule_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=refusal_responses({404: "No such scheduled report."}),
+)
 async def delete_scheduled_report(
     schedule_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

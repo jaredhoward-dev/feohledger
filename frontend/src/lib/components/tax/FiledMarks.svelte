@@ -12,17 +12,21 @@
 	import { formatMoney } from '#lib/utils/money.ts';
 
 	type Props = {
-		row: Pick<Vendor1099Row, 'forms_owed_after_filing' | 'filed_amount_differences'>;
+		row: Pick<Vendor1099Row, 'forms_owed_after_filing' | 'filed_amount_differences' | 'forms_unresolved'>;
 		currency: string;
 	};
 	let { row, currency }: Props = $props();
 
 	const owed = $derived(row.forms_owed_after_filing ?? []);
 	const differences = $derived(row.filed_amount_differences ?? []);
+	const unresolved = $derived(row.forms_unresolved ?? []);
 </script>
 
-{#if owed.length > 0 || differences.length > 0}
+{#if owed.length > 0 || differences.length > 0 || unresolved.length > 0}
 	<span class="marks" data-testid="tax-row-filed-marks">
+		{#each unresolved as form (form)}
+			<span class="line">{m('tax.filedMarks.unresolvedLine', { form })}</span>
+		{/each}
 		{#if owed.length > 0}
 			<ExplainedBadge
 				tone="danger"
@@ -49,6 +53,18 @@
 						current: formatMoney(d.current_amount, { currency })
 					})}
 				</span>
+				<!-- One box moving is the line above; several are what it cannot say. -->
+				{#if d.boxes && d.boxes.length > 1}
+					{#each d.boxes as b (b.box)}
+						<span class="line box">
+							{m('tax.filedMarks.differsLine', {
+								form: b.box,
+								filed: formatMoney(b.filed_amount, { currency }),
+								current: formatMoney(b.current_amount, { currency })
+							})}
+						</span>
+					{/each}
+				{/if}
 			{/each}
 		{/if}
 	</span>
@@ -70,5 +86,8 @@
 		margin: 2px 0 4px;
 		font-size: 0.68rem;
 		color: var(--text-muted);
+	}
+	.box {
+		padding-left: 8px;
 	}
 </style>

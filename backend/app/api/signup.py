@@ -55,6 +55,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.database import control_session_factory, get_control_db
@@ -227,7 +228,11 @@ def _validate_admin_name(name: str) -> None:
         )
 
 
-@router.get("/slug-check", response_model=SlugCheckResponse)
+@router.get(
+    "/slug-check",
+    response_model=SlugCheckResponse,
+    responses=refusal_responses({404: "Self-service signup is turned off."}),
+)
 async def slug_check(
     slug: str,
     request: Request,
@@ -251,7 +256,17 @@ async def slug_check(
         return SlugCheckResponse(slug=slug, available=False, reason=str(exc), code=exc.code)
 
 
-@router.post("/start", response_model=SignupStartResponse)
+@router.post(
+    "/start",
+    response_model=SignupStartResponse,
+    responses=refusal_responses(
+        {
+            400: "The email address cannot be used to sign up.",
+            404: "Self-service signup is turned off.",
+            409: "The workspace address is taken.",
+        }
+    ),
+)
 async def signup_start(
     body: SignupStartRequest,
     request: Request,
@@ -401,7 +416,16 @@ async def signup_start(
     )
 
 
-@router.post("/complete", response_model=SignupCompleteResponse)
+@router.post(
+    "/complete",
+    response_model=SignupCompleteResponse,
+    responses=refusal_responses(
+        {
+            404: "Self-service signup is turned off.",
+            409: "The workspace address is taken, or the email already has an account.",
+        }
+    ),
+)
 async def signup_complete(
     body: SignupCompleteRequest,
     request: Request,
@@ -629,7 +653,11 @@ class SignupContinueCheckResponse(BaseModel):
     slug: str
 
 
-@router.post("/continue/check", response_model=SignupContinueCheckResponse)
+@router.post(
+    "/continue/check",
+    response_model=SignupContinueCheckResponse,
+    responses=refusal_responses({404: "Self-service signup is turned off."}),
+)
 async def check_continue_signup(
     body: SignupCompleteRequest,
     request: Request,
@@ -661,7 +689,13 @@ async def check_continue_signup(
     )
 
 
-@router.post("/continue", response_model=SignupCompleteResponse)
+@router.post(
+    "/continue",
+    response_model=SignupCompleteResponse,
+    responses=refusal_responses(
+        {404: "Self-service signup is turned off.", 409: "The workspace address is taken."}
+    ),
+)
 async def continue_signup(
     body: SignupCompleteRequest,
     request: Request,

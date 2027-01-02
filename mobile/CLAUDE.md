@@ -389,6 +389,11 @@ Follow these conventions on every new screen/widget:
   a fixed grey does not), never `grey.shade500`/`shade600`. Compute any
   hand-picked pair: the amber stale banner's `amber.shade900` on
   `amber.shade50` was 2.6:1; it is `brown.shade700` (8.8:1).
+- **A signed-in action that needs the password or an authenticator code asks
+  through `lib/widgets/step_up_dialog.dart`** (`StepUpDialog.account` for a
+  `require_account_step_up` route, `showStepUpCodeDialog` for a
+  `require_sensitive_step_up` one), never its own proof fields; a source guard
+  in `test/widgets/step_up_dialog_test.dart` fails on another (decisions §1013).
 - **Decorative icons** (the `BrandMark` widget, placeholder camera glyph, aging dots) are
   wrapped in `ExcludeSemantics` so they aren't announced.
 - **Tap targets ≥48dp** — `LabelledIconButton` keeps `IconButton`'s 48dp default; don't shrink hit areas.
@@ -512,6 +517,11 @@ widgets each declared their own `NumberFormat.currency(symbol: '\$')` at module
 level, so every figure on them read as dollars whatever the row or the org said
 — on the two detail screens, directly above a `Currency` row printing the real
 code.
+
+The symbol names the currency as the web does (`CA$`, `$CA`, `SEK`), from
+`lib/utils/currency_symbols.dart`; never `NumberFormat.simpleCurrency`, which
+writes `$` for every dollar (decisions §989). Decimal places are `intl`'s,
+corrected where the web's differ (`_decimalDigits`, decisions §1000).
 
 Where a call site gets the currency, in order — **take the most specific one
 that exists and never reach past it**:

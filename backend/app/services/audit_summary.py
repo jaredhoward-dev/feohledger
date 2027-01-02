@@ -60,6 +60,7 @@ from app.models.invoice import Invoice, InvoiceExtractionResult
 from app.models.workflow import AuditLog
 from app.services import claude_client, provider_credentials
 from app.services.exception_lifecycle import EXCEPTION_TYPE_LABELS
+from app.services.inference_geo import inference_geo_for, inference_geo_param
 from app.services.llm_prompt_safety import UNTRUSTED_DATA_RULE, data_block
 from app.services.member_names import member_name_maps
 
@@ -516,7 +517,7 @@ _LLM_MAX_RETRIES = 0
 async def _resolve_summary_config(org_settings: dict | None, *, organization_id: uuid.UUID) -> dict:
     """Resolve which Claude, if any, summarizes for this org.
 
-    Returns ``{"enabled", "byok_api_key", "model"}``. ``enabled=False`` selects
+    Returns ``{"enabled", "byok_api_key", "model", "inference_geo"}``. ``enabled=False`` selects
     the template path. ``byok_api_key=None`` is FeohLedger's own Claude (the
     platform key, `claude_client`); a string is a BYOK org's
     own Anthropic key, opened through `provider_credentials.byok_extraction_config`.
@@ -542,10 +543,16 @@ async def _resolve_summary_config(org_settings: dict | None, *, organization_id:
             "enabled": True,
             "byok_api_key": org_key,
             "model": extraction.get("model") or model,
+            "inference_geo": inference_geo_for(org_settings),
         }
     if not claude_client.platform_claude_configured():
         return dict(_SUMMARY_OFF)
-    return {"enabled": True, "byok_api_key": None, "model": model}
+    return {
+        "enabled": True,
+        "byok_api_key": None,
+        "model": model,
+        "inference_geo": inference_geo_for(org_settings),
+    }
 
 
 async def summarize(
@@ -586,6 +593,7 @@ async def summarize(
                 # silently drop to the template.
                 max_tokens=4096,
                 messages=[{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+                **inference_geo_param(config.get("inference_geo"), model),
             )
     # Most specific first. Only status codes and error classes are logged —
     # never the prompt, the reply or the provider's message body.

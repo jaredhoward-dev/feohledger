@@ -31,11 +31,12 @@ String tokenAt(int mintedAt, {String jti = 's1'}) => jwt({
   'sxp': t0 + 12 * 60 * 60,
 });
 
-http.Response ok([Object body = const {'ok': true}]) => http.Response(
-  jsonEncode(body),
-  200,
-  headers: {'content-type': 'application/json'},
-);
+http.Response ok([Object body = const {'ok': true, 'items': <Object>[]}]) =>
+    http.Response(
+      jsonEncode(body),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
 
 void main() {
   const storage = FlutterSecureStorage();
@@ -139,7 +140,10 @@ void main() {
     nowMs = (t0 + 6 * 60) * 1000;
 
     // Answered while the renewal is still unanswered.
-    expect(await ApiClient().get('/invoices'), {'ok': true});
+    expect(await ApiClient().get('/invoices'), {
+      'ok': true,
+      'items': <Object>[],
+    });
     await settle();
     expect(paths, hasLength(2));
     expect(paths.first, endsWith('/invoices'));

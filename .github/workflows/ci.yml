@@ -86,6 +86,9 @@ jobs:
               # phone's status labels with these, so a web-only wording change
               # must still run it.
               - 'frontend/src/lib/i18n/locales/**'
+              # test/models/notification_routes_parity_test.dart compares what
+              # a notification opens on the phone with this map.
+              - 'frontend/src/lib/utils/notificationHref.ts'
               - '.github/workflows/ci.yml'
             # e2e is gated on backend OR frontend changes — a backend
             # API change can break the UI even if frontend/ is

@@ -2050,3 +2050,61 @@ async def test_a_lithic_partly_cleared_transaction_is_read_by_its_settled_amount
     assert payment.settled_amount == Decimal("500.00") and state == "covered"
     (row,) = await _card_audits(realdb, card_id, "card.clearing_added")
     assert row.details["cleared_amount"] == "300.00"
+
+
+async def test_a_second_lithic_transaction_is_added_not_netted_against_the_first(realdb):
+    """Decisions §1019. Lithic's settled figure is cumulative per TRANSACTION,
+    and a card can carry two (a force post Lithic cannot decline). A second
+    transaction's 80.00 was compared with the first's 100.00, read as "not an
+    increase" and dropped with no flag; its 130.00 would have added 30.00. Each
+    transaction's figure is now measured against what that transaction already
+    cleared."""
+    from tests.test_card_authorization_lapse import _body, _leg_with_card, _post
+
+    card_id, pay_id, token = await _leg_with_card(realdb, "lithic", amount=Decimal("100.00"))
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    with patch("app.services.payment_erp_sync.dispatch_payment_sync", new=AsyncMock()):
+        for txn, amount, events in (
+            (first, "100.00", _lithic_events("a1")),
+            (second, "80.00", _lithic_events("b1")),
+            (second, "95.00", _lithic_events("b1", "b2")),  # cumulative for `second`
+            (first, "70.00", [{"token": "a2", "type": "RETURN"}]),
+        ):
+            body = _body("lithic", token, "settlement", amount=amount, events=events, txn=txn)
+            assert await _post(realdb, "lithic", body) == 204
+    async with realdb.sessionmaker(TENANT)() as s:
+        card = await s.get(VirtualCard, card_id)
+    assert card.amount_charged == Decimal("195.00")
+    payment, _state = await _leg(realdb, pay_id)
+    assert payment.settled_amount == Decimal("195.00")
+    added = await _card_audits(realdb, card_id, "card.clearing_added")
+    assert sorted(r.details["cleared_amount"] for r in added) == ["15.00", "80.00"]
+    (refused,) = await _card_audits(realdb, card_id, "card.clearing_refused")
+    assert refused.details["reason"] == "not_an_increase"
+    assert refused.details["cleared_amount"] == "-30.00"
+    assert len(await _over_flags(realdb, card_id)) == 1
+
+
+async def test_a_card_settled_without_an_authorization_counts_as_spend(realdb):
+    """Decisions §1019. A clearing can land on a card with no standing
+    authorization (a force post after a lapse, or an authorization webhook that
+    never arrived). The card went `completed` with no `charged_at`, so the
+    dashboard's month spend, which reads that date, left the money out while
+    the rebate on it was counted."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    await _set_card_settings(realdb, org_id, provider="nium")
+    before = (await _dashboard(realdb, org_id)).spend_this_month
+    token = f"nium_{uuid.uuid4().hex[:10]}"
+    card_id = await _seed_charged_card(
+        mk, org_id, token=token, limit=Decimal("100.00"), amount_charged=None
+    )
+    async with mk() as s:
+        (await s.get(VirtualCard, card_id)).status = "active"
+        await s.commit()
+    assert await _post_settlement(realdb, _settlement_body(token, amount="60.00")) == 204
+    card, _rebates, _audits = await _read_settlement(mk, card_id)
+    assert card.status == "completed" and card.charged_at is not None
+    assert card.merchant_name == "Acme Fuel"
+    after = (await _dashboard(realdb, org_id)).spend_this_month
+    assert after - before == Decimal("60.00")

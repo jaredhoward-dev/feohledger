@@ -18,6 +18,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.held_by import held_by_entity_scope, held_by_ids
+from app.api.openapi_refusals import refusal_responses
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -506,7 +507,7 @@ def _exception_list_filters(
     return query
 
 
-@router.get("")
+@router.get("", responses=refusal_responses({400: "Malformed assigned_to_user_id."}))
 async def list_exceptions(
     status_filter: str | None = Query(None, alias="status"),
     exception_type: str | None = Query(None, alias="type"),
@@ -588,7 +589,11 @@ async def list_exceptions(
 
 # Registered BEFORE the parametric `/{exception_id}` route — same reason
 # `/summary` sits above it.
-@router.get("/ids", response_model=MatchingIdsResponse)
+@router.get(
+    "/ids",
+    response_model=MatchingIdsResponse,
+    responses=refusal_responses({400: "Malformed assigned_to_user_id."}),
+)
 async def list_exception_ids(
     status_filter: str | None = Query(None, alias="status"),
     exception_type: str | None = Query(None, alias="type"),
@@ -628,7 +633,7 @@ async def list_exception_ids(
     return MatchingIdsResponse(ids=ids, total=int(total), truncated=int(total) > len(ids))
 
 
-@router.get("/summary")
+@router.get("/summary", responses=refusal_responses({400: "Malformed assigned_to_user_id."}))
 async def exception_summary(
     status_filter: str | None = Query(None, alias="status"),
     exception_type: str | None = Query(None, alias="type"),
@@ -746,7 +751,7 @@ async def exception_summary(
 
 # Declared AFTER the literal `/summary` route so FastAPI doesn't match
 # "summary" as an exception_id (routes match in declaration order).
-@router.get("/{exception_id}")
+@router.get("/{exception_id}", responses=refusal_responses({404: "No such exception."}))
 async def get_exception(
     exception_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -808,7 +813,11 @@ class BulkResolveResponse(BaseModel):
     skipped: list[dict] = Field(default_factory=list)
 
 
-@router.post("/bulk/resolve", response_model=BulkResolveResponse)
+@router.post(
+    "/bulk/resolve",
+    response_model=BulkResolveResponse,
+    responses=refusal_responses({400: "Unknown action, or a malformed id."}),
+)
 async def bulk_resolve(
     body: BulkResolveRequest,
     db: AsyncSession = Depends(get_tenant_db),
@@ -908,7 +917,16 @@ async def bulk_resolve(
     return BulkResolveResponse(updated=updated, skipped=skipped)
 
 
-@router.post("/{exception_id}/resolve")
+@router.post(
+    "/{exception_id}/resolve",
+    responses=refusal_responses(
+        {
+            400: "The decision is not valid for this exception.",
+            404: "No such exception.",
+            409: "The exception is already resolved or dismissed.",
+        }
+    ),
+)
 async def resolve_exception(
     exception_id: uuid.UUID,
     body: ResolveRequest,
@@ -981,7 +999,12 @@ def _raise_record_refusal(verdict: dict | None) -> None:
     raise HTTPException(status_code=status_code, detail=verdict)
 
 
-@router.post("/{exception_id}/record-erp-payment")
+@router.post(
+    "/{exception_id}/record-erp-payment",
+    responses=refusal_responses(
+        {404: "No such exception.", 409: "The ERP's bill could not be read to confirm the payment."}
+    ),
+)
 async def record_erp_payment(
     exception_id: uuid.UUID,
     body: RecordErpReportedPaymentRequest,
@@ -1234,7 +1257,12 @@ class VoidErpBillRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{exception_id}/void-erp-bill")
+@router.post(
+    "/{exception_id}/void-erp-bill",
+    responses=refusal_responses(
+        {404: "No such exception.", 409: "The ERP bill cannot be voided now."}
+    ),
+)
 async def void_erp_bill(
     exception_id: uuid.UUID,
     body: VoidErpBillRequest,
@@ -1384,7 +1412,16 @@ class AssignRequest(BaseModel):
     user_id: str | None = Field(default=None, description="User UUID, or null to unassign")
 
 
-@router.post("/{exception_id}/assign")
+@router.post(
+    "/{exception_id}/assign",
+    responses=refusal_responses(
+        {
+            400: "Malformed user_id.",
+            404: "No such exception, or no such user here.",
+            409: "The exception cannot be assigned from its status.",
+        }
+    ),
+)
 async def assign_exception(
     exception_id: uuid.UUID,
     body: AssignRequest,

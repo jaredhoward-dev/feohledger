@@ -22,18 +22,18 @@ def test_template_library_shape():
     templates = list_templates()
     assert templates, "expected at least one template"
     keys = {t["key"] for t in templates}
-    # The five the spec calls out.
-    assert {
+    assert keys == {
         "simple_approval",
         "high_value_cfo_routing",
         "parallel_approvers",
         "auto_approve_small",
-        "webhook_email_notify",
-    } <= keys
+    }
     for t in templates:
         assert set(t) >= {"key", "name", "description", "category", "steps_config"}
         steps = t["steps_config"]["steps"]
-        assert steps and all("number" in s and "type" in s for s in steps)
+        # Only steps the engine runs (decisions §990).
+        assert [s["type"] for s in steps] == ["extraction", "approval", "erp_export"]
+        assert [s["number"] for s in steps] == [1, 2, 3]
 
 
 def test_get_template_unknown_returns_none():

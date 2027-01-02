@@ -54,6 +54,7 @@ from app.services.e_invoice.ubl import parse_ubl
 from app.services.e_invoice.validate import (
     EInvoiceValidationError,
     FieldError,
+    UnsupportedDocumentTypeError,
     assert_valid,
     error_payload,
     validate_document,
@@ -74,6 +75,7 @@ __all__ = [
     "assert_two_decimal_amounts",
     "assert_valid",
     "EInvoiceValidationError",
+    "UnsupportedDocumentTypeError",
     "FieldError",
     "error_payload",
     "parse_e_invoice",

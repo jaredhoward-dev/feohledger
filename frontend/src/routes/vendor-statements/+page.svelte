@@ -20,12 +20,14 @@
 		getCloseReadiness,
 		deleteReconciliation
 	} from '#lib/api/vendorStatementRecon.ts';
+	import type { DisplayFxRate } from '#lib/types/fx.ts';
 	import type { ReconciliationSummary } from '#lib/types/vendorStatementRecon.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import FilterChips from '#lib/components/ui/FilterChips.svelte';
+	import FxRatesAsOf from '#lib/components/ui/FxRatesAsOf.svelte';
 	import KpiCard from '#lib/components/ui/KpiCard.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -88,6 +90,9 @@
 	let blockingCount = $state(0);
 	let unknownAmountLines = $state(0);
 	let unconvertedVendors = $state(0);
+	// The rates the threshold was converted at, for a vendor it cleared as much
+	// as for one it blocks (decisions §920).
+	let fxRates = $state<DisplayFxRate[]>([]);
 	let thresholdText = $state<string | null>(null);
 	let thresholdKey = $state(closeThresholdLabelKey(undefined));
 	// One line under the card: the threshold in its own currency, then whatever
@@ -247,6 +252,7 @@
 			blockingCount = data.blocking_vendors.length;
 			unknownAmountLines = unknownAmountLineTotal(data);
 			unconvertedVendors = unconvertedThresholdTotal(data);
+			fxRates = data.fx_rates ?? [];
 			thresholdText = closeThresholdText(data);
 			thresholdKey = closeThresholdLabelKey(data.materiality_source);
 		} catch {
@@ -254,6 +260,7 @@
 			blockingCount = 0;
 			unknownAmountLines = 0;
 			unconvertedVendors = 0;
+			fxRates = [];
 			thresholdText = null;
 		}
 	}
@@ -392,7 +399,11 @@
 			highlight={closeReady === false ? 'red' : closeReady === true ? 'green' : null}
 			sub={closeSub}
 			reserveSub={m('vendorStatements.kpi.unknownAmountLines', { n: 99 })}
-		/>
+		>
+			{#snippet foot()}
+				<FxRatesAsOf rates={fxRates} />
+			{/snippet}
+		</KpiCard>
 	</div>
 
 	<div class="filter-row">

@@ -141,6 +141,12 @@ MAIL_MARKERS = (
 #: in front of a reader outside the workspace.
 EXEMPT = {
     (
+        "app/services/email_adapters/ses_adapter.py",
+        "__init__",
+        "reason",
+    ): "SesAddressRefused's message, not mail text: reason is one of the module's "
+    "ADDRESS_* codes, and the exception never holds typed text (decisions §969)",
+    (
         "app/api/partner.py",
         "provision_child",
         "child_name",

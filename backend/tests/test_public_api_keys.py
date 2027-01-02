@@ -733,6 +733,21 @@ async def test_cursor_is_validated_and_exclusive_with_page(realdb):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["no-such-status", "approved\x00", "\x00"])
+async def test_a_status_no_invoice_has_is_an_empty_list_never_a_500(realdb, value):
+    """An unknown ``status`` answers an empty page. One carrying a NUL byte did
+    not: Postgres text cannot hold it, so the query raised (decisions §1023)."""
+    await _seed_invoice(realdb.sessionmaker("a"), realdb.info("a").org_id, number="INV-NUL-1")
+    await _grant_public_api(realdb, "a")
+    plaintext, _ = await _mint_key(realdb, "a", name="status-nul")
+    async with _api_key_client(realdb, "a", api_key=plaintext) as c:
+        resp = await c.get("/api/v1/invoices", params={"status": value})
+        assert resp.status_code == 200, resp.text
+        assert (resp.json()["data"], resp.json()["total"]) == ([], 0)
+        assert resp.json()["next_cursor"] is None
+
+
+@pytest.mark.asyncio
 async def test_cursor_breaks_created_at_ties_by_id_and_ends_with_no_cursor(realdb):
     """Rows sharing one ``created_at`` (to the microsecond) are each returned once
     across a page boundary — the ``id`` tie-break is what holds that, a

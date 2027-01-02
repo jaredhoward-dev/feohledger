@@ -56,7 +56,7 @@ another). Any other move by an edit — notably `rejected` or a merged-away
 `inactive` straight back to `active` — is refused 409
 `vendor_status_not_allowed` before the edit applies anything; echoing the
 current status back is no move. Every one of these doors reads the vendor
-`FOR UPDATE`, as the merge does, so a status gate judges the committed row;
+under a row lock that excludes the merge's, so a status gate judges the committed row;
 and a vendor merged into another (`merged_into_vendor_id` set) is refused by
 `/verify`, `/reject` and `/bulk/status` whatever its status reads
 (`api/vendors.vendor_status_refusal`).
@@ -101,7 +101,7 @@ transaction as the write. "Un-payable" is the card gates' own predicate:
 |---|---|
 | `PATCH /api/vendors/{id}` moving `status` (to `inactive` / `unverified`) | `vendor.status_changed` |
 | `POST /api/vendors/{id}/reject`, `POST /api/vendors/bulk/status` (`rejected`) | `vendor.rejected` |
-| `POST /api/vendors/{id}/block` | `vendor.payment_blocked` |
+| `POST /api/vendors/{id}/block`, and an undecided sanctions hit on a vendor merged into this one (decisions §988) | `vendor.payment_blocked` |
 | a sanctions **match** from `screen_vendor_record` — `/screen`, `/bulk/screen`, the screen-on-create/edit/bank-change/tax/enrichment/ERP-sync paths, the re-screen sweep | `vendor.sanctions_match` |
 | `POST /api/enrichment/vendors/consolidation/merge` — the duplicates' cards are re-homed onto the canonical, so they are revoked when the canonical is itself un-payable | `vendor.merged` |
 | `POST /api/vendors/{id}/cancel-cards` — the retry | `vendor.cancel_cards_retry` |
@@ -118,6 +118,11 @@ What happens per card, each with its own audit row on the card
   it without the void would leave the books saying paid while the vendor can
   never be paid; the void (`POST /api/payments/{id}/void`, `payment.void`)
   closes the card and reopens the invoice in one step.
+- **Behind a payment somebody is working on**, a void of it for example →
+  **left live**, `card.cancel_failed` with the outcome `card_busy`, reported as
+  `not_closed`. The void may or may not get the issuer to close the card, and
+  it cannot be waited for (§ Vendors and money rows, decisions §1005). Run
+  Cancel live cards again: it closes the card, or finds it closed.
 - **Provider did not confirm** (refused, outage, cards switched off,
   unregistered provider) → **left live**, `card.cancel_failed` with the outcome
   tag, reported as `not_closed`. The vendor write still commits — refusing to
@@ -290,7 +295,47 @@ invoice reassignment skips such a row and a recount refuses the merge.
 **A merge never drops a duplicate's own sanctions hit** (decisions §946). A
 duplicate whose stored screen is `match` or `review` with no adjudication
 covering it refuses the merge, 409 `vendor_merge_unresolved_screen`, whatever the
-canonical's state. Adjudicate it or re-screen it clear, then merge.
+canonical's state. Adjudicate it or re-screen it clear, then merge. A hit that
+arrives after the merge, from a screen already in flight, blocks the canonical's
+payments (decisions §988, `vendor-risk-screening.md` § A hit on a merged-away
+vendor).
+
+#### Vendors merged with an unresolved screen
+
+Before §946 a duplicate with a `review`, or a `match` unblocked by hand, could be
+merged, and its invoices left that hold. A read-only script lists those retired
+vendors, each with the vendor its invoices are on now (decisions §979):
+
+```bash
+cd backend
+python scripts/list_merged_unresolved_screens.py                 # every tenant
+python scripts/list_merged_unresolved_screens.py --tenant acme   # one tenant
+python scripts/list_merged_unresolved_screens.py --json
+```
+
+It prints ids, the status and dates, never a name. Exit 0: none. 1: at least one
+listed. 2: bad arguments or no such tenant. 3: a database could not be read, so
+the list is incomplete.
+
+For each row:
+
+1. Open the retired vendor (`retired_vendor`) in the screening review queue
+   (`/vendors/screening`). If it shows a hit, go to step 2; screening it again is
+   refused (409 `vendor_screen_merged`). If it shows none, re-screen it. A merge
+   from before migration 0202 took its screens to the canonical without recording
+   whom they judged, so adjudicating answers `sanctions_adjudication_no_screen`
+   until it is screened again. A clear result takes the row off this list; a hit
+   blocks the canonical's payments (decisions §988).
+2. Re-screen `canonical` too, and compare it with the retired vendor's hit. If
+   the hit is the canonical's too, keep or set the block on its payments; the row
+   stays listed. If it is not, adjudicate the retired vendor's result with the
+   reason, which takes the row off the list, then lift the canonical's block if
+   step 1 set it (for a `match`, a second person does).
+
+`canonical=unresolved` means the merge chain could not be followed: look the
+vendor up by id. `screened_after_merge=yes` means the stored screen is newer than
+the merge, as it is after step 1. It does not say whether an earlier hit held
+invoices before the merge.
 
 **A merge never leaves two pending change requests of one type on a vendor.**
 Pending `bank_details` / `tax_id` / `email` requests move with their vendor,
@@ -471,6 +516,68 @@ both find no holder and both create a vendor, and the second would fail the
 index at flush with a 500; with the lock the second waits, then finds the
 first one's vendor and leaves it unchanged (decisions §489).
 
+#### Vendor lock order
+
+A transaction that locks more than one vendor locks them all before it writes
+any, **in id order** (`services/vendor_row_locks`, decisions §987). The full
+order is: the link lock, vendor rows by id, kept ERP links by id, change
+requests by id. Never take an earlier one while holding a later one.
+
+| Path | Vendors it locks |
+|------|------------------|
+| Vendor merge | canonical and duplicates, one statement ordered by id; let go and taken again if a row it must move is busy |
+| Payment void | the invoice's, shared, after the payment, invoice and card |
+| Bulk status | the whole selection, one statement ordered by id |
+| Card issuance | the invoices' vendors, shared, ordered by id |
+| ERP vendor sync | every vendor the run will touch and the vendors those were merged into, by id, after the link lock. Its sanctions screens run after the commit, one vendor each |
+| Any stored sanctions screen (manual, bulk, sweep, after a sync) | the vendor and the ones it was merged into, by id, after the provider has answered; committed before the next vendor |
+| One page of a streamed sync | the same for the vendors holding that page's ids, by id |
+| Edit, verify, reject, adjudicate, bank and email staging (AP and portal), change-request approval, unlink, vendor erasure | one |
+| Link by hand | one, after the link lock |
+| Change-request reject, erasure of a portal login | no vendor; the requests, by id |
+
+The sync works out which vendors it will touch before it holds them, and a
+merge can move a link while it waits. So it reads the set again under the locks
+and, if a vendor was added, lets go and takes them all again in order. A sync
+that waited for a merge therefore updates the vendor the link moved to, not the
+retired duplicate; a merge that waited for a sync moves the links the sync left.
+The locks are `FOR NO KEY UPDATE`, so adding an invoice for a vendor does not
+wait for a sync, nor a sync for it. No ERP call is made while they are held: the
+listing is read first, and a streamed walk commits each page before it asks for
+the next. Nor is a sanctions provider called (decisions §1012,
+[`vendor-risk-screening.md`](vendor-risk-screening.md) § Screens after an ERP sync).
+
+#### Vendors and money rows
+
+Which comes first, a vendor or the payment, invoice and card? **The vendor comes
+last: payment, invoice, card, vendor** (decisions §1005). The void needs it that
+way: it can only name the vendor once it holds the invoice, and it asks the
+processor and the card issuer before it reads the vendor, so no provider call is
+made with the vendor held.
+
+A path that has to start from the vendor therefore **never waits for a payment,
+an invoice or a booked card while it holds a vendor against others**. It takes
+them without waiting, or lets the vendor go first.
+
+| Path | Money rows | Vendor |
+|------|------------|--------|
+| Payment void | payment, invoice, card, then the processor and the issuer | the invoice's, `FOR SHARE`, last |
+| Settled-void and in-flight-void holds (`settled_void_hold`, `flag_in_flight_void`) | in the void's transaction | none of their own |
+| Void's card-close retry | payment, card | none |
+| Run dispatch, resume, retry, NACHA export, paid outside | payment, invoice, and the card on a card leg | read, never locked (a new card or screening row checks its foreign key, and only a vendor's holder can make that wait) |
+| Payment webhook (settlement, return), reconciler, settlement acceptance, ERP payment sync | payment, or payment then invoice | none |
+| Card webhook | payment, invoice, card | none |
+| Direct card mint (`POST /api/cards/generate`) | the invoice, after the vendor, bounded wait | `FOR SHARE`, first. Safe: whoever holds the invoice wants the vendor `FOR SHARE` at most, and the two are granted together |
+| Vendor merge | every row it writes, `SKIP LOCKED`; if one is busy it lets the vendors go and waits holding nothing | canonical and duplicates, first. Every wait is bounded, these too (409 `vendor_merge_busy`) |
+| Closing a vendor's cards (block, reject, deactivate, sanctions match, merge) | unbooked cards, waiting for each: their holders never want the vendor. A booked card and its payment are tried with `SKIP LOCKED`; busy ones are reported `card_busy`, to try again | held by the caller |
+| Bank-change approval | none; it adds exceptions, whose foreign key does not wait for the void's or the dispatch's invoice lock | the vendor and those it was merged into |
+
+So a merge that meets a void waits for it, then finds the invoice approved and
+unpaid and refuses (`vendor_merge_approved_unpaid`). A void that meets a merge
+waits for the invoice, reads it again, and compares the payee with the vendor the
+invoice moved to. Pinned by `tests/test_void_vendor_lock_order.py`, with real
+concurrent requests.
+
 #### Duplicate ERP links
 
 Migration 0141 **refuses** (`DuplicateErpVendorLink`, nothing changed) on a
@@ -523,7 +630,9 @@ A record the pull leaves byte-identical (`unchanged`) writes **nothing** — an
 audit row for a state change that did not happen is unbounded growth describing
 nothing.
 
-`details` carries `change`, `erp_vendor_id`, `name` and `code` — the same two
+`details` carries `change`, `erp_vendor_id`, `name` and `code`, plus
+`rescreen_due: true` when the change left the vendor due a sanctions screen (the
+next sync finds unfinished screens by it, decisions §1012). Name and code are the same two
 vendor fields `vendor.created` records. The ERP payload also carries `tax_id`,
 `email`, `phone` and `address`, and the sync writes them onto the vendor row
 (the email only onto a row it creates: an existing vendor's is staged for
@@ -874,7 +983,8 @@ not this vendor (decisions §477):
   the vendor held.
 - **Revoke ends every active adjudication**; a revoked `match` re-sets the
   sticky block and closes live cards in the same transaction. The adjudicator
-  of a covering match may not `/unblock` it (403 `vendor_unblock_adjudicator`).
+  of a covering match may not `/unblock` it (403 `vendor_unblock_adjudicator`),
+  nor the vendor a merged vendor's match blocked (decisions §988).
 - **Web only.** The mobile app deliberately has no adjudication UI: it is a
   compliance judgement with a written reason, made from the screening queue
   on the web.

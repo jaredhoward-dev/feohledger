@@ -43,6 +43,7 @@ from app.services.exception_agents.registry import register_exception_agent
 from app.services.exception_agents.resolvers.amount_mismatch import AmountMismatchResolver
 from app.services.exception_agents.resolvers.missing_po import MissingPOResolver
 from app.services.exception_agents.resolvers.multi_po_split import MultiPOSplitResolver
+from app.services.outside_answers import NOTHING_ASKED
 
 
 @register_exception_agent("po_mismatch")
@@ -83,7 +84,16 @@ class PoMismatchDispatcher(ExceptionResolver):
         return last_eval  # always set: there is at least one delegate
 
     async def apply(
-        self, db, *, exception, invoice, evaluation, actor_id, actor_roles=None, org_settings=None
+        self,
+        db,
+        *,
+        exception,
+        invoice,
+        evaluation,
+        actor_id,
+        actor_roles=None,
+        org_settings=None,
+        ahead=NOTHING_ASKED,
     ) -> None:
         """Delegate the mutation to whichever resolver evaluate selected. Only
         reached when evaluate recommended auto_resolve (coordinator gate), so
@@ -98,4 +108,5 @@ class PoMismatchDispatcher(ExceptionResolver):
             actor_id=actor_id,
             actor_roles=actor_roles,
             org_settings=org_settings,
+            ahead=ahead,
         )

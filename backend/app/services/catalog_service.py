@@ -25,10 +25,10 @@ import logging
 import math
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import DateTime, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -49,6 +49,7 @@ from app.schemas.catalog import (
     GuidedBuyingVendor,
 )
 from app.schemas.organization import looks_like_http_url
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 from app.services.punchout_adapters import (
     PunchoutCart,
     PunchoutError,
@@ -56,6 +57,7 @@ from app.services.punchout_adapters import (
     UnknownPunchoutProviderError,
     get_punchout_adapter,
 )
+from app.services.punchout_return_check import generate_test_cookie
 from app.tenant import apply_entity_scope
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.minor_units import input_step
@@ -296,6 +298,7 @@ def start_punchout_session(
     entity_id: uuid.UUID | None,
     user_id: uuid.UUID,
     org_settings: dict | None,
+    test: bool = False,
 ) -> PunchoutSession:
     """Build a PunchOutSetupRequest via the adapter and persist a pending session.
 
@@ -303,16 +306,24 @@ def start_punchout_session(
     (so it gets an id) but does NOT commit — the router commits with the audit
     row. Raises :class:`PunchoutError` (PII-free code) when the catalog is not a
     punch-out catalog, has no URL, or the adapter is not configured.
+
+    ``test`` starts an administrator's test of the supplier's returns (decisions
+    §991): the same setup, checks and secret-host binding, under a BuyerCookie
+    that marks the session as one no buyer route will show or convert. A test
+    may run on an inactive catalog, so a supplier can be checked before buyers
+    are let in; a buyer's session may not (decisions §999).
     """
     if catalog.catalog_type != CatalogType.punchout:
         raise PunchoutError("catalog_not_punchout")
+    if not catalog.is_active and not test:
+        raise PunchoutError("catalog_inactive")
     # A row saved before the schema accepted only http(s) can still hold any
     # scheme; it is no usable URL, and the shared secret is never sent to it.
     if not catalog.punchout_url or not looks_like_http_url(catalog.punchout_url):
         raise PunchoutError("no_punchout_url")
 
     adapter = resolve_punchout_adapter(org_settings)
-    buyer_cookie = generate_buyer_cookie()
+    buyer_cookie = generate_test_cookie(tenant_slug) if test else generate_buyer_cookie()
     ctx = PunchoutSetupContext(
         catalog_name=catalog.name,
         punchout_url=catalog.punchout_url,
@@ -409,23 +420,20 @@ def check_cart_line(item) -> tuple[Decimal, Decimal]:
     return fitted_qty, fitted_price
 
 
-def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
-    """Store a returned supplier cart on a pending session.
+def check_returned_cart(cart: PunchoutCart) -> tuple[list[dict], Decimal, str]:
+    """The ``(lines, total, currency)`` a returned cart would be stored as, or a
+    :class:`PunchoutError` saying why it can't be. Writes nothing.
 
-    Normalizes cart lines into the JSONB blob (money as string-``Decimal``),
-    sets the exact ``cart_total`` (recomputed from the lines, never trusted from
-    the wire), and flips status ``pending → returned``. Returns the total.
+    The lines are normalized for the JSONB blob (money as string-``Decimal``)
+    and the total is recomputed from them, never trusted from the wire.
 
-    **Refuses a mixed-currency cart** (:class:`PunchoutError`
-    ``mixed_cart_currency``): ``PunchoutCart.total`` sums every line's face
-    value, and money in two currencies is not summable. **Refuses a line, or an
-    empty cart, with no currency** (``invalid_cart_currency``, via
-    :func:`normalize_cart_currency`): no adapter defaults one. Both checks live
-    here, at the one chokepoint every adapter's cart passes through, rather
-    than in each parser.
+    **Refuses a mixed-currency cart** (``mixed_cart_currency``):
+    ``PunchoutCart.total`` sums every line's face value, and money in two
+    currencies is not summable. **Refuses a line, or an empty cart, with no
+    currency** (``invalid_cart_currency``, via :func:`normalize_cart_currency`):
+    no adapter defaults one. Both checks live here, at the one chokepoint every
+    adapter's cart passes through, rather than in each parser.
     """
-    from datetime import UTC, datetime
-
     for it in cart.items:
         # Stored at the columns' scale, so the blob reads as the requisition
         # line will (`12.50`, not the supplier's `12.5000`).
@@ -453,6 +461,14 @@ def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal
     total = cart.total  # exact Decimal, recomputed from the lines
     if total >= _MAX_MONEY:
         raise PunchoutError("invalid_cart_line")
+    return items, total, currency
+
+
+def apply_returned_cart(session: PunchoutSession, cart: PunchoutCart) -> Decimal:
+    """Store a returned supplier cart on a pending session and flip it
+    ``pending → returned``. Returns the total. Raises what
+    :func:`check_returned_cart` refuses, leaving the session as it was."""
+    items, total, currency = check_returned_cart(cart)
     session.cart_items = items
     session.cart_total = total
     session.currency = currency
@@ -517,6 +533,110 @@ async def session_cart_wait(
     §916)."""
     now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
     return cart_overdue_in_seconds(session, refusal_code=refusal_code, now=now)
+
+
+#: The two statuses a buyer can still act on: the panel lists them (decisions
+#: §939) and a discard closes them (§970). Everything else is closed for good.
+OPEN_SESSION_STATUSES = (PunchoutSessionStatus.pending, PunchoutSessionStatus.returned)
+
+#: The audit actions that close a session nobody converted (decisions §970).
+SESSION_CANCELLED_ACTION = "punchout.session_cancelled"
+SESSION_EXPIRED_ACTION = "punchout.session_expired"
+
+
+class SessionNotOpen(Exception):
+    """A discard asked of a session that is already ``converted`` or ``expired``."""
+
+
+def discard_session(session: PunchoutSession) -> PunchoutSessionStatus | None:
+    """Close an open session its buyer no longer wants (decisions §970).
+
+    ``pending`` / ``returned`` become ``cancelled`` and the status it left is
+    returned, for the audit row. A session already ``cancelled`` returns
+    ``None``: the caller writes nothing and answers as if it had just closed
+    it. ``converted`` / ``expired`` raise :class:`SessionNotOpen`. The cart of
+    a returned session stays on the row as the record of what was discarded;
+    nothing reads the cart of a session that is not ``returned``.
+
+    The caller holds the row lock (the return route and convert take the same
+    one), so a cart cannot land on, or a requisition come from, a session this
+    has closed.
+    """
+    was = PunchoutSessionStatus(session.status)
+    if was == PunchoutSessionStatus.cancelled:
+        return None
+    if was not in OPEN_SESSION_STATUSES:
+        raise SessionNotOpen(str(was))
+    session.status = PunchoutSessionStatus.cancelled
+    return was
+
+
+def _db_clock():
+    # Typed, so subtracting a ``timedelta`` binds an interval.
+    return func.clock_timestamp(type_=DateTime(timezone=True))
+
+
+async def expire_abandoned_sessions(
+    db: AsyncSession, *, older_than: timedelta, batch_size: int
+) -> int:
+    """Move every ``pending`` session started more than ``older_than`` ago to
+    ``expired``, each with its audit row (decisions §970). Returns how many.
+
+    Only ``pending``: a ``returned`` session holds a cart the buyer has not
+    decided on, and it is theirs to convert or discard. Age is read from
+    ``created_at`` against the database's own clock (the one that stamped it,
+    decisions §916). In batches, each its own transaction, rows another
+    transaction holds (a cart landing, a discard) skipped: the next tick reads
+    them again. An expired row leaves the candidate set, so the loop ends.
+    """
+    expired = 0
+    while True:
+        batch = (
+            (
+                await db.execute(
+                    select(PunchoutSession)
+                    .where(
+                        PunchoutSession.status == PunchoutSessionStatus.pending,
+                        PunchoutSession.created_at < _db_clock() - older_than,
+                    )
+                    .order_by(PunchoutSession.created_at, PunchoutSession.id)
+                    .limit(batch_size)
+                    .with_for_update(of=PunchoutSession, skip_locked=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not batch:
+            await db.rollback()
+            return expired
+        events = []
+        for session in batch:
+            session.status = PunchoutSessionStatus.expired
+            events.append(
+                AuditEvent(
+                    correlation_id=uuid.uuid4(),
+                    actor_id=None,  # the system; the buyer did nothing
+                    action=SESSION_EXPIRED_ACTION,
+                    entity_type="punchout_session",
+                    entity_id=session.id,
+                    details={
+                        "catalog_id": str(session.catalog_id),
+                        "provider": session.provider,
+                        "started_at": session.created_at.isoformat(),
+                        "expired_after_hours": int(older_than.total_seconds() // 3600),
+                    },
+                )
+            )
+        # The statuses are written before the rows are sent, so a write that
+        # fails sends nothing. A tenant database holds one organization, so
+        # the batch has one (decisions §1009).
+        await db.flush()
+        await dispatch_audit_batch(db, organization_id=batch[0].organization_id, events=events)
+        await db.commit()
+        expired += len(batch)
+        if len(batch) < batch_size:
+            return expired
 
 
 def build_requisition_lines_from_cart(session: PunchoutSession) -> list[RequisitionLineItem]:

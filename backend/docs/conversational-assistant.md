@@ -93,7 +93,9 @@ inside the adapter instead.
   the ten tools as Anthropic tool schemas, and a manual tool-use loop capped at
   `FEOH_ASSISTANT_MAX_TOOL_HOPS`. The model id resolves from config
   (`FEOH_ASSISTANT_MODEL` → falls back to `FEOH_EXTRACTION_MODEL`) — never
-  hardcoded. `max_tokens` is 16000 per hop, because thinking counts toward it
+  hardcoded. A tenant that chose the US region has every hop sent with
+  `inference_geo: "us"` ([`docs/data-residency.md`](../../docs/data-residency.md#where-claude-processes-requests)).
+  `max_tokens` is 16000 per hop, because thinking counts toward it
   on current models. Every assistant turn is echoed back unchanged on a
   tool-use hop, thinking blocks included — the streaming path rebuilds each
   thinking block from its `thinking_delta` / `signature_delta` events, since a

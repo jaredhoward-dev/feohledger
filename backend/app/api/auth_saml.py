@@ -56,6 +56,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import create_access_token_with_jti
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import (
     SAML_LOGIN_UNVERIFIED,
     SAML_LOGIN_UNVERIFIED_DETAIL,
@@ -343,7 +344,11 @@ def _response_in_response_to(auth: OneLogin_Saml2_Auth) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/config", response_model=SAMLConfigPublic)
+@router.get(
+    "/config",
+    response_model=SAMLConfigPublic,
+    responses=refusal_responses({404: "Unknown workspace."}),
+)
 async def saml_config(
     slug: str | None = None,
     host: str | None = Header(default=None),
@@ -366,7 +371,12 @@ async def saml_config(
     return SAMLConfigPublic(enabled=True, provider=config.provider, sso_only=is_sso_only(scoped))
 
 
-@router.get("/login")
+@router.get(
+    "/login",
+    responses=refusal_responses(
+        {400: "SAML is not configured, or not correctly.", 404: "Unknown workspace."}
+    ),
+)
 async def saml_login(
     slug: str | None = None,
     host: str | None = Header(default=None),
@@ -431,7 +441,12 @@ async def saml_login(
     return response
 
 
-@router.post("/acs")
+@router.post(
+    "/acs",
+    responses=refusal_responses(
+        {400: "The SAML response is malformed, or the sign-in expired.", 404: "Unknown workspace."}
+    ),
+)
 async def saml_acs(request: Request, db: AsyncSession = Depends(get_control_db)):
     """Assertion Consumer Service. Verifies the signed SAMLResponse, recovers
     the tenant from server-minted RelayState, blocks replay, JIT-provisions,
@@ -604,7 +619,11 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_control_db))
     return RedirectResponse(f"{bridge}?{urlencode({'code': code})}", status_code=303)
 
 
-@router.post("/exchange", response_model=SAMLExchangeResponse)
+@router.post(
+    "/exchange",
+    response_model=SAMLExchangeResponse,
+    responses=refusal_responses({400: "The sign-in link has expired, or the sign-in was refused."}),
+)
 async def saml_exchange(body: SAMLExchangeRequest):
     """The SPA bridge swaps the one-time handoff code for the JWT (in the
     response body — never a URL)."""
@@ -627,7 +646,10 @@ async def saml_exchange(body: SAMLExchangeRequest):
     )
 
 
-@router.get("/metadata")
+@router.get(
+    "/metadata",
+    responses=refusal_responses({404: "Unknown workspace, or SAML is not configured for it."}),
+)
 async def saml_metadata(slug: str, db: AsyncSession = Depends(get_control_db)):
     """SP EntityDescriptor metadata XML so an admin can register our SP at the
     IdP. No secrets (only the public SP cert if AuthnRequest signing is on)."""

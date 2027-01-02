@@ -184,7 +184,12 @@ def _budget_exceeded_http(exc: AssistantBudgetExceeded) -> HTTPException:
 @router.post(
     "/copilot",
     response_model=ChatResponse,
-    responses=refusal_responses({409: "The caller is no longer a member of this workspace."}),
+    responses=refusal_responses(
+        {
+            404: "The cash-flow copilot is turned off.",
+            409: "The caller is no longer a member of this workspace.",
+        }
+    ),
 )
 async def copilot(
     body: ChatRequest,
@@ -233,7 +238,9 @@ async def copilot(
     )
 
 
-@router.post("/copilot/stream")
+@router.post(
+    "/copilot/stream", responses=refusal_responses({404: "The cash-flow copilot is turned off."})
+)
 async def copilot_stream(
     body: ChatRequest,
     consolidated: bool = Query(default=False, description=_CONSOLIDATED_DESC),
@@ -389,7 +396,10 @@ DRAFT_RUN_NO_RUN_CURRENCY = "draft_run_no_run_currency"
     "/plans/{plan_id}/draft-run",
     response_model=DraftRunResponse,
     responses=refusal_responses(
-        {409: "Nothing in the plan can be staged, or its invoices share no currency."}
+        {
+            404: "The cash-flow copilot is turned off.",
+            409: "Nothing in the plan can be staged, or its invoices share no currency.",
+        }
     ),
 )
 async def draft_run_from_plan(
@@ -593,7 +603,13 @@ async def draft_run_from_plan(
     )
 
 
-@router.post("/plans/{plan_id}/capture-discounts", response_model=CaptureDiscountsResponse)
+@router.post(
+    "/plans/{plan_id}/capture-discounts",
+    response_model=CaptureDiscountsResponse,
+    responses=refusal_responses(
+        {404: "The cash-flow copilot is turned off.", 409: "The plan is stale."}
+    ),
+)
 async def capture_discounts_from_plan(
     plan_id: str,
     body: CashFlowPlanReplay,
@@ -783,7 +799,12 @@ def _detail(row: CashPlan, *, has_draft_run: bool) -> SavedPlanDetail:
 @router.post(
     "/plans/{plan_id}/save",
     response_model=SaveCashPlanResponse,
-    responses=refusal_responses({409: "The plan could not be reproduced from its own parameters."}),
+    responses=refusal_responses(
+        {
+            404: "The cash-flow copilot is turned off.",
+            409: "The plan could not be reproduced from its own parameters.",
+        }
+    ),
 )
 async def save_plan(
     plan_id: str,
@@ -943,7 +964,11 @@ async def save_plan(
     )
 
 
-@router.get("/plans", response_model=list[SavedPlanSummary])
+@router.get(
+    "/plans",
+    response_model=list[SavedPlanSummary],
+    responses=refusal_responses({404: "The cash-flow copilot is turned off."}),
+)
 async def list_saved_plans(
     limit: int = Query(default=20, ge=1, le=100),
     consolidated: bool = Query(

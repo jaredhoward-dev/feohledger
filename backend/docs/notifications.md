@@ -96,7 +96,7 @@ transaction.
 | `invoice_rejected` | `transition_invoice → rejected` | invoice uploader |
 | `invoice_paid` | `transition_invoice → paid` (payment webhook / ERP webhook / ERP-sync) | invoice uploader + every `ap_manager` in the org |
 | `chat_message` | supplier posts on the portal → every `ap_manager`; AP posts with @mentions → the mentioned AP users (poster excluded) | see below |
-| `ai_invoice_usage` | the org crosses 80% / 100% of its plan's monthly AI-read-invoice allowance, or its AI spending cap (`services/billing/ai_usage_notices.py`, checked after every billable read and by the `billing-ai-overage` sweep) | every org `admin` — once per threshold per UTC month, claimed under the org row lock (`billing.md` § Notices). `entity_type="billing"`, `entity_id` NULL |
+| `ai_invoice_usage` | the org crosses 80% / 100% of its plan's monthly AI-read-invoice allowance, or its AI spending cap (`services/billing/ai_usage_notices.py`, checked after every billable read and by the `billing-ai-overage` sweep) | every org `admin` — once per threshold and limit per UTC month (an upgrade or a new cap has its own, decisions §1025), claimed under the org row lock (`billing.md` § Notices). `entity_type="billing"`, `entity_id` NULL |
 | `erp_connection_expiring` | the org's OAuth ERP connection (QuickBooks Online, Xero, …) is inside a refresh-token expiry lead (30 / 7 / 1 days by default), or the provider refused it and it needs reconnecting (`services/erp_connection_health.py`, sweep `erp-connection-health`, decisions §295) | every org `admin` — once per (reported expiry, lead), and once per lost connection; marker in `settings.erp.oauth`. `entity_type="organization"`, `entity_id` NULL |
 | `erp_call_quota` | the org passes 80% of its daily share of an ERP API quota several tenants share (Blackbaud's SKY platform key), uses all of it, or the provider says the subscription's quota is used (a 403 + `Retry-After`, or our own count of the key) — `services/erp_call_budget.py`, raised inline by the adapter's call, decisions §322 | every org `admin` (delivered by `erp_connection_health.notify_org_admins`) — once per notice per UTC day, claimed by a Redis SET NX and released when nobody could be told. `entity_type="organization"`, `entity_id` NULL |
 | `erp_bill_flagged` | a `duplicate` / `fraud_flag` opens on an invoice whose bill is already in the ERP (`sent_to_erp` / `posted_in_erp` with an `erp_document_id`) — `services/erp_bill_void.notify_flag_on_posted_bill`, called from `exception_service.create_exception`, decisions §539 | every active user whose effective permissions include `payment.void` (`notification_dispatch.resolve_permission_user_ids`: admin + cfo by default, a custom role granting it too, not an AP manager), since the message tells its reader to void the bill (decisions §542). Runs in a savepoint. Names the invoice number and the kind of flag only. `entity_type="exception"`, `entity_id` the flag (opens `/exceptions?id=`, which offers the ERP void) |
@@ -105,7 +105,7 @@ transaction.
 | `partner_linked` | a partner links this workspace as one of its clients: attached with this workspace's link code (`POST /api/partner/children`) or provisioned under the partner (`POST /api/partner/children/provision`) — `partner_link_notices.notify_partner_linked`, after the link's commit, decisions §679 | this workspace's admins. Names the partner and this workspace (each shortened to 100 characters), says what the partner can and cannot do and how to undo it; opens Settings → Join a partner, which shows "Managed by <partner>". Email in the recipient's locale (six) |
 | `erasure_deferred` | a person's own account deletion (`POST /api/auth/account/erasure`) is deferred by this workspace's open records — `erasure_deferral_notices.notify_erasure_deferred`, after the deferral's commit, on this workspace's own database, once per request (made again while it waits, it updates the standing deferral and sends nothing), decisions §866 | this workspace's admins, except the person themselves. The received date, how many open records hold it and of how many kinds, and the date an answer is due (received + one calendar month); counts in the locale's plural form, dates in its long form; counts and dates only. `entity_type` `privacy_request`, `entity_id` the deferred request; opens `/admin/privacy`, where the deferral's kinds, links and override are. Email in the recipient's locale (six) |
 | `erasure_extension_undelivered` | SES reports a permanent bounce or a complaint about the email telling a person that the time to answer their own erasure request was extended, and that takes the request's `extension_emailed_at` back — `erasure_deferral_notices.notify_extension_undelivered`, called by `email_delivery_events.apply_undelivered` in the same transaction (row locked, the notices in a savepoint), so once per cleared stamp whatever SES sends again; a notice that fails leaves the clearing. Off with SES events (`FEOH_SES_EVENTS_SECRET` empty, the default). Decisions §887 | this workspace's admins, except the person themselves; nobody when the request was answered or the person's account is erased. The received date, the date the answer is now due, and the day the person must be told by (worded as past once it is); dates only, not the reason. `entity_type` `privacy_request`, `entity_id` the request; opens `/admin/privacy`, whose row shows the reason and asks for the same. Email in the recipient's locale (six) |
-| `approvals_handed_over` | a leave, a person's own account deletion or the workspace's erasure hands a member's place in active workflows (or a draft or running experiment on one) to the workspace's owner — `approval_handover.Handover.record`, in the same transaction as the handover's audit rows (the notices in a savepoint, so one that fails leaves the handover), decisions §868, §957. Not sent when only invoices move: the owner is told of each of those as `invoice_assigned` | this workspace's admins, except the person themselves. Names each workflow moved (an experiment as "<workflow> (A/B test)") and every level that now names the owner alone ("<workflow>, level N", or "approval step" for a single step): an invoice the owner enters there is refused to them by segregation of duties and waits until an admin adds another approver. Names neither the person nor the owner, and the title names nothing; the workflow names are the workspace's own, escaped in the HTML. `entity_type` `workflow_definition`, `entity_id` the first workflow moved; opens `/workflows`. Email in the recipient's locale (six) |
+| `approvals_handed_over` | a leave, a person's own account deletion or the workspace's erasure hands a member's place in active workflows (or a draft or running experiment on one) to the workspace's owner — `approval_handover.Handover.record`, in the same transaction as the handover's audit rows (the notices in a savepoint, so one that fails leaves the handover), decisions §868, §957. A leave and an erasure commit the workspace (and, on a person's own account deletion, every other workspace that hands over) before the control plane, so the in-app rows land with the move they describe, but the email and push go with the control plane's commit (`Handover.send_admin_notice_with`, `post_commit.move_post_commit_jobs`): a leave or an erasure that then fails emails nobody that the member is gone (decisions §962, §992). An email not sent for that reason, or lost to a crash after the commit, is not sent later: the in-app row is the lasting notice. Not sent when only invoices move: the owner is told of each of those as `invoice_assigned` | this workspace's admins, except the person themselves. Names each workflow moved (an experiment as "<workflow> (A/B test)") and every level that now names the owner alone ("<workflow>, level N", or "approval step" for a single step): an invoice the owner enters there is refused to them by segregation of duties and waits until an admin adds another approver. Names neither the person nor the owner, and the title names nothing; the workflow names are the workspace's own, escaped in the HTML. `entity_type` `workflow_definition`, `entity_id` the first workflow moved; opens `/workflows`. Email in the recipient's locale (six) |
 
 `ap_manager` recipients are resolved against the control plane via
 `notification_dispatch.resolve_role_user_ids(org_id, "ap_manager")`.
@@ -523,7 +523,7 @@ A send site has two ways in:
   `EmailMessage.locale`), indented `Label: value` lines become a set-off panel,
   four or more lines stay monospace, and each button's raw URL is repeated at the
   end for a client that won't follow it. Most senders — invites, password
-  resets, sign-in codes, scheduled reports, workflow email steps — take this
+  resets, sign-in codes, scheduled reports — take this
   path, and a new send site gets it for free.
 - **Hand-write the body** from the layout's blocks (`email_paragraph`,
   `email_button`, `email_note`, `email_credentials`, `email_fallback_link`), as
@@ -606,15 +606,13 @@ refresh it, and nothing fetches it at run time.
 | A supplier's name | `vendor_name_for_email`: every word kept, a web address in it defanged |
 | A white-label product name (From name, header, footer, `<title>`, default button) | `branding.brand_name_in_mail`: every word kept, a web address in it defanged (decisions §937, `docs/white-label.md` § Emails) |
 | A reason, or a reviewer's message to a supplier | `free_text_for_email` with `MAX_REASON_LENGTH`: every word kept |
-| A workflow email step's body, a scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
+| A scheduled report's rows | `lines_for_email`: line breaks, spacing and length kept |
 
-The app shows typed text as typed, except the workflow simulation, whose email
-step previews the subject the mail would carry. So a `RenderedNotification` carries both
-copies: `title` / `body_text` are the in-app row (and the push line), and a sender
-of mail uses `mail_subject`, `mail_text` and `body_html`. The last two rows of the
-table are an admin's own words, filtered because their recipients can be anyone:
-`to_addresses` and a schedule's `recipients` are free-form addresses, and both
-carry what suppliers typed. A new mail that prints typed text any other way
+The app shows typed text as typed and a mail does not. So a
+`RenderedNotification` carries both copies: `title` / `body_text` are the in-app row (and the push line), and a sender
+of mail uses `mail_subject`, `mail_text` and `body_html`. The last row of the
+table is filtered because its recipients can be anyone: a schedule's
+`recipients` are free-form addresses, and the rows carry what suppliers typed. A new mail that prints typed text any other way
 fails `tests/test_email_names_static.py`, whose exemptions each state a reason;
 `tests/test_email_typed_text.py` builds the mails with hostile values.
 
@@ -911,9 +909,16 @@ third per-event switch: a push is the bell's notice shown on the lock screen.
 
 - **What a push carries:** the in-app title (localized to the recipient's
   `locale`, as their email is), no body, and a `data` map of opaque ids:
-  `event_type`, `entity_type`, `entity_id`, and `invoice_id` for an invoice
-  event — the key the app's tap handler opens
-  (`PushService.openFromNotification`). No amount, bank, tax or contact data.
+  `event_type`, `entity_type`, `workspace_id` (the organization's id, never its
+  name or slug), `entity_id`, and `invoice_id` for an invoice event. The app's tap handler (`PushService.openFromNotification`) opens what
+  the in-app row for the same notice would (decisions §1001); app builds before
+  that read `invoice_id` only. No amount, bank, tax or contact data.
+- **A tap opens a record only in the workspace the push was sent for**
+  (decisions §1029). A push stays in the phone's tray after its session ends,
+  so the app compares `workspace_id` with `/api/auth/me`'s `organization_id`.
+  In another workspace, or with no `workspace_id`, the tap opens the
+  notification center of the one signed in. A tap made at the sign-in screen
+  opens after a sign-in to its own workspace and is dropped after any other.
 - **Adapters** (`FEOH_PUSH_PROVIDER`, platform-wide):
 
   | Provider | What it does |

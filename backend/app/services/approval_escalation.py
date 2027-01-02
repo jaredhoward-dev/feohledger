@@ -56,7 +56,6 @@ from app.services.workflow_engine import (
     ensure_workflow_instance,
     resolve_active_workflow_definition,
 )
-from app.services.workflow_step_types import steps_of
 
 logger = logging.getLogger(__name__)
 
@@ -234,16 +233,17 @@ async def _surface_conflict(
 ) -> bool:
     """Open the ``approval_chain_conflict`` exception for an instance the sweep
     could not escalate, when its chain can never clear
-    (``approval_chain_conflict.surface_segregation_conflict``). Returns whether
+    (``approval_chain_conflict.refresh_conflict_rows``), and close one whose
+    reason no longer holds. Returns whether
     one was opened; the caller commits it."""
-    from app.services.approval_chain_conflict import surface_segregation_conflict
+    from app.services.approval_chain_conflict import refresh_conflict_rows
 
     inst = await db.get(WorkflowInstance, instance_id)
     if inst is None or inst.state != "active":
         return False
     # The invoice row lock, read fresh, BEFORE anything decides: the caller's
     # rollback released the instance lock, so an approval or a second replica may
-    # have moved this invoice since. `surface_segregation_conflict` serialises
+    # have moved this invoice since. `refresh_conflict_rows` serialises
     # its check-then-insert on this same lock (decisions §806); taking it here
     # first also makes the status and implicated set it reads current. The
     # session holds no pending edits after the rollback, so `populate_existing`
@@ -263,9 +263,7 @@ async def _surface_conflict(
     await db.refresh(inst)
     if inst.state != "active":
         return False
-    return (
-        await surface_segregation_conflict(db, invoice, inst, org_settings=org_settings) is not None
-    )
+    return (await refresh_conflict_rows(db, invoice, inst, org_settings=org_settings)).changed
 
 
 @dataclass
@@ -321,15 +319,15 @@ async def escalate_once(*, now: datetime | None = None) -> EscalateResult:
 
 
 def _has_chain_step(definition: WorkflowDefinition | None) -> bool:
-    """Whether ``definition`` has an approval step run as a chain: the Python
-    reading of ``approval_chain.CHAIN_SNAPSHOT_MARKERS``, which is what the
-    sweep's own candidate query asks of a frozen snapshot."""
-    if definition is None:
-        return False
-    return any(
-        isinstance(step.get("config"), dict) and step["config"].get("approver_strategy") == "chain"
-        for step in steps_of(definition.steps_config, "approval")
-    )
+    """Whether the approval step of ``definition`` that governs an invoice is a
+    chain: the reading ``review.resolve_approval_config`` makes of it, and so
+    the one :func:`_prepare_for_escalation` makes of the snapshot once frozen
+    (decisions §997). Narrower than ``approval_chain.CHAIN_SNAPSHOT_MARKERS``,
+    which the candidate query uses as a pre-filter and which any approval step
+    can match: a second one, or one of two under different names."""
+    from app.services.review import _approval_step_of, _runs_as_chain
+
+    return definition is not None and _runs_as_chain(_approval_step_of(definition.steps_config))
 
 
 async def _give_instances_to_reviews(db: AsyncSession, db_name: str, *, page_size: int) -> int:
@@ -352,10 +350,11 @@ async def _give_instances_to_reviews(db: AsyncSession, db_name: str, *, page_siz
     and the other finds it. The status is read again under the lock too: an
     invoice approved or rejected since the page was read is left alone.
 
-    **No active workflow, or one with no approval chain,** and nothing is
-    written: with no workflow there is nothing to freeze, and without a chain
-    the pages below never read the instance, so freezing it here would only stop
-    a later edit of the workflow reaching the invoice. Such an invoice gets its
+    **No active workflow, or one whose governing approval step is no chain**
+    (:func:`_has_chain_step`), and nothing is written: with no workflow there is
+    nothing to freeze, and without a chain the pages below pass nothing on, so
+    freezing it here would only stop a later edit of the workflow reaching the
+    invoice. Such an invoice gets its
     instance from its first approval, as before. The answer is read once per
     entity per sweep, before any lock is taken.
 

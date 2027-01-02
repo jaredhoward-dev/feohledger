@@ -19,6 +19,12 @@ from app.services.approval_chain import (
     SoleUserLookup,
     UnreadableApprovalStep,
 )
+from app.services.outside_answers import (
+    NOTHING_ASKED,
+    OutsideAnswerOutdated,
+    OutsideAnswers,
+    settle,
+)
 from app.services.rag import store_embedding
 from app.services.vendor_priors import record_corrections
 from app.services.workflow_engine import (
@@ -568,24 +574,55 @@ async def cfo_signature_required(
         return False
 
 
-def _escalation_will_come(instance, *, changed_fields: Collection[str] = ()) -> bool:
-    """Whether the escalation sweep will reach the chain on ``instance``, as
+def _escalation_will_come(
+    instance,
+    invoice: Invoice,
+    approval_config: Mapping,
+    *,
+    changed_fields: Collection[str] = (),
+) -> bool:
+    """Whether the escalation sweep will reach ``invoice``'s chain, as
     ``approval_chain.refuse_before_escalation`` needs to know before it tells
-    somebody to wait: the sweep is switched on, and the invoice is stored with
-    an active workflow whose own steps are a chain, which is where the sweep
-    looks. ``instance`` is the row as it was before this approval, ``None`` when
-    there was none: a refusal takes back whatever the approval created. The same
-    goes for a correction to a figure or a routing input, so with one the chain
-    left behind may be another chain."""
+    somebody to wait: the sweep is switched on, and it will find a chain to
+    pass on.
+
+    ``instance`` is the row as it was before this approval, ``None`` when there
+    was none: a refusal takes back whatever the approval created. The same goes
+    for a correction to a figure or a routing input, so with one the chain left
+    behind may be another chain.
+
+    **With an instance** the answer is read from its own frozen steps, never the
+    live definition: it is active, and its approval step is a chain.
+
+    **With none** the sweep still comes: its next tick gives an invoice in
+    review its instance, frozen from the active workflow of its entity, and
+    sweeps it in the same tick (``approval_escalation._give_instances_to_reviews``,
+    decisions §941). So the answer is read from ``approval_config``, which the
+    caller resolved through :func:`resolve_approval_config`: with no instance
+    that is the active workflow's approval step, the steps the sweep will
+    freeze and the reading its own ``_prepare_for_escalation`` then makes of
+    them. Answering "no" here let a signature the level's escalation needed be
+    spent in the minutes before that tick (decisions §972). An invoice outside
+    review gets no instance from the sweep, and a workspace with no active
+    workflow has no chain: both are "no", as before.
+    """
     from app.config import settings
     from app.services.approval_chain import CHAIN_RESET_FIELDS
 
-    if instance is None or not settings.approval_escalation_enabled:
+    if not settings.approval_escalation_enabled:
         return False
     if CHAIN_RESET_FIELDS.intersection(changed_fields):
         return False
+    if instance is None:
+        return awaiting_review(invoice) and _runs_as_chain(approval_config)
     step = _approval_step_of(getattr(instance, "steps_config_snapshot", None))
-    return instance.state == "active" and step.get("approver_strategy") == "chain"
+    return instance.state == "active" and _runs_as_chain(step)
+
+
+def _runs_as_chain(approval_step: Mapping) -> bool:
+    """Whether an approval step, as :func:`_approval_step_of` reads it from a
+    frozen snapshot or from the active workflow, is run as a chain."""
+    return approval_step.get("approver_strategy") == "chain"
 
 
 async def _refuse_unreadable(
@@ -1195,7 +1232,7 @@ async def review_refusals(
                 approvers=approvers,
                 seat_signers=seat_signers,
             )
-            if _escalation_will_come(instance):
+            if _escalation_will_come(instance, invoice, approval_config):
                 await refuse_before_escalation(
                     db,
                     scratch,
@@ -1461,6 +1498,7 @@ async def approve_invoice(
     receipt_recorders: Collection[str] | None = None,
     inspection_recorders: Collection[str] | None = None,
     sole_user: SoleUserLookup | None = None,
+    ahead: OutsideAnswers = NOTHING_ASKED,
 ) -> Invoice:
     """Approve ``invoice`` as ``actor_id`` — the one door every approval path
     (in-app single and bulk, email / Slack / Teams links, mobile, the exception
@@ -1472,6 +1510,14 @@ async def approve_invoice(
     up here. Either way they are re-read after a correction, which can re-point
     the invoice at another PO. ``sole_user`` is the batch's one
     ``approval_chain.SoleUserLookup`` for the same reason.
+
+    ``corrections`` re-run the invoice's checks, which can need an exchange
+    rate or the anomaly model's verdict. Neither is ever asked for from here,
+    under the caller's locks: ``ahead`` holds the answers in hand, and
+    ``outside_answers.OutsideAnswerNeeded`` is raised when one is missing. The
+    caller then rolls its whole transaction back, asks, and approves again from
+    its lock (``with_outside_answers``, or the exception agents' coordinator;
+    decisions §994). Without corrections nothing is asked.
     """
     from app.services.approval_chain import (
         advance_approval_chain,
@@ -1493,12 +1539,13 @@ async def approve_invoice(
     had_instance = instance is not None
     if instance is None:
         instance = await ensure_workflow_instance(db, invoice)
-    from app.services.approval_steps_repair import restore_replaced_steps
+    from app.services.approval_steps_repair import audit_restored_steps, put_back_replaced_steps
 
-    # For a change that reached the figures by no edit door (a re-read).
-    await restore_replaced_steps(
-        db, invoice, instance, actor_id=actor_id, org_settings=org_settings
-    )
+    # For a change that reached the figures by no edit door (a re-read). Put
+    # back before the gates, which read the steps, and audited after the last of
+    # them: in `lambda` audit mode a row is out of a rollback's reach at once
+    # (decisions §1008).
+    restored = await put_back_replaced_steps(db, invoice, instance, org_settings=org_settings)
     approval_config: dict = await resolve_approval_config(db, invoice, instance)
 
     # Segregation of duties + the single-level named-approver gate, before any
@@ -1611,6 +1658,11 @@ async def approve_invoice(
                 db, invoice, currency_edited="currency" in after
             )
 
+        # The invoice stands as it will be signed. A missing outside answer
+        # ends the attempt here, before the correction is learned from, audited
+        # or judged by the money gates, which read the rate (decisions §994).
+        ahead = await settle(db, invoice, org_settings=org_settings, known=ahead)
+
         field_diff = build_field_diff(before, after, diff_fields)
 
         # Store vendor-consistent corrections in the correction cache so
@@ -1627,15 +1679,19 @@ async def approve_invoice(
         from app.services.invoice_warnings import refresh_warnings
 
         try:
-            await refresh_warnings(db, invoice, org_settings=org_settings)
+            await refresh_warnings(db, invoice, org_settings=org_settings, ahead=ahead)
+        except OutsideAnswerOutdated:
+            raise  # a check without its answer is never signed past
         except Exception as exc:  # noqa: BLE001
             _log.warning("refresh_warnings after corrections failed for %s: %s", invoice.id, exc)
 
         # The correction can take the invoice back under the steps an admin
         # replaced (decisions §945): their approvers decide it then.
-        if await restore_replaced_steps(
-            db, invoice, instance, actor_id=actor_id, org_settings=org_settings
-        ):
+        restored_now = await put_back_replaced_steps(
+            db, invoice, instance, org_settings=org_settings
+        )
+        if restored_now is not None:
+            restored = restored_now  # at most one: the first leaves none to put back
             approval_config = await resolve_approval_config(db, invoice, instance)
             await _identity_gates(
                 invoice,
@@ -1724,7 +1780,14 @@ async def approve_invoice(
         )
         # A seat on this very level that only its escalation can fill may need
         # the same person (`approval_wait_for_escalation`, decisions §922).
-        if had_instance and _escalation_will_come(instance, changed_fields=field_diff or ()):
+        # An invoice that had no instance is judged on the active workflow's
+        # steps, which the sweep's next tick freezes onto it (decisions §972).
+        if _escalation_will_come(
+            instance if had_instance else None,
+            invoice,
+            approval_config,
+            changed_fields=field_diff or (),
+        ):
             await refuse_before_escalation(
                 db,
                 instance,
@@ -1753,6 +1816,8 @@ async def approve_invoice(
             ),
             seat_signers=seat_signers,
         )
+        if restored is not None:
+            await audit_restored_steps(db, invoice, restored, actor_id=actor_id)
         # The level approver is now an approver of the invoice: a receipt or
         # inspection hold they cleared before signing is raised again
         # (decisions §422).
@@ -1799,9 +1864,12 @@ async def approve_invoice(
             )
             from app.services.approval_chain import chain_state_of
 
-            if chain_state_of(instance.state_data).get("current_level", 0) != approved_level:
+            moved_on = chain_state_of(instance.state_data).get("current_level", 0) != approved_level
+            if moved_on or restored is not None:
                 # The level cleared and the chain moved on: tell the next
-                # level it is their turn (decisions §667).
+                # level it is their turn (decisions §667). Or the steps were
+                # just put back, and whoever else this level names was never
+                # asked (decisions §1008).
                 from app.services.review_notifications import notify_awaiting_approvers
 
                 await notify_awaiting_approvers(
@@ -1814,6 +1882,8 @@ async def approve_invoice(
                 )
             await db.flush()
             return invoice
+    elif restored is not None:
+        await audit_restored_steps(db, invoice, restored, actor_id=actor_id)
 
     # All approvals satisfied (or single-level) — finalize
     from app.services.approval_chain import record_final_approval
@@ -2067,15 +2137,23 @@ async def _recall_approver_refusal(
 ) -> dict | None:
     """The refusal of a recall that would leave the invoice waiting for nobody:
     its approval step cannot be read, which the approval would refuse whoever
-    asks (decisions §885), or an approver it names is gone (§873)."""
+    asks (decisions §885), and no admin could replace it once back in review
+    (§1006), or an approver it names is gone (§873)."""
     from app.services.approval_chain import refuse_unapprovable_step
-    from app.services.approval_steps_repair import replaced_config_in_force
+    from app.services.approval_steps_repair import (
+        recall_can_be_repaired,
+        replaced_config_in_force,
+    )
     from app.services.workflow_approvers import nobody_left_to_approve
 
     approval_config = await resolve_approval_config(db, invoice, instance)
     try:
         refuse_unapprovable_step(invoice, approval_config, org_settings=org_settings)
     except UnreadableApprovalStep as exc:
+        if await recall_can_be_repaired(
+            db, invoice, instance, recaller_id=actor.id, org_settings=org_settings
+        ):
+            return None
         refusal = await _unreadable_refusal(db, invoice, instance, exc, org_settings=org_settings)
         return refusal.detail
     # The next approval would put these back first (decisions §945).
@@ -2136,7 +2214,9 @@ async def recall_refusal(
        (:func:`_intercompany_recall_refusal`) — the other side holds a copy of
        the approved figures and segregation set (§573);
     8. nobody could approve it again: its approval step holds a value no
-       approval can be decided on (``workflow_approval_invalid``, §885), or
+       approval can be decided on and no admin could replace its steps with the
+       active workflow's afterwards (``workflow_approval_invalid``, §885,
+       §1006), or
        (``invoice_recall_no_approver``)
        someone its frozen steps name can no longer approve here (§873). Last:
        its way out can be a delete, which 3 to 7 would refuse. The door holds
@@ -2189,6 +2269,24 @@ async def recall_refusal(
     return await _recall_approver_refusal(
         db, invoice, instance, actor=actor, org_settings=org_settings
     )
+
+
+async def recall_verdicts(
+    db: AsyncSession, invoice: Invoice, *, actor, org_settings: dict | None
+) -> dict:
+    """:func:`recall_refusal` as ``recall_approval`` for ``GET
+    /review-actions``. With it, only while the recall is allowed and leads to
+    steps nobody can approve under, ``recall_needs_new_steps: True``: an admin
+    has to replace them before anyone can approve again (decisions §1006)."""
+    from app.services.approval_steps_repair import recall_leaves_it_stuck
+
+    refusal = await recall_refusal(db, invoice, actor=actor, org_settings=org_settings)
+    verdicts: dict = {"recall_approval": refusal}
+    if refusal is None:
+        instance = await get_workflow_instance(db, invoice.id)
+        if recall_leaves_it_stuck(invoice, instance, org_settings=org_settings):
+            verdicts["recall_needs_new_steps"] = True
+    return verdicts
 
 
 async def recall_approval(

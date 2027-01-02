@@ -90,6 +90,7 @@ SWEEP_AUDIT_OUTBOX = "audit-outbox"
 SWEEP_OWNER_CLAIMS = "owner-claims"
 SWEEP_ERASURE_DEFERRAL = "erasure-deferral-close"
 SWEEP_SIGNUP_VERIFICATIONS = "signup-verification-purge"
+SWEEP_PUNCHOUT_SESSION_EXPIRY = "punchout-session-expiry"
 SWEEP_ERP_DATA_DELETION = "erp-data-deletion"
 
 #: Every sweep name → the ``Settings`` attribute that gates it. The mapping is
@@ -125,6 +126,7 @@ SWEEP_ENABLED_FLAGS: dict[str, str] = {
     SWEEP_OWNER_CLAIMS: "owner_claim_sweep_enabled",
     SWEEP_ERASURE_DEFERRAL: "erasure_deferral_sweep_enabled",
     SWEEP_SIGNUP_VERIFICATIONS: "signup_verification_purge_enabled",
+    SWEEP_PUNCHOUT_SESSION_EXPIRY: "punchout_session_expiry_enabled",
     SWEEP_ERP_DATA_DELETION: "erp_data_deletion_enabled",
 }
 

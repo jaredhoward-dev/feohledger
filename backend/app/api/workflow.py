@@ -32,11 +32,8 @@ from app.api.invoice_entry import (
     stamp_entry_editor,
     was_ever_approved,
 )
-from app.api.invoice_version import (
-    INVOICE_STALE_APPROVAL,
-    STALE_APPROVAL_MESSAGE,
-    matches_loaded_version,
-)
+from app.api.invoice_version import ApprovedVersion, ReviewStateSeen
+from app.api.openapi_refusals import refusal_responses
 from app.api.permissions import PERM_INVOICE_APPROVE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal, refuse_places_beyond
 from app.database import get_control_db
@@ -57,8 +54,9 @@ from app.schemas.workflow import (
 from app.services import paid_invoice_freeze
 from app.services import review as review_svc
 from app.services.approval_steps_repair import (
+    audit_restored_steps,
+    put_back_replaced_steps,
     replace_steps_verdicts,
-    restore_replaced_steps,
     steps_were_replaced,
 )
 from app.services.erp_send import schedule_auto_send, start_erp_send
@@ -70,6 +68,12 @@ from app.services.invoice_warnings import (
     reraise_holds_cleared_by_an_approver,
 )
 from app.services.memberships import load_member
+from app.services.outside_answers import (
+    NOTHING_ASKED,
+    OutsideAnswers,
+    settle,
+    with_outside_answers,
+)
 from app.services.storage import upload_invoice_file, upload_refusal_detail
 from app.services.workflow_approvers import naming_approvers
 from app.services.workflow_engine import (
@@ -316,7 +320,11 @@ async def workflow_action_refusals(
 # ---------- Stage 1: Upload ----------
 
 
-@router.post("/upload", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/upload",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses({400: "The file was refused (type, size or content)."}),
+)
 async def upload_invoice(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -417,7 +425,10 @@ async def upload_invoice(
         else:
             # No extraction — leave as new for manual entry
             await create_workflow_step(db, instance, "upload")
-            await refresh_warnings(db, invoice, org_settings=org.settings)
+            # No vendor link and no currency yet, so neither the anomaly rule
+            # nor the reporting amount has anything to ask outside; handing in
+            # no answers keeps it that way (decisions §977).
+            await refresh_warnings(db, invoice, org_settings=org.settings, ahead=NOTHING_ASKED)
             await db.commit()
             await db.refresh(invoice)
 
@@ -432,7 +443,16 @@ async def upload_invoice(
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
 
-@router.post("/{invoice_id}/extract")
+@router.post(
+    "/{invoice_id}/extract",
+    responses=refusal_responses(
+        {
+            400: "The invoice has no file to read.",
+            404: "No such invoice.",
+            409: "The invoice's status does not allow a read, or it has already been approved.",
+        }
+    ),
+)
 async def trigger_extraction(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -506,7 +526,12 @@ async def trigger_extraction(
     }
 
 
-@router.post("/{invoice_id}/reset-extraction")
+@router.post(
+    "/{invoice_id}/reset-extraction",
+    responses=refusal_responses(
+        {404: "No such invoice.", 409: "The invoice is not waiting for a read."}
+    ),
+)
 async def reset_extraction(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -546,7 +571,16 @@ async def reset_extraction(
 # ---------- Stage 2: Review ----------
 
 
-@router.post("/{invoice_id}/assign", response_model=AssignReviewerResponse)
+@router.post(
+    "/{invoice_id}/assign",
+    response_model=AssignReviewerResponse,
+    responses=refusal_responses(
+        {
+            404: "No such invoice or reviewer.",
+            409: "The invoice is not in review, or this person cannot approve it.",
+        }
+    ),
+)
 async def assign_reviewer(
     invoice_id: uuid.UUID,
     body: AssignReviewerRequest,
@@ -613,7 +647,7 @@ async def assign_reviewer(
     return AssignReviewerResponse.from_assignment(invoice, notified=notified)
 
 
-@router.get("/{invoice_id}/review-actions")
+@router.get("/{invoice_id}/review-actions", responses=refusal_responses({404: "No such invoice."}))
 async def review_actions(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -632,7 +666,7 @@ async def review_actions(
     `/send-to-erp` and `/retry-erp`'s, :func:`resubmit_refusal` `/resubmit`'s,
     ``invoice_entry.manage_file_refusal`` the `/file` routes',
     ``invoice_entry.edit_financials_refusal`` what `PATCH` (on a financial
-    field) and `PUT /line-items` would answer (decisions §370),
+    field) and `PUT /line-items` would answer (decisions §370, §996),
     ``paid_invoice_freeze.paid_edit_verdicts`` what those doors answer a change
     to the money or payee of an invoice with a payment row (§857, §863), and
     ``review.recall_refusal`` `/recall-approval`'s (decisions §374), and — on a
@@ -644,7 +678,9 @@ async def review_actions(
     ``erp_bill_void.invoice_void_refusal`` what ``POST /void-erp`` answers
     before it calls the ERP (§595), and, only on an invoice in review whose own
     steps can't be read, ``replace_steps``, what ``POST
-    /replace-approval-steps`` answers (§945). The modal offers
+    /replace-approval-steps`` answers (§945). ``recall_needs_new_steps`` is
+    ``true``, and no refusal, where an allowed recall leads to that state: an
+    admin then has to replace the steps (§1006). The modal offers
     an action exactly when its verdict is ``null`` and states the refusal
     otherwise, so it never restates a rule.
 
@@ -685,14 +721,13 @@ async def review_actions(
         **ebc.confirm_verdicts(invoice, orphan_instance, user, org.settings),
         "resubmit": resubmit_refusal(user, invoice),
         "manage_file": manage_file_refusal(user, invoice),
-        "edit_financials": edit_financials_refusal(user, invoice),
+        "edit_financials": await edit_financials_refusal(db, user, invoice),
         # The payment freeze (decisions §857, §863): `edit_amounts` (money,
         # line figures, currency) and `edit_payee` (vendor, remittance address,
         # payment method), each null or what the edit doors would answer.
         **await paid_invoice_freeze.paid_edit_verdicts(db, invoice),
-        "recall_approval": await review_svc.recall_refusal(
-            db, invoice, actor=user, org_settings=org.settings
-        ),
+        # `recall_approval`, and `recall_needs_new_steps` (decisions §1006).
+        **await review_svc.recall_verdicts(db, invoice, actor=user, org_settings=org.settings),
         # `POST /void-erp` (decisions §595): the bill a push left in the ERP,
         # voided from the invoice itself. The adapter's scope is read from its
         # class; nothing is called.
@@ -705,7 +740,17 @@ async def review_actions(
     }
 
 
-@router.post("/{invoice_id}/approve", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/approve",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "Not in review, changed since the approver loaded it, or held by a control "
+            "the approval cannot pass.",
+        }
+    ),
+)
 async def approve_invoice(
     invoice_id: uuid.UUID,
     body: ApproveRequest | None = None,
@@ -714,6 +759,48 @@ async def approve_invoice(
     user: User = Depends(require_permission(PERM_INVOICE_APPROVE)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    """Approve an invoice in review, with optional field corrections.
+
+    Corrections re-run the invoice's checks. An exchange rate or anomaly-model
+    answer those need is asked with the row unlocked, and the approval is then
+    judged again from the top (decisions §994): 409 ``invoice_stale_approval``
+    if the invoice changed meanwhile, 503 ``invoice_checks_unsettled`` if the
+    checks never settle.
+    """
+    corrections = body.model_dump(exclude_unset=True) if body else {}
+    # The version the approver loaded, compared under the row lock: an edit
+    # that landed after they read the invoice is refused, not signed
+    # (`api/invoice_version.py`). A request token, not a correction: popped
+    # before `corrections` reaches the review service.
+    version = ApprovedVersion(corrections.pop("expected_updated_at", None))
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _approve_invoice_locked(
+            db,
+            invoice_id,
+            corrections,
+            org=org,
+            user=user,
+            entity_id=entity_id,
+            ahead=ahead,
+            version=version,
+        ),
+    )
+
+
+async def _approve_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    corrections: dict,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+    version: ApprovedVersion,
+) -> InvoiceResponse:
+    """One attempt at ``POST /{id}/approve``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     invoice = await get_invoice_for_update(db, invoice_id)
     # The review stage, as the email / Slack / Teams doors already required:
@@ -721,17 +808,7 @@ async def approve_invoice(
     # state machine allows `new → approved` for bulk status), which the modal
     # never offered and the verdict below would have had to restate.
     review_svc.refuse_unless_in_review(invoice)
-    corrections = body.model_dump(exclude_unset=True) if body else {}
-    # The version the approver loaded, compared under the row lock above: an
-    # edit that landed after they read the invoice is refused, not signed
-    # (`api/invoice_version.py`). A request token, not a correction — popped
-    # before `corrections` reaches the review service.
-    expected_updated_at = corrections.pop("expected_updated_at", None)
-    if expected_updated_at is not None and not matches_loaded_version(invoice, expected_updated_at):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(INVOICE_STALE_APPROVAL, STALE_APPROVAL_MESSAGE),
-        )
+    version.hold(invoice)
     # The body carries no currency: a corrected amount is held to the
     # invoice's own (a KWD correction keeps its fils, a USD one with a third
     # place is a 422), decisions §824.
@@ -756,11 +833,16 @@ async def approve_invoice(
         actor_roles=actor_roles,
         corrections=corrections or None,
         org_settings=org.settings,
+        ahead=ahead,
     )
     return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/reject", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/reject",
+    response_model=InvoiceResponse,
+    responses=refusal_responses({404: "No such invoice.", 409: "The invoice is not in review."}),
+)
 async def reject_invoice(
     invoice_id: uuid.UUID,
     body: RejectRequest,
@@ -782,7 +864,17 @@ async def reject_invoice(
     return InvoiceResponse.from_db(invoice)
 
 
-@router.post("/{invoice_id}/recall-approval", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/recall-approval",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "There is no approval to recall, or a payment, a card or a bill in the ERP "
+            "holds it.",
+        }
+    ),
+)
 async def recall_approval(
     invoice_id: uuid.UUID,
     body: RecallApprovalRequest,
@@ -806,14 +898,44 @@ async def recall_approval(
     inter-company (decisions §573); 409
     ``invoice_recall_claimed`` while a live payment or virtual card holds it;
     409 ``invoice_recall_no_approver`` when someone its frozen steps name can no
-    longer approve here and nobody else could approve it again (decisions §873).
+    longer approve here and nobody else could approve it again (decisions §873);
+    409 ``workflow_approval_invalid`` when they hold a value no approval can be
+    decided on (§885), unless an admin could replace them with the active
+    workflow's once the invoice is back in review (§1006): nobody can approve it
+    until one does.
     The permission is the approve and reject doors' (`invoice.approve`), so
     whoever may sign an approval may take one back; the predicate re-reads it
     for the verdict. Writes an `invoice.approval_recalled` audit row; the
     recalled approval's own row and signature are untouched. The recaller joins
     the invoice's segregation set, and the approval chain re-runs from its
     first level. Not money-moving, and a repeat is refused by the status gate.
+
+    An exchange rate or anomaly-model answer the re-run checks need is asked
+    with the row and the named accounts unlocked (decisions §977).
     """
+    seen = ReviewStateSeen()
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _recall_approval_locked(
+            db, invoice_id, body, org=org, user=user, entity_id=entity_id, ahead=ahead, seen=seen
+        ),
+    )
+
+
+async def _recall_approval_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    body: RecallApprovalRequest,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+    seen: ReviewStateSeen,
+) -> InvoiceResponse:
+    """One attempt at ``POST /{id}/recall-approval``; may be run again from the
+    top, the steps it names and their accounts' locks included."""
     from app.api.refusals import ROLE_NOT_PERMITTED
 
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
@@ -835,6 +957,14 @@ async def recall_approval(
             )
             raise HTTPException(status_code=code, detail=refused)
 
+        # Another approval than the one the first attempt read is not this
+        # request's to take back.
+        seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
+        # Every refusal is behind us and nothing is written or audited yet. A
+        # recall changes nothing the rate or the anomaly rule reads. Leaving
+        # the block to ask releases the accounts held above as well.
+        ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
         # The recall counts a new review round on the instance, which is what
         # retires the old round's Approve links (decisions §891).
         await ensure_workflow_instance(db, invoice)
@@ -843,13 +973,19 @@ async def recall_approval(
         )
         # The reviewer reads findings for the version in front of them, as
         # after a resubmit.
-        await refresh_warnings(db, invoice, org_settings=org.settings)
+        await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
         response = InvoiceResponse.from_db(invoice)
         await db.commit()
     return response
 
 
-@router.post("/{invoice_id}/resubmit", response_model=InvoiceResponse)
+@router.post(
+    "/{invoice_id}/resubmit",
+    response_model=InvoiceResponse,
+    responses=refusal_responses(
+        {404: "No such invoice.", 409: "The invoice cannot be submitted for review as it stands."}
+    ),
+)
 async def resubmit_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -864,8 +1000,31 @@ async def resubmit_invoice(
     ``invoice_not_resubmittable`` from any other status and 403
     ``invoice_entry_window_closed`` for an entry-only caller on an invoice that
     was ever approved. Warnings are re-run as the bulk resubmit does, so the
-    reviewer reads findings for the version in front of them.
+    reviewer reads findings for the version in front of them. An exchange rate
+    or anomaly-model answer they need is asked with the row unlocked (decisions
+    §977).
     """
+    seen = ReviewStateSeen()
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _resubmit_invoice_locked(
+            db, invoice_id, org=org, user=user, entity_id=entity_id, ahead=ahead, seen=seen
+        ),
+    )
+
+
+async def _resubmit_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    *,
+    org: Organization,
+    user: User,
+    entity_id: uuid.UUID | None,
+    ahead: OutsideAnswers,
+    seen: ReviewStateSeen,
+) -> InvoiceResponse:
+    """One attempt at ``POST /{id}/resubmit``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     invoice = await get_invoice_for_update(db, invoice_id)
     refused = resubmit_refusal(user, invoice)
@@ -877,19 +1036,34 @@ async def resubmit_invoice(
         )
         raise HTTPException(status_code=code, detail=refused)
 
+    seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
+    # Both refusals are behind us and the transition's audit row is not written
+    # yet. A resubmit changes nothing the rate or the anomaly rule reads.
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
     await review_svc.resubmit_invoice(
         db,
         invoice,
         actor_id=user.id,
     )
-    await refresh_warnings(db, invoice, org_settings=org.settings)
+    await refresh_warnings(db, invoice, org_settings=org.settings, ahead=ahead)
     return InvoiceResponse.from_db(invoice)
 
 
 # ---------- Stage 3: ERP ----------
 
 
-@router.post("/{invoice_id}/send-to-erp", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{invoice_id}/send-to-erp",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's status does not allow sending it, or a flag, a payment, a card"
+            " or a void in progress holds it.",
+        }
+    ),
+)
 async def send_to_erp(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -921,7 +1095,17 @@ async def send_to_erp(
     }
 
 
-@router.post("/{invoice_id}/retry-erp", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{invoice_id}/retry-erp",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice's status does not allow sending it, or a flag, a payment, a card"
+            " or a void in progress holds it.",
+        }
+    ),
+)
 async def retry_erp(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -972,7 +1156,15 @@ async def _workflow_instance_locked(db: AsyncSession, invoice_id: uuid.UUID, *, 
     return (await db.execute(q)).scalar_one_or_none()
 
 
-@router.get("/{invoice_id}/erp-orphan-bill")
+@router.get(
+    "/{invoice_id}/erp-orphan-bill",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "No failed push to look up, or the ERP cannot be searched for its bill.",
+        }
+    ),
+)
 async def lookup_erp_orphan_bill(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1029,7 +1221,16 @@ class VoidErpOrphanBillRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{invoice_id}/void-erp-orphan-bill")
+@router.post(
+    "/{invoice_id}/void-erp-orphan-bill",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The bill cannot be voided: it is not the one the ERP names, is already paid,"
+            " or a payment, a card or another void holds it, or the ERP cannot void it.",
+        }
+    ),
+)
 async def void_erp_orphan_bill(
     invoice_id: uuid.UUID,
     body: VoidErpOrphanBillRequest,
@@ -1144,7 +1345,17 @@ class VoidErpRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{invoice_id}/void-erp")
+@router.post(
+    "/{invoice_id}/void-erp",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The bill cannot be voided: the invoice holds none or a different one, it is "
+            "already paid, or a payment, a card or another void holds it, or the ERP "
+            "cannot void it.",
+        }
+    ),
+)
 async def void_erp(
     invoice_id: uuid.UUID,
     body: VoidErpRequest,
@@ -1267,7 +1478,15 @@ def _raise_confirm_verdict(refused: dict | None) -> None:
         raise HTTPException(status_code=code, detail=refused)
 
 
-@router.get("/{invoice_id}/erp-bill-confirmation")
+@router.get(
+    "/{invoice_id}/erp-bill-confirmation",
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The invoice has no shared bill to confirm, or the ERP cannot be searched for it.",
+        }
+    ),
+)
 async def lookup_erp_bill_to_confirm(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1308,7 +1527,17 @@ class ConfirmErpBillRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
 
 
-@router.post("/{invoice_id}/confirm-erp-bill", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{invoice_id}/confirm-erp-bill",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "The bill cannot be confirmed: it is not the one the ERP names, another "
+            "invoice holds it, or a void is in progress; or the retried push was refused.",
+        }
+    ),
+)
 async def confirm_erp_bill(
     invoice_id: uuid.UUID,
     body: ConfirmErpBillRequest,
@@ -1400,7 +1629,17 @@ async def confirm_erp_bill(
 # ---------- Stage 4: Complete ----------
 
 
-@router.post("/{invoice_id}/complete", status_code=status.HTTP_200_OK)
+@router.post(
+    "/{invoice_id}/complete",
+    status_code=status.HTTP_200_OK,
+    responses=refusal_responses(
+        {
+            404: "No such invoice.",
+            409: "Not at a status this can complete, held by a payment or card, or not sendable "
+            "to the ERP yet.",
+        }
+    ),
+)
 async def complete_invoice(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1432,7 +1671,43 @@ async def complete_invoice(
     `stamp_entry_editor` put them in the set), but an org that opted out of
     segregation would then have the floor approve the clerk's own figures with
     no second person involved; entry never ends in an approval.
+
+    An exchange rate or anomaly-model answer the checks need is asked with the
+    row unlocked, and the attempt then runs again from its first gate, so the
+    floor and the ERP gates decide on the row as it is locked the second time
+    (decisions §977).
     """
+    seen = ReviewStateSeen()
+    return await with_outside_answers(
+        db,
+        org_settings=org.settings,
+        edit=lambda ahead: _complete_invoice_locked(
+            db,
+            invoice_id,
+            org=org,
+            user=user,
+            org_id=org_id,
+            entity_id=entity_id,
+            control_db=control_db,
+            ahead=ahead,
+            seen=seen,
+        ),
+    )
+
+
+async def _complete_invoice_locked(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    *,
+    org: Organization,
+    user: User,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    control_db: AsyncSession,
+    ahead: OutsideAnswers,
+    seen: ReviewStateSeen,
+) -> dict:
+    """One attempt at ``POST /{id}/complete``; may be run again from the top."""
     await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
     invoice = await get_invoice_for_update(db, invoice_id)
 
@@ -1441,14 +1716,15 @@ async def complete_invoice(
     refused = complete_status_refusal(invoice)
     if refused is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
+    # What this door does follows from the status, so a rerun must find the one
+    # its first attempt read: approved meanwhile, a submit would become an ERP
+    # push or a close.
+    seen.hold(invoice.status, await review_svc.review_round_of(db, invoice))
     # A re-read in draft can take the invoice back under the steps an admin
-    # replaced (decisions §945); an edit already has (`PATCH`).
-    await restore_replaced_steps(
-        db,
-        invoice,
-        await get_workflow_instance(db, invoice.id),
-        actor_id=user.id,
-        org_settings=org.settings,
+    # replaced (decisions §945); an edit already has (`PATCH`). Before the gates,
+    # which read the steps; audited below, once they have passed.
+    restored = await put_back_replaced_steps(
+        db, invoice, await get_workflow_instance(db, invoice.id), org_settings=org.settings
     )
     # Read before anything below stamps the row: the floor sets `approved_by`
     # ahead of its transition. A once-approved invoice goes to a person
@@ -1485,6 +1761,13 @@ async def complete_invoice(
         if refused is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused)
 
+    # This door's own refusals are behind us and no transition is audited yet.
+    # What must be asked outside ends this attempt here: the lock is released,
+    # the questions are asked, and the door runs again from its first gate
+    # (decisions §977). The ERP send's gates stay together further down, since
+    # one of them reads the refresh's own findings (§286).
+    ahead = await settle(db, invoice, org_settings=org.settings, known=ahead)
+
     # Leaving `new` through approval: the PO match runs now (a refresh skips it
     # on `new`), so the amount floor below decides on a matched invoice and the
     # reviewer sees the match (decisions §425).
@@ -1493,7 +1776,13 @@ async def complete_invoice(
         invoice,
         org_settings=org.settings,
         match_po_on_new=invoice.status == InvoiceStatus.new and approval_enabled,
+        ahead=ahead,
     )
+    # Steps are put back on a draft only, and nothing below refuses one. Sent
+    # any earlier, `lambda` audit mode would keep the row of a restore that a
+    # gate, or a stop to ask, had rolled back (decisions §1008).
+    if restored is not None:
+        await audit_restored_steps(db, invoice, restored, actor_id=user.id)
 
     if invoice.status == InvoiceStatus.new and approval_enabled:
         # Check auto_approve_below — skip review for small invoices
@@ -1713,7 +2002,7 @@ async def complete_invoice(
     }
 
 
-@router.get("/{invoice_id}/export")
+@router.get("/{invoice_id}/export", responses=refusal_responses({404: "No such invoice."}))
 async def export_invoice(
     invoice_id: uuid.UUID,
     format: str = "json",
@@ -1821,7 +2110,10 @@ async def get_invoice_file(
 # ---------- Read endpoints ----------
 
 
-@router.get("/{invoice_id}/workflow")
+@router.get(
+    "/{invoice_id}/workflow",
+    responses=refusal_responses({404: "No such invoice, or it has no workflow."}),
+)
 async def get_workflow(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1848,7 +2140,7 @@ async def get_workflow(
     return WorkflowInstanceResponse.from_db(instance, steps)
 
 
-@router.get("/{invoice_id}/audit-log")
+@router.get("/{invoice_id}/audit-log", responses=refusal_responses({404: "No such invoice."}))
 async def get_audit_log(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),
@@ -1897,7 +2189,7 @@ async def get_audit_log(
     return [AuditLogEntryResponse.from_db(e, actor_names) for e in entries]
 
 
-@router.get("/{invoice_id}/extraction")
+@router.get("/{invoice_id}/extraction", responses=refusal_responses({404: "No such invoice."}))
 async def get_extraction_results(
     invoice_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

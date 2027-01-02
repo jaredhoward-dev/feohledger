@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, get_current_user, require_roles
+from app.api.openapi_refusals import refusal_responses
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL
 from app.api.refusals import coded_refusal
 from app.config import settings
@@ -88,7 +89,11 @@ class LinkCodeRequest(BaseModel):
     partner_slug: str = Field(min_length=1, max_length=100)
 
 
-@router.post("/partner-link-code", response_model=LinkCodeResponse)
+@router.post(
+    "/partner-link-code",
+    response_model=LinkCodeResponse,
+    responses=refusal_responses({409: "The workspace has partner access itself."}),
+)
 async def mint_partner_link_code(
     body: LinkCodeRequest,
     request: Request,
@@ -242,7 +247,16 @@ class PartnerAccessResponse(BaseModel):
     changed: bool
 
 
-@router.post("/partner-access", response_model=PartnerAccessResponse)
+@router.post(
+    "/partner-access",
+    response_model=PartnerAccessResponse,
+    responses=refusal_responses(
+        {
+            400: "The second factor did not verify.",
+            409: "The workspace is managed by a partner, or was set up by one.",
+        }
+    ),
+)
 async def grant_partner_access(
     body: PartnerAccessGrantRequest | None = None,
     user: User = Depends(require_roles(ROLE_ADMIN)),

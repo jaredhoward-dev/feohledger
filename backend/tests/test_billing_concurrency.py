@@ -150,8 +150,8 @@ async def test_concurrent_plan_changes_serialize_not_lost_update(realdb):
             org_id,
             price_ids={
                 PLAN_A[0]: "mock_price_a",
-                PLAN_B[0]: "mock_price_b",
-                PLAN_C[0]: "mock_price_c",
+                f"{PLAN_B[0]}:100:USD": "mock_price_b",
+                f"{PLAN_C[0]}:220:USD": "mock_price_c",
             },
         )
 

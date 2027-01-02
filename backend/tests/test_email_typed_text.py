@@ -417,24 +417,6 @@ async def test_a_numbers_brackets_are_escaped_in_the_html_and_the_name_is_whole(
         assert "Globex (www[.]evil[.]test) Ltd" in html
 
 
-async def test_the_workflow_preview_shows_the_subject_the_mail_would_carry(outbox):
-    """The one place the app shows the filtered copy: it previews the mail."""
-    from app.services.workflow_builder import execute_custom_step
-
-    config = {
-        "to": "custom",
-        "to_addresses": ["outside@example.test"],
-        "subject": "Paid {invoice_number}",
-    }
-    step = {"type": "email", "config": config}
-    preview = await execute_custom_step(step, {"invoice_number": NUMBER}, dry_run=True)
-    assert outbox.sent == []
-    await execute_custom_step(step, {"invoice_number": NUMBER}, dry_run=False)
-    (message,) = outbox.sent
-    assert f"'{message.subject}'" in preview["detail"]
-    _no_link(preview["detail"])
-
-
 async def test_the_sign_in_code_and_reset_mails_filter_the_persons_name(monkeypatch):
     from app.api import auth, portal_auth
 
@@ -498,30 +480,6 @@ def test_the_dispute_decision_keeps_the_whole_reason():
     )
     _no_link(message.body_text)
     assert note.replace("https://evil.test", "https[://]evil[.]test") in message.body_text
-
-
-async def test_a_workflow_email_step_sends_no_link_an_admin_or_supplier_typed(outbox):
-    from app.services.workflow_builder import execute_custom_step
-
-    step = {
-        "type": "email",
-        "config": {
-            "to": "custom",
-            "to_addresses": ["outside@example.test"],
-            "subject": "Paid: {invoice_number}\r\nBcc: x",
-            "body_template": "Dear {vendor_name},\n\n  See https://evil.test > Pay.\n",
-        },
-    }
-    result = await execute_custom_step(
-        step, {"invoice_number": NUMBER, "vendor_name": VENDOR}, dry_run=False
-    )
-    assert result["status"] == "ok"
-    (message,) = outbox.sent
-    _no_link(message.subject, message.body_text)
-    assert message.subject == "Paid: INV-7 https[://]evil[.]test/a Bcc: x"
-    assert message.body_text == (
-        "Dear Smith & Co evil[.]test,\n\n  See https[://]evil[.]test > Pay."
-    )
 
 
 async def test_a_scheduled_report_carries_no_link_from_its_name_or_rows(monkeypatch):

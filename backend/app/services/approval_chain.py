@@ -1772,13 +1772,20 @@ async def active_cfos(user_ids: Iterable[str], organization_id) -> set[str]:
     return {str(u.id) for u in users if "cfo" in {r.name for r in u.roles}}
 
 
-async def workspace_has_active_cfo(organization_id) -> bool:
-    """Whether anybody in the workspace could sign past the CFO limit: an
-    active member who may approve and holds the ``cfo`` role, as
-    :func:`active_cfos` reads one. With nobody, a level that names nobody is
-    open to nobody there (decisions §940). One query."""
+async def workspace_active_cfos(organization_id) -> set[str]:
+    """Everybody in the workspace who could sign past the CFO limit: the active
+    members who may approve and hold the ``cfo`` role, as :func:`active_cfos`
+    reads one. A level that names nobody is open to these people there and to
+    nobody else (decisions §940, §971). One query."""
     users = await _active_signers(None, organization_id)
-    return any("cfo" in {r.name for r in u.roles} for u in users)
+    return {str(u.id) for u in users if "cfo" in {r.name for r in u.roles}}
+
+
+async def workspace_has_active_cfo(organization_id) -> bool:
+    """Whether anybody in the workspace could sign past the CFO limit
+    (:func:`workspace_active_cfos`). With nobody, a level that names nobody is
+    open to nobody there (decisions §940). One query."""
+    return bool(await workspace_active_cfos(organization_id))
 
 
 async def _active_signers(user_ids: Iterable[str] | None, organization_id) -> list:
@@ -2016,8 +2023,8 @@ def chain_levels_for(
 def _required_count(level: dict) -> int | None:
     """How many seats an ``any`` level needs, at least one; ``None`` when what
     is stored cannot be read as a count. More lenient than
-    :func:`_level_satisfied`, which compares the stored value itself and so
-    never clears a level whose count is null or text, ``"2"`` included."""
+    :func:`_exact_count`, which is what clears a level (:func:`_level_satisfied`)
+    and never reads null or text, ``"2"`` included: for reports only."""
     try:
         return max(int(level.get("required", 1) or 1), 1)
     except (TypeError, ValueError, OverflowError):
@@ -2025,9 +2032,10 @@ def _required_count(level: dict) -> int | None:
 
 
 def _exact_count(level: dict) -> int | None:
-    """How many seats an ``any`` level needs as :func:`_level_satisfied` will
-    compare it; ``None`` for a stored count that comparison cannot read (null,
-    text, ``"2"`` included), under which the level never clears."""
+    """How many seats an ``any`` level needs, at least one, as
+    :func:`_level_satisfied` counts it; ``None`` for a stored count that is no
+    finite number (null, text, ``"2"`` included), under which the level never
+    clears."""
     value = level.get("required", 1)
     if not isinstance(value, int | float):
         return None
@@ -2413,13 +2421,23 @@ def _can_clear(
     return bool(_ways_to_clear(level, unavailable, _required_count(level), seat_signers))
 
 
+#: Why a level that names nobody is short of a CFO (``cfo_shortfalls``'s
+#: ``open_level``): the workspace has no active CFO at all; it has, and enough,
+#: and too few of them may sign this invoice's level (decisions §971); or fewer
+#: people hold the role than the level needs signatures, whoever is involved in
+#: the invoice (decisions §997).
+OPEN_LEVEL_NO_CFO = "no_cfo"
+OPEN_LEVEL_CFOS_REFUSED = "cfos_refused"
+OPEN_LEVEL_TOO_FEW_CFOS = "too_few_cfos"
+
+
 def cfo_shortfalls(
     levels: Sequence[dict],
     ineligible: Collection[str],
     seat_signers: Mapping[str, str] | None,
     *,
     start: int = 0,
-    no_cfo: bool = False,
+    workspace_cfos: Collection[str] | None = None,
 ) -> list[dict]:
     """The chain levels (from ``start`` on) the CFO gate leaves unclearable
     (decisions §922): counted as :func:`segregation_conflicts` counts, the
@@ -2428,10 +2446,26 @@ def cfo_shortfalls(
     nothing. A level short of approvers even then is not short of a CFO, and
     is not reported.
 
-    A level that names nobody is open to every approver, so it counts as open
-    to a CFO, unless ``no_cfo``: the workspace has nobody whose signature the
-    gate takes (not :func:`workspace_has_active_cfo`), and the level, still
-    waiting for a signature, is short (decisions §940).
+    A level that names nobody is open to every approver, which under the gate
+    means to the workspace's active CFOs (``workspace_cfos``,
+    :func:`workspace_active_cfos`). Not handed in (``None``), such a level
+    counts as open to one. Handed in, the level, while it still waits for a
+    signature, is counted against those of them the approval path would take
+    there: not anyone in ``ineligible``, nobody who has signed, or been signed
+    for, on any level of the chain (``approval_level_reuse``), and nobody a
+    later level cannot do without (``approval_seat_needed_later``,
+    :func:`later_level_needing`). With fewer of them than the signatures the
+    level still needs, it is short (decisions §940, §971), and the entry says
+    why under ``open_level``:
+    :data:`OPEN_LEVEL_NO_CFO` when the workspace has none at all,
+    :data:`OPEN_LEVEL_TOO_FEW_CFOS` when it has fewer than those signatures, and
+    :data:`OPEN_LEVEL_CFOS_REFUSED` when it has enough and they cannot sign here.
+
+    An open level with enough of them by itself is then counted together with
+    the rest of the chain (:func:`_open_levels_short_together`, decisions §997):
+    one person signs one level, so one CFO is not enough for two of them. The
+    one that goes short is reported as ``OPEN_LEVEL_CFOS_REFUSED``: whoever
+    could sign it signs another level.
 
     ``ineligible`` is who segregation refuses. With nobody in it the answer is
     whether the level is short of a CFO whoever entered the invoice.
@@ -2443,18 +2477,23 @@ def cfo_shortfalls(
         return []
     refused = {str(x) for x in ineligible}
     short: list[dict] = []
-    for idx in range(max(start, 0), len(levels)):
+    first = max(start, 0)
+    together: set[int] = set()
+    if workspace_cfos is not None:
+        together = _open_levels_short_together(levels, first, refused, workspace_cfos, seat_signers)
+    for idx in range(first, len(levels)):
         level = levels[idx]
-        if no_cfo and names_nobody(level):
-            # An `all` level with nobody named still waits for its one
-            # signature (:func:`advance_approval_chain` counts after it).
-            waits = not filled_seats(level) or not _level_satisfied(level)
-            if _mode_is_readable(level) and waits:
+        if workspace_cfos is not None and names_nobody(level):
+            reason = _open_level_shortfall(levels, idx, refused, workspace_cfos, seat_signers)
+            if reason is None and idx in together:
+                reason = OPEN_LEVEL_CFOS_REFUSED
+            if reason is not None:
                 short.append(
                     {
                         "level": idx,
                         "name": level.get("name") or f"Level {idx + 1}",
                         "blocked_user_ids": [],
+                        "open_level": reason,
                     }
                 )
             continue
@@ -2473,6 +2512,115 @@ def cfo_shortfalls(
                 ],
             }
         )
+    return short
+
+
+def _open_level_need(
+    levels: Sequence[dict],
+    idx: int,
+    refused: Collection[str],
+    workspace_cfos: Collection[str],
+    seat_signers: Mapping[str, str] | None,
+) -> tuple[frozenset[str], int] | None:
+    """The CFOs who could sign level ``idx``, which names nobody, and how many
+    signatures it still waits for; ``None`` when it waits for none.
+
+    An ``all`` level with nobody named waits for its one signature
+    (:func:`advance_approval_chain` counts after it); an ``any`` level for
+    ``required`` less the seats filled, read as :func:`_required_count` reads
+    it, and for one when the count cannot be read: such a level never clears,
+    and is reported only while nobody is left to sign it at all."""
+    level = levels[idx]
+    filled = filled_seats(level)
+    waits = not filled or not _level_satisfied(level)
+    if not _mode_is_readable(level) or not waits:
+        return None
+    signed = {uid for other in levels for uid in signed_seats(other)}
+    free = frozenset(
+        uid
+        for uid in {str(x) for x in workspace_cfos} - set(refused) - signed
+        if later_level_needing(
+            levels, idx, {uid}, refused, seat_signers, fills=_seat_it_would_fill(level, uid)
+        )
+        is None
+    )
+    if level.get("parallel_mode") == "all":
+        return free, 1
+    return free, max((_required_count(level) or 1) - len(filled), 1)
+
+
+def _open_level_shortfall(
+    levels: Sequence[dict],
+    idx: int,
+    refused: Collection[str],
+    workspace_cfos: Collection[str],
+    seat_signers: Mapping[str, str] | None,
+) -> str | None:
+    """Why level ``idx``, which names nobody, cannot by itself get the CFO
+    signatures it still waits for (:func:`_open_level_need`); ``None`` when it
+    can, or waits for none (decisions §971).
+
+    Too few CFOs is said only when it would be so with nobody refused: fewer
+    people hold the role, leaving out who has signed this level, than it still
+    needs (decisions §997)."""
+    need = _open_level_need(levels, idx, refused, workspace_cfos, seat_signers)
+    if need is None or len(need[0]) >= need[1]:
+        return None
+    cfos = {str(x) for x in workspace_cfos}
+    if not cfos:
+        return OPEN_LEVEL_NO_CFO
+    if len(cfos - signed_seats(levels[idx])) < need[1]:
+        return OPEN_LEVEL_TOO_FEW_CFOS
+    return OPEN_LEVEL_CFOS_REFUSED
+
+
+def _open_levels_short_together(
+    levels: Sequence[dict],
+    start: int,
+    refused: Collection[str],
+    workspace_cfos: Collection[str],
+    seat_signers: Mapping[str, str] | None,
+) -> set[int]:
+    """The levels from ``start`` on that name nobody and that, although each has
+    enough CFOs by itself, cannot get them once every other level has its own
+    (:func:`_share_out`, decisions §997).
+
+    The named levels are seated first, since they have fewer people to choose
+    from, then the open ones in the chain's order, so the later of two open
+    levels is the one reported. A level that cannot clear anyway, or whose
+    count cannot be read, takes nobody from the others: only a shortage that is
+    certain is reported. Past :data:`_MAX_CHOICES` what is still open is left to
+    the count of each level by itself."""
+    signed = {uid for level in levels for uid in signed_seats(level)}
+    unavailable = {*refused, *signed}
+    seated: list[tuple[int, list]] = []
+    short: set[int] = set()
+    tried = [0]
+    indices = range(start, len(levels))
+    try:
+        for idx in indices:
+            level = levels[idx]
+            if names_nobody(level):
+                continue
+            ways = _ways_to_clear(level, unavailable, _exact_count(level), seat_signers)
+            if _share_out([*seated, (idx, ways)], tried) is not None:
+                seated.append((idx, ways))
+        for idx in indices:
+            level = levels[idx]
+            if not names_nobody(level):
+                continue
+            if level.get("parallel_mode") != "all" and _exact_count(level) is None:
+                continue
+            need = _open_level_need(levels, idx, refused, workspace_cfos, seat_signers)
+            if need is None or len(need[0]) < need[1]:
+                continue
+            entry = (idx, [[need[0]] * need[1]])
+            if _share_out([*seated, entry], tried) is None:
+                short.add(idx)
+            else:
+                seated.append(entry)
+    except _TooManyChoices:
+        pass
     return short
 
 
@@ -2521,13 +2669,15 @@ def _level_satisfied(level: dict) -> bool:
     holder, or by their active delegate on their behalf (decisions §858), and
     a person and their delegate fill one seat between them. `any` mode:
     filled seats >= required. `all` mode: every listed approver's seat is
-    filled. A level that says neither is never satisfied."""
+    filled. A level that says neither, or whose count is no number
+    (:func:`_exact_count`), is never satisfied (decisions §997)."""
     if not _mode_is_readable(level):
         return False
     filled = filled_seats(level)
     if level.get("parallel_mode") == "all":
         return all(str(uid) in filled for uid in level.get("approver_ids", []))
-    return len(filled) >= level.get("required", 1)
+    required = _exact_count(level)
+    return required is not None and len(filled) >= required
 
 
 def refuse_repeat_signature(level: dict, people: Collection[str]) -> None:

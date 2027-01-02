@@ -210,6 +210,34 @@ async def test_a_non_json_answer_is_rejected(fake, monkeypatch):
     assert "WooCommerce JSON" in str(err.value)
 
 
+async def test_an_unreadable_answer_to_the_write_is_a_lost_answer(fake):
+    """The store applied the PUT and printed a PHP notice before its JSON: the
+    push is retryable, and the retry finds the key instead of adding again."""
+    import httpx
+
+    from app.services.commerce_adapters import base as commerce_base
+
+    inner = httpx.ASGITransport(app=fake.app)
+
+    class NoticeOnWrite(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            response = await inner.handle_async_request(request)
+            if request.method != "PUT":
+                return response
+            await response.aread()
+            return httpx.Response(200, content=b"<b>Notice</b>: x" + response.content)
+
+    commerce_base.set_transport_override(NoticeOnWrite())
+    before = _product(fake, 101)["stock_quantity"]
+    with pytest.raises(CommerceTransientError) as err:
+        await _adapter().adjust_available(_adjust("101", "4"))
+    assert err.value.retryable
+    assert _product(fake, 101)["stock_quantity"] == before + 4
+    again = await _adapter().adjust_available(_adjust("101", "4"))
+    assert again.replayed is True
+    assert _product(fake, 101)["stock_quantity"] == before + 4
+
+
 # --------------------------------------------------------------------------- #
 # SKU resolution
 # --------------------------------------------------------------------------- #

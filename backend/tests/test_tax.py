@@ -21,6 +21,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment
@@ -741,6 +742,115 @@ async def test_1099_report_marks_what_changed_after_the_year_was_filed(realdb):
     assert difference["form_type"] == "1099-NEC"
     assert Decimal(difference["filed_amount"]) == Decimal("3000.00")
     assert Decimal(difference["current_amount"]) == Decimal("3100.00")
+    assert difference["boxes"] == [
+        {"box": "NEC-1", "filed_amount": "3000.00", "current_amount": "3100.00"}
+    ]
+    assert [f["amounts_kept"] for f in after["filings"]] == ["boxes"]
+
+    # The comparison reads the forms as sent. Without them the filing is an
+    # older one: read from its stored result, by the form total, and it says so.
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(text("DELETE FROM tax_1099_filed_forms"))
+        await s.commit()
+    async with realdb.client(key="a", role="cfo") as c:
+        older = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+    assert [f["amounts_kept"] for f in older["filings"]] == ["form_totals"]
+    assert _report_row(older, late_id)["forms_owed_after_filing"] == ["1099-NEC"]
+    (difference,) = _report_row(older, filed_id)["filed_amount_differences"]
+    assert (difference["filed_amount"], difference["boxes"]) == ("3000.00", [])
+
+
+async def test_a_filing_stores_each_form_as_it_was_sent(realdb):
+    """Decisions §984: type, total and boxes, equal to the payload the partner
+    was handed, already in the filing's transaction when it is called."""
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.mock_adapter import MockTaxFilingAdapter
+
+    vendor_ids = {
+        await _make_paid_vendor(realdb, "a", name=f"Filed {n}", amount=amount, year=2026)
+        for n, amount in enumerate(("3000.00", "2500.55"))
+    }
+    payloads: list = []
+
+    class _Partner(MockTaxFilingAdapter):
+        async def submit_batch(self, *, forms, **kwargs):
+            payloads.extend(forms)
+            # The claim is not visible outside its transaction, nor are its forms.
+            async with realdb.sessionmaker("a")() as other:
+                for table in ("tax_1099_filings", "tax_1099_filed_forms"):
+                    assert await other.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+            return await super().submit_batch(forms=forms, **kwargs)
+
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=_Partner({})):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            filed = await c.post("/api/tax/1099/file", json={"year": 2026})
+    assert filed.status_code == 200, filed.text
+
+    async with realdb.sessionmaker("a")() as s:
+        rows = (await s.execute(text("SELECT * FROM tax_1099_filed_forms"))).mappings().all()
+    assert {r["vendor_id"] for r in rows} == vendor_ids
+    assert {str(r["filing_id"]) for r in rows} == {filed.json()["filing_id"]}
+    assert {
+        (str(r["vendor_id"]), r["form_type"], r["amount"], tuple(r["box_amounts"].items()))
+        for r in rows
+    } == {
+        (p.vendor_id, "1099-NEC", p.box_amount, (("NEC-1", str(p.box_amount)),)) for p in payloads
+    }
+    # Exactly these columns: no name and no TIN.
+    assert set(rows[0]) == {"id", "filing_id", "vendor_id", "form_type", "amount", "box_amounts"}
+
+
+async def test_a_rejection_that_names_no_form_is_shown_and_marks_nobody_owed(realdb):
+    """The `tax1099` reply mapping stores an entry with no `external_id` as
+    vendor "" in a `partial` batch (decisions §984)."""
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.tax1099_adapter import Tax1099FilingAdapter
+
+    a_id = await _make_paid_vendor(realdb, "a", name="A", amount="3000.00", year=2026)
+    b_id = await _make_paid_vendor(realdb, "a", name="B", amount="2500.00", year=2026)
+
+    class _Partner(Tax1099FilingAdapter):
+        async def submit_batch(self, *, tax_year, forms, idempotency_key):
+            reply = {
+                "confirmation_number": "C-1",
+                "results": [
+                    {"external_id": str(a_id), "form_type": "1099-NEC", "status": "accepted"},
+                    {"status": "rejected", "error_code": "tin_invalid"},
+                ],
+            }
+            return self._result(reply, tax_year=tax_year, sent=len(forms))
+
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=_Partner({"api_key": "k"})):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            filed = await c.post("/api/tax/1099/file", json={"year": 2026})
+            report = (await c.get("/api/tax/1099-report", params={"year": 2026})).json()
+    assert filed.json()["status"] == "partial"
+    assert [f["unresolved_count"] for f in report["filings"]] == [1]
+    assert _report_row(report, b_id)["forms_unresolved"] == ["1099-NEC"]
+    assert _report_row(report, b_id)["forms_owed_after_filing"] == []
+    assert _report_row(report, a_id)["forms_unresolved"] == []
+
+
+async def test_a_partner_call_that_fails_leaves_no_filing_and_no_forms(realdb):
+    from unittest.mock import patch
+
+    from app.services.tax_filing_adapters.mock_adapter import MockTaxFilingAdapter
+
+    await _make_paid_vendor(realdb, "a", name="Filed", amount="3000.00", year=2026)
+
+    class _Down(MockTaxFilingAdapter):
+        async def submit_batch(self, **_kwargs):
+            raise RuntimeError("partner down")
+
+    with patch("app.api.tax.get_tax_filing_adapter", return_value=_Down({})):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            with pytest.raises(RuntimeError, match="partner down"):
+                await c.post("/api/tax/1099/file", json={"year": 2026})
+    async with realdb.sessionmaker("a")() as s:
+        for table in ("tax_1099_filings", "tax_1099_filed_forms"):
+            assert await s.scalar(text(f"SELECT count(*) FROM {table}")) == 0
 
 
 async def _filings_for_key(realdb, key: str, idempotency_key: str) -> list:

@@ -252,6 +252,18 @@ export const messages = {
 	'org.residency.alignment.unknownUnrecognised':
 		'Dieser Stack gibt eine Region an, die nicht zu den unterstützten Werten gehört. Ob die Festlegung eingehalten wird, lässt sich daher nicht bestätigen.',
 	'org.residency.alignment.advisory': 'Nur ein Hinweis — dadurch wird nichts blockiert.',
+	'org.residency.ai.title':
+		'Ort der KI-Verarbeitung',
+	'org.residency.ai.pinned':
+		'Jede Anfrage an Claude ist auf die Vereinigten Staaten beschränkt. Wenn Sie einen eigenen Anthropic-Schlüssel verwenden, berechnet Anthropic Ihnen dafür einen höheren Preis.',
+	'org.residency.ai.noRegionChosen':
+		'Es ist keine Region gespeichert, daher kann Claude Anfragen außerhalb der Vereinigten Staaten verarbeiten. Speichern Sie „Vereinigte Staaten“, um sie darauf zu beschränken.',
+	'org.residency.ai.regionNotOffered':
+		'Claude lässt sich nicht auf diese Region beschränken: {region}. Anfragen können anderswo verarbeitet werden.',
+	'org.residency.ai.modelUnsupported':
+		'„Vereinigte Staaten“ ist gespeichert, aber ein hier verwendetes KI-Modell lässt sich nicht auf eine Region beschränken. Anfragen können anderswo verarbeitet werden.',
+	'org.residency.ai.scope':
+		'Das gilt nur für Claude, nicht für einen anderen KI-Anbieter, den Sie verbinden.',
 	'org.residency.save': 'Region speichern',
 	'org.residency.toast.saved': 'Datenstandort-Region aktualisiert',
 	'org.residency.toast.loadFailed': 'Datenstandort konnte nicht geladen werden',
@@ -473,9 +485,11 @@ export const messages = {
 	'org.erp.help.netsuiteCertificateId': 'Wird auf der NetSuite-Seite „OAuth 2.0 Client Credentials Setup“ angezeigt, sobald das Zertifikat dieser Integration und Rolle zugeordnet ist.',
 	'org.erp.help.netsuitePrivateKey': 'Der private PEM-Schlüssel des zugeordneten Zertifikats (RSA mit 3072 oder 4096 Bit oder EC P-256, P-384 oder P-521), ohne Passphrase. Er wird verschlüsselt gespeichert und nie wieder angezeigt.',
 	'org.erp.field.netsuite_status_sync': 'Zahlungsstatus-Abgleich',
+	'org.erp.field.dynamics_365_bc_status_sync': 'Zahlungsstatus-Abgleich',
 	'org.erp.option.off': 'Aus',
 	'org.erp.option.on': 'Ein',
 	'org.erp.help.netsuiteStatusSync': 'Aus lässt NetSuite wie bisher: Eine dorthin übertragene Rechnung wird hier mit Erledigt abgeschlossen, und Zahlungen werden nicht zurückgeschrieben. Schalten Sie es erst nach einem vollständigen Durchlauf mit einem NetSuite-Sandbox-Konto ein: Dann bleiben übertragene Rechnungen hier zahlbar, ihre Zahlungen werden aus NetSuite gelesen und die Zahlungen von FeohLedger dorthin geschrieben. Zusätzlich muss der Statusabgleich für die Installation aktiviert sein.',
+	'org.erp.help.businessCentralStatusSync': 'Aus lässt Business Central wie bisher: Eine dorthin übertragene Rechnung wird hier mit Erledigt abgeschlossen. Schalten Sie es erst nach einem vollständigen Durchlauf mit einer Business-Central-Sandbox ein: Übertragene Rechnungen bleiben dann hier offen, bis Business Central sie als bezahlt zeigt, und FeohLedger liest diese Zahlung zurück. FeohLedger bezahlt diese Rechnungen nicht selbst, weil Business Central keine Möglichkeit bietet, die Zahlung dort zu buchen. Die App-Registrierung braucht außerdem Lesezugriff auf die Analytics-API, und der Statusabgleich muss für die Installation aktiviert sein.',
 	'org.erp.oauth.byoSummary': 'Eigene App verwenden (erweitert)',
 	'org.erp.oauth.byoRequiredHint': 'Auf diesem Server ist keine {erp}-App von FeohLedger eingerichtet. Geben Sie daher die Client-ID und das Secret einer App ein, die Sie bei {erp} registriert haben.',
 	'org.erp.oauth.redirectUri': 'Weiterleitungs-URI',
@@ -881,6 +895,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Wir haben {email} einen Link zum Wählen eines neuen Passworts gesendet. Das alte Passwort funktioniert nicht mehr. Der Link funktioniert einmal und läuft am {expires} ab.',
 	'admin.users.toast.resetFailed': 'Passwort konnte nicht zurückgesetzt werden',
+	'admin.users.toast.resendHeld': "{email} hat in der letzten Stunde einen Link erhalten. Er gilt bis {date}; es wurde nichts Neues gesendet.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Passwort zurückgesetzt, aber die bestehenden Sitzungen des Benutzers konnten nicht beendet werden. Setzen Sie das Passwort erneut zurück, um es noch einmal zu versuchen.',
 	'admin.users.modal.edit.saving': 'Wird gespeichert...',
 	'admin.users.modal.edit.save': 'Änderungen speichern',
@@ -1836,6 +1851,7 @@ export const messages = {
 	'admin.users.ownership.hint': "Sie sind Inhaber dieses Arbeitsbereichs und können die Inhaberschaft an {name} übergeben.",
 	'admin.users.ownership.transfer': "Inhaberschaft übertragen",
 	'admin.users.ownerProtected': "Der Inhaber kann nicht entfernt oder deaktiviert werden. Übertragen Sie zuerst die Inhaberschaft. Wenn der Inhaber gegangen ist, kann ein Admin die Inhaberschaft beanspruchen.",
+	'admin.users.ownerInvitationHeld': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs. Sie können sie nur erneut senden.",
 	'admin.users.ownerAdminLocked': "Nur der Inhaber kann sich selbst die Admin-Rolle entziehen.",
 	'admin.users.ownerHelp': "Der Inhaber ist die Person, der dieser Arbeitsbereich gehört. Niemand sonst kann ihn entfernen oder ihm die Admin-Rolle entziehen, und er kann den Admin-Zugang jederzeit zurückerhalten.",
 	'admin.users.ownerSelfTransferHint': "Um die Inhaberschaft weiterzugeben, öffnen Sie die Zeile der Person und wählen Sie „Inhaberschaft übertragen“.",
@@ -2002,10 +2018,8 @@ export const messages = {
 	'admin.users.heldRoles': "Zurückgehaltene Rollen: {roles}",
 	'admin.users.heldRolesTitle': "Ein inzwischen gegangenes Partnerteam-Mitglied hat diese Person hinzugefügt. Bestätigen Sie sie, um diese Rollen freizugeben.",
 	'admin.users.ownerAccountLocked': "Nur der Inhaber kann seine eigene E-Mail-Adresse ändern, sein Passwort zurücksetzen oder seine Sitzungen beenden.",
-	'admin.users.ownerEmail.title': "Neue E-Mail-Adresse bestätigen",
-	'admin.users.ownerEmail.body': "Die Anmeldeadresse des Inhabers ändert sich nur mit Ihrem Passwort und, falls vorhanden, Ihrem zweiten Faktor. Sie melden sich künftig mit {email} an.",
-	'admin.users.ownerEmail.confirm': "E-Mail speichern",
-	'admin.users.ownerEmail.busy': "Wird gespeichert…",
+	'admin.users.ownEmailElsewhere': "Ihre eigene E-Mail-Adresse ändern Sie in Ihrem Profil und bestätigen sie von der neuen Adresse aus.",
+	'admin.users.ownEmailElsewhere.link': "Profil öffnen",
 	'admin.users.row.confirmHeld': "Bestätigen und Rollen freigeben",
 	'admin.users.rehome.action': "Als eigene Person übernehmen",
 	'admin.users.rehome.note': "Nicht mehr beim Partner, über den die Person kam",

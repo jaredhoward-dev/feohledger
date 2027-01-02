@@ -902,6 +902,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'La facture repasse en examen afin que ses montants puissent être corrigés, puis doit être approuvée de nouveau par toute la chaîne d\'approbation. La séparation des tâches vous comptera parmi les personnes impliquées dans cette facture, comme celle qui l\'a déposée. L\'approbation d\'origine reste dans la piste d\'audit.';
 
   @override
+  String get invoiceDetailRecallNeedsNewSteps =>
+      'Les étapes d\'approbation propres à cette facture sont illisibles. Une fois l\'approbation retirée, personne ne pourra l\'approuver tant qu\'un administrateur ne l\'aura pas ouverte sur le site web et choisi « Remplacer les étapes d\'approbation ».';
+
+  @override
   String get invoiceDetailRecallReason => 'Pourquoi la retirez-vous ?';
 
   @override
@@ -2001,14 +2005,7 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String workflowDetailDelaySummary(String hours) {
-    return 'Délai $hours h';
-  }
-
-  @override
-  String workflowDetailConditionSummary(String field) {
-    return 'Sur $field';
-  }
+  String get workflowDetailStepNotRun => 'Non exécutée sur les factures';
 
   @override
   String get cashFlowTitle => 'Prévision de trésorerie';
@@ -3271,11 +3268,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String adaptiveAnomaliesAmount(String amount, String currency) {
-    return '$amount $currency';
-  }
-
-  @override
   String get adaptiveAnomaliesInsufficient =>
       'Historique encore insuffisant pour ce fournisseur.';
 
@@ -3456,6 +3448,10 @@ class AppLocalizationsFr extends AppLocalizations {
   ) {
     return 'Le montant $amount est $sigmaσ au-dessus de la moyenne historique de ce fournisseur ($mean)';
   }
+
+  @override
+  String get invoiceWarningAnomalyCheckUnfinished =>
+      'La vérification automatique des anomalies n’a pas pu être terminée. Comparez cette facture avec les précédentes du fournisseur';
 
   @override
   String invoiceWarningLlmAnomaly(String reason) {
@@ -4297,6 +4293,21 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : cette facture exige l\'approbation d\'un CFO, et aucune personne active de cet espace de travail n\'a le rôle de CFO. Donnez le rôle de CFO à quelqu\'un ; cette personne pourra alors l\'approuver et la facture poursuivra son parcours.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelTooFewCfos(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : chaque approbation que cette facture exige à ce niveau doit venir d\'un CFO différent, et trop peu de personnes de cet espace de travail ont le rôle de CFO. Donnez le rôle de CFO à d\'autres personnes qui ne sont pas impliquées dans cette facture ; dès qu\'elles seront assez nombreuses à l\'avoir approuvée, la facture poursuivra son parcours.';
+  }
+
+  @override
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels) {
+    return 'La chaîne d\'approbation ne peut pas aboutir à $levels : cette facture exige l\'approbation d\'un CFO, et trop peu de CFO de cet espace de travail peuvent la donner. Un CFO impliqué dans cette facture, ou qui signe un autre niveau de sa chaîne, ne peut pas y signer. Donnez le rôle de CFO à une autre personne qui le peut ; elle pourra alors l\'approuver et la facture poursuivra son parcours.';
+  }
+
+  @override
   String exceptionDescriptionComplianceHoldFindings(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4508,6 +4519,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get codedRefusalInvoiceStillExtracting =>
+      'Cette facture est encore en cours de lecture. Attendez la fin de l’extraction.';
+
+  @override
   String get codedRefusalInvoiceRecallOneAtATime =>
       'Une approbation se retire une facture à la fois, avec un motif : utilisez « Retirer l\'approbation » sur la facture.';
 
@@ -4515,6 +4530,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String codedRefusalInvoiceBulkRefused(String status) {
     return 'Cette facture n\'a pas pu passer au statut $status.';
   }
+
+  @override
+  String get codedRefusalInvoiceChecksUnsettled =>
+      'Les contrôles de cette facture n\'ont pas pu être terminés : les données dont ils dépendent changeaient sans cesse ou un service externe a mis trop de temps à répondre. Aucune modification de la facture n\'a été enregistrée. Veuillez réessayer.';
 
   @override
   String codedRefusalInvoiceRequiredFieldsMissing(String fields) {
@@ -5622,6 +5641,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'La facture dans le système comptable n’est pas ouverte';
 
   @override
+  String get paymentFailurePayInErp =>
+      'Cette facture est payée dans le système comptable, pas depuis FeohLedger';
+
+  @override
   String get paymentFailureInternational =>
       'Le paiement international n’a pas pu être préparé';
 
@@ -5679,6 +5702,34 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get notificationEventErasureExtensionUndelivered =>
       'Un e-mail de prolongation n’est pas parvenu à une personne';
+
+  @override
+  String get notificationEventCashShortfallProjected =>
+      'Déficit de trésorerie prévu';
+
+  @override
+  String get notificationEventAiInvoiceUsage =>
+      'Utilisation des factures lues par IA';
+
+  @override
+  String get notificationEventErpConnectionExpiring =>
+      'La connexion au système comptable doit être renouvelée';
+
+  @override
+  String get notificationEventErpCallQuota =>
+      'Quota d\'API du système comptable épuisé';
+
+  @override
+  String get notificationEventPartnerLinked =>
+      'Un partenaire gère désormais cet espace de travail';
+
+  @override
+  String get notificationEventErasureDeferred =>
+      'L\'effacement d\'une personne attend des dossiers ouverts';
+
+  @override
+  String get notificationEventApprovalsHandedOver =>
+      'Approbations de workflows confiées au propriétaire';
 
   @override
   String get adminUsersRolesRequired => 'Choisissez au moins un rôle.';
@@ -6433,4 +6484,126 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalUsdFigureImplausibleNoFigures =>
       'Ce montant est loin de ce que donne le taux de change à cette date. Vérifiez le montant ou enregistrez-le quand même s’il est correct.';
+
+  @override
+  String get accountEmailHeading => 'Adresse e-mail';
+
+  @override
+  String get accountEmailHint =>
+      'Vous vous connectez avec cette adresse dans tous vos espaces de travail. Pour la changer, confirmez d’abord depuis la nouvelle adresse.';
+
+  @override
+  String get accountEmailChange => 'Changer d’adresse';
+
+  @override
+  String get accountEmailAgain => 'Utiliser une autre adresse';
+
+  @override
+  String get accountEmailCancel => 'Annuler le changement';
+
+  @override
+  String get accountEmailCancelled => 'Le changement a été annulé';
+
+  @override
+  String get accountEmailCancelFailed =>
+      'Le changement n’a pas pu être annulé. Réessayez.';
+
+  @override
+  String accountEmailPending(String email, String expires) {
+    return 'Nous avons envoyé un e-mail à $email. Votre adresse changera lorsque vous confirmerez depuis cette boîte, avant le $expires.';
+  }
+
+  @override
+  String get accountEmailLoadFailed =>
+      'Les réglages de votre adresse n’ont pas pu être chargés.';
+
+  @override
+  String get accountEmailNeedsProof =>
+      'Pour changer votre adresse, connectez-vous avec votre propre mot de passe, et votre second facteur si vous en avez un.';
+
+  @override
+  String get accountEmailManaged =>
+      'Votre adresse ne peut pas être changée ici. Un espace de travail dont vous faites ou avez fait partie vous reconnaît par elle, via l’authentification unique ou son annuaire. Adressez-vous à son administrateur.';
+
+  @override
+  String get accountEmailOwnershipOpen =>
+      'Votre adresse ne peut pas être changée tant qu’une revendication, un litige ou une invitation de propriété vous concernant est en cours.';
+
+  @override
+  String get accountEmailDialogTitle => 'Changer votre adresse e-mail';
+
+  @override
+  String get accountEmailDialogBody =>
+      'Nous enverrons un lien à la nouvelle adresse et préviendrons l’adresse actuelle. Rien ne change tant que vous n’avez pas ouvert le lien et confirmé.';
+
+  @override
+  String get accountEmailNewLabel => 'Nouvelle adresse e-mail';
+
+  @override
+  String get accountEmailSend => 'Envoyer le lien';
+
+  @override
+  String get accountEmailSending => 'Envoi…';
+
+  @override
+  String get accountEmailAddressInvalid =>
+      'Saisissez une adresse e-mail valide.';
+
+  @override
+  String get accountEmailSameAddress => 'C’est déjà l’adresse de votre compte.';
+
+  @override
+  String get accountEmailUnavailable =>
+      'Votre adresse n’a pas pu être changée pour le moment ; rien n’a été modifié. Réessayez.';
+
+  @override
+  String get accountStepUpPassword =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe.';
+
+  @override
+  String get accountStepUpBoth =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez votre mot de passe et un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, faites-le dans l’application web.';
+
+  @override
+  String get accountStepUpCode =>
+      'Pour confirmer qu’il s’agit bien de vous, saisissez un code actuel de votre application d’authentification. Si votre seul second facteur est une clé d’accès, faites-le dans l’application web.';
+
+  @override
+  String get accountStepUpFailed =>
+      'Ce mot de passe ou ce code n’a pas été accepté. Vérifiez-le et réessayez.';
+
+  @override
+  String get accountStepUpRateLimited =>
+      'Trop de tentatives. Patientez un moment avant de réessayer.';
+
+  @override
+  String accountStepUpRateLimitedMinutes(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes',
+      one: '$minutes minute',
+    );
+    return 'Trop de tentatives. Patientez $_temp0 avant de réessayer.';
+  }
+
+  @override
+  String get notificationOnWeb => 'À ouvrir dans l’application web';
+
+  @override
+  String get notificationNoAccess => 'Votre rôle ne permet pas d’ouvrir ceci';
+
+  @override
+  String get notificationMarkRead => 'Marquer comme lu';
+
+  @override
+  String notificationMarkReadNamed(String title) {
+    return 'Marquer comme lu : $title';
+  }
+
+  @override
+  String get notificationMarkReadFailed => 'Impossible de marquer comme lu';
+
+  @override
+  String get notificationMarkedRead => 'Marqué comme lu';
 }

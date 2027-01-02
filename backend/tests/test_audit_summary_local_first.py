@@ -84,7 +84,12 @@ async def test_enabled_resolves_the_platform_claude(monkeypatch, platform_key):
 
     config = await audit_summary._resolve_summary_config({}, organization_id=ORG)
 
-    assert config == {"enabled": True, "byok_api_key": None, "model": "claude-opus-5"}
+    assert config == {
+        "enabled": True,
+        "byok_api_key": None,
+        "model": "claude-opus-5",
+        "inference_geo": None,
+    }
 
 
 async def test_enabled_without_any_platform_credential_is_off(monkeypatch):
@@ -109,7 +114,12 @@ async def test_enabled_still_resolves_a_byok_org_key(monkeypatch, platform_key):
 
     config = await audit_summary._resolve_summary_config(org_settings, organization_id=ORG)
 
-    assert config == {"enabled": True, "byok_api_key": "sk-ant-org", "model": "claude-haiku-4-5"}
+    assert config == {
+        "enabled": True,
+        "byok_api_key": "sk-ant-org",
+        "model": "claude-haiku-4-5",
+        "inference_geo": None,
+    }
 
 
 async def test_a_byok_claude_org_without_a_key_is_off(monkeypatch, platform_key):

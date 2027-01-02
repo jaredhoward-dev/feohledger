@@ -687,6 +687,7 @@ _NOT_RENDERED: dict[str, str] = {
     "payment_schedules": _UNSHOWN,
     "sanctions_adjudications": _UNSHOWN,
     "supplier_chat_threads": _UNSHOWN,
+    "tax_1099_filed_forms": _UNSHOWN,
     "tax_1099_filings": _UNSHOWN,
     "workflow_instances": _UNSHOWN,
     "workflow_suggestions": _UNSHOWN,

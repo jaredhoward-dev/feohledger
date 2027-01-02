@@ -666,6 +666,10 @@
   "@invoiceDetailRecallBody": {
     "description": "Explanation in the recall prompt: what a recall does and its segregation-of-duties consequence."
   },
+  "invoiceDetailRecallNeedsNewSteps": "This invoice's own approval steps can't be read. After the recall, nobody can approve it until an admin opens it on the website and chooses Replace Approval Steps.",
+  "@invoiceDetailRecallNeedsNewSteps": {
+    "description": "Added to the recall prompt when `recall_needs_new_steps` is true (backend decisions §1006): the approval steps this invoice keeps can't be read, so an admin must replace them after the recall, on the website only. The action's name is the web's `invoices.modal.replaceSteps.open`."
+  },
   "invoiceDetailRecallReason": "Why are you recalling it?",
   "@invoiceDetailRecallReason": {
     "description": "Label of the reason field in the recall prompt."
@@ -1480,21 +1484,9 @@
       }
     }
   },
-  "workflowDetailDelaySummary": "Delay {hours} h",
-  "@workflowDetailDelaySummary": {
-    "placeholders": {
-      "hours": {
-        "type": "String"
-      }
-    }
-  },
-  "workflowDetailConditionSummary": "On {field}",
-  "@workflowDetailConditionSummary": {
-    "placeholders": {
-      "field": {
-        "type": "String"
-      }
-    }
+  "workflowDetailStepNotRun": "Not run on invoices",
+  "@workflowDetailStepNotRun": {
+    "description": "Marks a stored step of a kind nothing runs (a condition, webhook, email or delay). The web's words: workflows.builder.notRun.badge."
   },
   "cashFlowTitle": "Cash Flow Forecast",
   "cashFlowErrorPrefix": "Error: {error}",
@@ -2654,17 +2646,6 @@
       }
     }
   },
-  "adaptiveAnomaliesAmount": "{amount} {currency}",
-  "@adaptiveAnomaliesAmount": {
-    "placeholders": {
-      "amount": {
-        "type": "String"
-      },
-      "currency": {
-        "type": "String"
-      }
-    }
-  },
   "adaptiveAnomaliesInsufficient": "Not enough history for this supplier yet.",
   "invoiceWarningMissingVendorName": "Missing vendor name",
   "invoiceWarningMissingInvoiceNumber": "Missing invoice number",
@@ -2807,6 +2788,7 @@
       }
     }
   },
+  "invoiceWarningAnomalyCheckUnfinished": "The automatic anomaly check could not be completed. Compare this invoice with the vendor's earlier ones",
   "invoiceWarningLlmAnomaly": "AI-flagged anomaly: {reason}",
   "@invoiceWarningLlmAnomaly": {
     "placeholders": {
@@ -3840,6 +3822,30 @@
       }
     }
   },
+  "exceptionDescriptionApprovalChainOpenLevelNoCfo": "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.",
+  "@exceptionDescriptionApprovalChainOpenLevelNoCfo": {
+    "placeholders": {
+      "levels": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionApprovalChainOpenLevelTooFewCfos": "Approval chain cannot clear at {levels}: each approval this invoice needs there has to come from a different CFO, and too few people in this workspace have the CFO role. Give the CFO role to more people who were not involved in this invoice; once enough of them have approved, the invoice moves on.",
+  "@exceptionDescriptionApprovalChainOpenLevelTooFewCfos": {
+    "placeholders": {
+      "levels": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionApprovalChainOpenLevelCfosRefused": "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.",
+  "@exceptionDescriptionApprovalChainOpenLevelCfosRefused": {
+    "placeholders": {
+      "levels": {
+        "type": "String"
+      }
+    }
+  },
   "exceptionDescriptionComplianceHoldFindings": "Payment held for compliance review ({count, plural, one {{count} reason} other {{count} reasons}})",
   "@exceptionDescriptionComplianceHoldFindings": {
     "placeholders": {
@@ -4120,6 +4126,10 @@
       }
     }
   },
+  "codedRefusalInvoiceStillExtracting": "This invoice is still being read. Wait for extraction to finish.",
+  "@codedRefusalInvoiceStillExtracting": {
+    "description": "Coded refusal invoice_still_extracting: the AI read of the document is still running, so an edit or a move to draft is refused."
+  },
   "codedRefusalInvoiceRecallOneAtATime": "An approval is recalled one invoice at a time, with a reason: use Recall approval on the invoice.",
   "@codedRefusalInvoiceRecallOneAtATime": {
     "description": "Coded refusal `invoice_recall_one_at_a_time`: a bulk move to Ready for Review of an approved invoice, which only Recall approval may do. Names the invoiceDetailRecall button."
@@ -4132,6 +4142,10 @@
         "type": "String"
       }
     }
+  },
+  "codedRefusalInvoiceChecksUnsettled": "This invoice's checks could not be completed: the data they depend on kept changing, or an outside service took too long. No change to it was saved. Please try again.",
+  "@codedRefusalInvoiceChecksUnsettled": {
+    "description": "Coded refusal `invoice_checks_unsettled`: an invoice not saved or moved because its checks got no answer that still fits it."
   },
   "codedRefusalInvoiceRequiredFieldsMissing": "Required fields missing: {fields}",
   "@codedRefusalInvoiceRequiredFieldsMissing": {
@@ -5211,6 +5225,10 @@
   "@paymentFailureErpBill": {
     "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `erp_bill` (backend services/payment_failure_codes.py). Never the free-text reason."
   },
+  "paymentFailurePayInErp": "This bill is paid in the accounting system, not from FeohLedger",
+  "@paymentFailurePayInErp": {
+    "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `pay_in_erp` (backend services/payment_failure_codes.py). Never the free-text reason."
+  },
   "paymentFailureInternational": "The international payment could not be prepared",
   "@paymentFailureInternational": {
     "description": "Payment History: why a payment failed or is held, from its coded `failure_code` `international` (backend services/payment_failure_codes.py). Never the free-text reason."
@@ -5271,6 +5289,34 @@
   "notificationEventErasureExtensionUndelivered": "An extension email did not reach a person",
   "@notificationEventErasureExtensionUndelivered": {
     "description": "Notification event label: the email telling a person that the time to answer their erasure request was extended bounced or was reported as spam, so an administrator must tell them."
+  },
+  "notificationEventCashShortfallProjected": "Projected cash shortfall",
+  "@notificationEventCashShortfallProjected": {
+    "description": "Notification event label: the cash forecast projects a period closing below the organization's minimum balance."
+  },
+  "notificationEventAiInvoiceUsage": "AI-read invoice usage",
+  "@notificationEventAiInvoiceUsage": {
+    "description": "Notification event label: the organization crossed a share of its monthly AI-read invoice allowance or its AI spending cap."
+  },
+  "notificationEventErpConnectionExpiring": "Accounting system connection needs reconnecting",
+  "@notificationEventErpConnectionExpiring": {
+    "description": "Notification event label: the organization's accounting system (ERP) connection expires soon or already needs reconnecting."
+  },
+  "notificationEventErpCallQuota": "Accounting system API allowance used",
+  "@notificationEventErpCallQuota": {
+    "description": "Notification event label: the organization is near or past its share of the accounting system's (ERP's) API allowance."
+  },
+  "notificationEventPartnerLinked": "A partner now manages this workspace",
+  "@notificationEventPartnerLinked": {
+    "description": "Notification event label: a partner linked this workspace as one of its client workspaces."
+  },
+  "notificationEventErasureDeferred": "A person's erasure is waiting on open records",
+  "@notificationEventErasureDeferred": {
+    "description": "Notification event label: a person's own erasure request is deferred by this workspace's open records."
+  },
+  "notificationEventApprovalsHandedOver": "Workflow approvals handed to the owner",
+  "@notificationEventApprovalsHandedOver": {
+    "description": "Notification event label: a departing or erased member's place in active approval workflows was handed to the workspace owner."
   },
   "adminUsersRolesRequired": "Choose at least one role.",
   "@adminUsersRolesRequired": {
@@ -6135,5 +6181,100 @@
   "codedRefusalUsdFigureImplausibleNoFigures": "This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.",
   "@codedRefusalUsdFigureImplausibleNoFigures": {
     "description": "The same question when the server's rate, date or expected figure cannot be stated."
+  },
+  "accountEmailHeading": "Email address",
+  "@accountEmailHeading": {
+    "description": "Settings → the account's address section (backend decisions §952, decisions §974): its heading."
+  },
+  "accountEmailHint": "You sign in with this address in every workspace. To change it, confirm from the new address first.",
+  "accountEmailChange": "Change address",
+  "accountEmailAgain": "Use a different address",
+  "accountEmailCancel": "Cancel the change",
+  "accountEmailCancelled": "The change was cancelled",
+  "accountEmailCancelFailed": "The change couldn’t be cancelled. Try again.",
+  "accountEmailPending": "We sent an email to {email}. Your address changes when you confirm from there, before {expires}.",
+  "@accountEmailPending": {
+    "description": "The waiting address change: the address the link was mailed to and the localized date and time the link stops working.",
+    "placeholders": {
+      "email": {
+        "type": "String"
+      },
+      "expires": {
+        "type": "String"
+      }
+    }
+  },
+  "accountEmailLoadFailed": "Your address settings couldn’t be loaded.",
+  "accountEmailNeedsProof": "To change your address, sign in with your own password, and your second factor if you have one.",
+  "@accountEmailNeedsProof": {
+    "description": "Why this session may not change the address: it was opened by a workspace's identity provider (`account_proof_required`)."
+  },
+  "accountEmailManaged": "Your address can’t be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.",
+  "@accountEmailManaged": {
+    "description": "Why the address cannot be changed (`email_change_managed`). Names no workspace."
+  },
+  "accountEmailOwnershipOpen": "Your address can’t be changed while an ownership claim, dispute or invitation that involves you is open.",
+  "@accountEmailOwnershipOpen": {
+    "description": "Why the address cannot be changed (`email_change_ownership_open`)."
+  },
+  "accountEmailDialogTitle": "Change your email address",
+  "accountEmailDialogBody": "We’ll email a link to the new address and tell your present one. Nothing changes until you open the link and confirm.",
+  "accountEmailNewLabel": "New email address",
+  "accountEmailSend": "Send link",
+  "accountEmailSending": "Sending…",
+  "accountEmailAddressInvalid": "Enter a valid email address.",
+  "accountEmailSameAddress": "That is already your account’s address.",
+  "accountEmailUnavailable": "Your address couldn’t be changed just now, so nothing changed. Try again.",
+  "accountStepUpPassword": "To confirm it’s you, enter your password.",
+  "accountStepUpBoth": "To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.",
+  "@accountStepUpBoth": {
+    "description": "The account step-up on the phone: password and authenticator code. Passkeys are web-only."
+  },
+  "accountStepUpCode": "To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.",
+  "@accountStepUpCode": {
+    "description": "The account step-up on the phone for an account with no usable password: authenticator code only. Passkeys are web-only."
+  },
+  "accountStepUpFailed": "That password or code wasn’t accepted. Check it and try again.",
+  "@accountStepUpFailed": {
+    "description": "A wrong password or code at the account step-up (`step_up_failed`)."
+  },
+  "accountStepUpRateLimited": "Too many attempts. Wait a while and try again.",
+  "accountStepUpRateLimitedMinutes": "Too many attempts. Wait {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} and try again.",
+  "@accountStepUpRateLimitedMinutes": {
+    "description": "The limiter's 429 (`rate_limited`), its wait rounded up to whole minutes.",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "notificationOnWeb": "Open this in the web app",
+  "@notificationOnWeb": {
+    "description": "Line on a notification row whose page exists only in the web app; the row is not a button."
+  },
+  "notificationNoAccess": "Your role can’t open this",
+  "@notificationNoAccess": {
+    "description": "Line on a notification row whose screen the reader's role cannot open; the row is not a button."
+  },
+  "notificationMarkRead": "Mark read",
+  "@notificationMarkRead": {
+    "description": "Tooltip of the button that marks one notification read, on a row that opens nothing."
+  },
+  "notificationMarkReadNamed": "Mark read: {title}",
+  "@notificationMarkReadNamed": {
+    "description": "The same button as a screen reader hears it, naming the notification.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "notificationMarkReadFailed": "Could not mark as read",
+  "@notificationMarkReadFailed": {
+    "description": "Snackbar: marking one notification read failed."
+  },
+  "notificationMarkedRead": "Marked as read",
+  "@notificationMarkedRead": {
+    "description": "Announced when one notification was marked read by its button."
   }
 }

@@ -1411,6 +1411,12 @@ abstract class AppLocalizations {
   /// **'The invoice goes back to review so its figures can be corrected, then needs a fresh approval through the full approval chain. Segregation of duties will count you as involved in this invoice, as it does its uploader. The original approval stays in the audit trail.'**
   String get invoiceDetailRecallBody;
 
+  /// Added to the recall prompt when `recall_needs_new_steps` is true (backend decisions §1006): the approval steps this invoice keeps can't be read, so an admin must replace them after the recall, on the website only. The action's name is the web's `invoices.modal.replaceSteps.open`.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice's own approval steps can't be read. After the recall, nobody can approve it until an admin opens it on the website and chooses Replace Approval Steps.'**
+  String get invoiceDetailRecallNeedsNewSteps;
+
   /// Label of the reason field in the recall prompt.
   ///
   /// In en, this message translates to:
@@ -3121,17 +3127,11 @@ abstract class AppLocalizations {
   /// **'{count, plural, one {{count} approver} other {{count} approvers}}'**
   String workflowDetailApproverCount(int count);
 
-  /// No description provided for @workflowDetailDelaySummary.
+  /// Marks a stored step of a kind nothing runs (a condition, webhook, email or delay). The web's words: workflows.builder.notRun.badge.
   ///
   /// In en, this message translates to:
-  /// **'Delay {hours} h'**
-  String workflowDetailDelaySummary(String hours);
-
-  /// No description provided for @workflowDetailConditionSummary.
-  ///
-  /// In en, this message translates to:
-  /// **'On {field}'**
-  String workflowDetailConditionSummary(String field);
+  /// **'Not run on invoices'**
+  String get workflowDetailStepNotRun;
 
   /// No description provided for @cashFlowTitle.
   ///
@@ -4996,12 +4996,6 @@ abstract class AppLocalizations {
   /// **'{count, plural, one {{count} invoice in review scanned.} other {{count} invoices in review scanned.}}'**
   String adaptiveAnomaliesScanned(int count);
 
-  /// No description provided for @adaptiveAnomaliesAmount.
-  ///
-  /// In en, this message translates to:
-  /// **'{amount} {currency}'**
-  String adaptiveAnomaliesAmount(String amount, String currency);
-
   /// No description provided for @adaptiveAnomaliesInsufficient.
   ///
   /// In en, this message translates to:
@@ -5171,6 +5165,12 @@ abstract class AppLocalizations {
     String sigma,
     String mean,
   );
+
+  /// No description provided for @invoiceWarningAnomalyCheckUnfinished.
+  ///
+  /// In en, this message translates to:
+  /// **'The automatic anomaly check could not be completed. Compare this invoice with the vendor\'s earlier ones'**
+  String get invoiceWarningAnomalyCheckUnfinished;
 
   /// No description provided for @invoiceWarningLlmAnomaly.
   ///
@@ -6182,6 +6182,24 @@ abstract class AppLocalizations {
   /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and too few of the approvers left to sign there are CFOs or have a CFO as their out-of-office delegate. No escalation can bring in enough. An approver named there can make a CFO who is free to approve this invoice their out-of-office delegate. Otherwise reject it, name a CFO at that level in the workflow definition, and have it entered again.'**
   String exceptionDescriptionApprovalChainCfoShortfall(String levels);
 
+  /// No description provided for @exceptionDescriptionApprovalChainOpenLevelNoCfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and nobody active in this workspace has the CFO role. Give someone the CFO role; they can then approve it and the invoice moves on.'**
+  String exceptionDescriptionApprovalChainOpenLevelNoCfo(String levels);
+
+  /// No description provided for @exceptionDescriptionApprovalChainOpenLevelTooFewCfos.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: each approval this invoice needs there has to come from a different CFO, and too few people in this workspace have the CFO role. Give the CFO role to more people who were not involved in this invoice; once enough of them have approved, the invoice moves on.'**
+  String exceptionDescriptionApprovalChainOpenLevelTooFewCfos(String levels);
+
+  /// No description provided for @exceptionDescriptionApprovalChainOpenLevelCfosRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'Approval chain cannot clear at {levels}: this invoice needs a CFO\'s approval, and too few CFOs in this workspace can give it. A CFO involved in this invoice, or who signs another level of its chain, cannot sign there. Give the CFO role to someone else who can; they can then approve it and the invoice moves on.'**
+  String exceptionDescriptionApprovalChainOpenLevelCfosRefused(String levels);
+
   /// No description provided for @exceptionDescriptionComplianceHoldFindings.
   ///
   /// In en, this message translates to:
@@ -6425,6 +6443,12 @@ abstract class AppLocalizations {
   /// **'This invoice is {status}, so it can no longer be changed.'**
   String codedRefusalInvoiceStatusImmutable(String status);
 
+  /// Coded refusal invoice_still_extracting: the AI read of the document is still running, so an edit or a move to draft is refused.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice is still being read. Wait for extraction to finish.'**
+  String get codedRefusalInvoiceStillExtracting;
+
   /// Coded refusal `invoice_recall_one_at_a_time`: a bulk move to Ready for Review of an approved invoice, which only Recall approval may do. Names the invoiceDetailRecall button.
   ///
   /// In en, this message translates to:
@@ -6436,6 +6460,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This invoice could not be changed to {status}.'**
   String codedRefusalInvoiceBulkRefused(String status);
+
+  /// Coded refusal `invoice_checks_unsettled`: an invoice not saved or moved because its checks got no answer that still fits it.
+  ///
+  /// In en, this message translates to:
+  /// **'This invoice\'s checks could not be completed: the data they depend on kept changing, or an outside service took too long. No change to it was saved. Please try again.'**
+  String get codedRefusalInvoiceChecksUnsettled;
 
   /// Coded refusal `invoice_required_fields_missing`: a bulk submit for review skipped for missing fields.
   ///
@@ -7906,6 +7936,12 @@ abstract class AppLocalizations {
   /// **'The bill in the accounting system is not open'**
   String get paymentFailureErpBill;
 
+  /// Payment History: why a payment failed or is held, from its coded `failure_code` `pay_in_erp` (backend services/payment_failure_codes.py). Never the free-text reason.
+  ///
+  /// In en, this message translates to:
+  /// **'This bill is paid in the accounting system, not from FeohLedger'**
+  String get paymentFailurePayInErp;
+
   /// Payment History: why a payment failed or is held, from its coded `failure_code` `international` (backend services/payment_failure_codes.py). Never the free-text reason.
   ///
   /// In en, this message translates to:
@@ -7989,6 +8025,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'An extension email did not reach a person'**
   String get notificationEventErasureExtensionUndelivered;
+
+  /// Notification event label: the cash forecast projects a period closing below the organization's minimum balance.
+  ///
+  /// In en, this message translates to:
+  /// **'Projected cash shortfall'**
+  String get notificationEventCashShortfallProjected;
+
+  /// Notification event label: the organization crossed a share of its monthly AI-read invoice allowance or its AI spending cap.
+  ///
+  /// In en, this message translates to:
+  /// **'AI-read invoice usage'**
+  String get notificationEventAiInvoiceUsage;
+
+  /// Notification event label: the organization's accounting system (ERP) connection expires soon or already needs reconnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounting system connection needs reconnecting'**
+  String get notificationEventErpConnectionExpiring;
+
+  /// Notification event label: the organization is near or past its share of the accounting system's (ERP's) API allowance.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounting system API allowance used'**
+  String get notificationEventErpCallQuota;
+
+  /// Notification event label: a partner linked this workspace as one of its client workspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'A partner now manages this workspace'**
+  String get notificationEventPartnerLinked;
+
+  /// Notification event label: a person's own erasure request is deferred by this workspace's open records.
+  ///
+  /// In en, this message translates to:
+  /// **'A person\'s erasure is waiting on open records'**
+  String get notificationEventErasureDeferred;
+
+  /// Notification event label: a departing or erased member's place in active approval workflows was handed to the workspace owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Workflow approvals handed to the owner'**
+  String get notificationEventApprovalsHandedOver;
 
   /// Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit).
   ///
@@ -8851,6 +8929,198 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This figure is far from what the exchange rate for that date gives. Check the amount, or save it anyway if it is right.'**
   String get codedRefusalUsdFigureImplausibleNoFigures;
+
+  /// Settings → the account's address section (backend decisions §952, decisions §974): its heading.
+  ///
+  /// In en, this message translates to:
+  /// **'Email address'**
+  String get accountEmailHeading;
+
+  /// No description provided for @accountEmailHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You sign in with this address in every workspace. To change it, confirm from the new address first.'**
+  String get accountEmailHint;
+
+  /// No description provided for @accountEmailChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change address'**
+  String get accountEmailChange;
+
+  /// No description provided for @accountEmailAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a different address'**
+  String get accountEmailAgain;
+
+  /// No description provided for @accountEmailCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel the change'**
+  String get accountEmailCancel;
+
+  /// No description provided for @accountEmailCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'The change was cancelled'**
+  String get accountEmailCancelled;
+
+  /// No description provided for @accountEmailCancelFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The change couldn’t be cancelled. Try again.'**
+  String get accountEmailCancelFailed;
+
+  /// The waiting address change: the address the link was mailed to and the localized date and time the link stops working.
+  ///
+  /// In en, this message translates to:
+  /// **'We sent an email to {email}. Your address changes when you confirm from there, before {expires}.'**
+  String accountEmailPending(String email, String expires);
+
+  /// No description provided for @accountEmailLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your address settings couldn’t be loaded.'**
+  String get accountEmailLoadFailed;
+
+  /// Why this session may not change the address: it was opened by a workspace's identity provider (`account_proof_required`).
+  ///
+  /// In en, this message translates to:
+  /// **'To change your address, sign in with your own password, and your second factor if you have one.'**
+  String get accountEmailNeedsProof;
+
+  /// Why the address cannot be changed (`email_change_managed`). Names no workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'Your address can’t be changed here. A workspace you belong to, or belonged to, finds you by it through single sign-on or its directory. Ask its administrator.'**
+  String get accountEmailManaged;
+
+  /// Why the address cannot be changed (`email_change_ownership_open`).
+  ///
+  /// In en, this message translates to:
+  /// **'Your address can’t be changed while an ownership claim, dispute or invitation that involves you is open.'**
+  String get accountEmailOwnershipOpen;
+
+  /// No description provided for @accountEmailDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Change your email address'**
+  String get accountEmailDialogTitle;
+
+  /// No description provided for @accountEmailDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'We’ll email a link to the new address and tell your present one. Nothing changes until you open the link and confirm.'**
+  String get accountEmailDialogBody;
+
+  /// No description provided for @accountEmailNewLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New email address'**
+  String get accountEmailNewLabel;
+
+  /// No description provided for @accountEmailSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send link'**
+  String get accountEmailSend;
+
+  /// No description provided for @accountEmailSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get accountEmailSending;
+
+  /// No description provided for @accountEmailAddressInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid email address.'**
+  String get accountEmailAddressInvalid;
+
+  /// No description provided for @accountEmailSameAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'That is already your account’s address.'**
+  String get accountEmailSameAddress;
+
+  /// No description provided for @accountEmailUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Your address couldn’t be changed just now, so nothing changed. Try again.'**
+  String get accountEmailUnavailable;
+
+  /// No description provided for @accountStepUpPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'To confirm it’s you, enter your password.'**
+  String get accountStepUpPassword;
+
+  /// The account step-up on the phone: password and authenticator code. Passkeys are web-only.
+  ///
+  /// In en, this message translates to:
+  /// **'To confirm it’s you, enter your password and a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.'**
+  String get accountStepUpBoth;
+
+  /// The account step-up on the phone for an account with no usable password: authenticator code only. Passkeys are web-only.
+  ///
+  /// In en, this message translates to:
+  /// **'To confirm it’s you, enter a current code from your authenticator app. If your only second factor is a passkey, do this in the web app.'**
+  String get accountStepUpCode;
+
+  /// A wrong password or code at the account step-up (`step_up_failed`).
+  ///
+  /// In en, this message translates to:
+  /// **'That password or code wasn’t accepted. Check it and try again.'**
+  String get accountStepUpFailed;
+
+  /// No description provided for @accountStepUpRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many attempts. Wait a while and try again.'**
+  String get accountStepUpRateLimited;
+
+  /// The limiter's 429 (`rate_limited`), its wait rounded up to whole minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many attempts. Wait {minutes, plural, one {{minutes} minute} other {{minutes} minutes}} and try again.'**
+  String accountStepUpRateLimitedMinutes(int minutes);
+
+  /// Line on a notification row whose page exists only in the web app; the row is not a button.
+  ///
+  /// In en, this message translates to:
+  /// **'Open this in the web app'**
+  String get notificationOnWeb;
+
+  /// Line on a notification row whose screen the reader's role cannot open; the row is not a button.
+  ///
+  /// In en, this message translates to:
+  /// **'Your role can’t open this'**
+  String get notificationNoAccess;
+
+  /// Tooltip of the button that marks one notification read, on a row that opens nothing.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark read'**
+  String get notificationMarkRead;
+
+  /// The same button as a screen reader hears it, naming the notification.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark read: {title}'**
+  String notificationMarkReadNamed(String title);
+
+  /// Snackbar: marking one notification read failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not mark as read'**
+  String get notificationMarkReadFailed;
+
+  /// Announced when one notification was marked read by its button.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as read'**
+  String get notificationMarkedRead;
 }
 
 class _AppLocalizationsDelegate

@@ -28,7 +28,7 @@ Widget _localized() => MaterialApp(
     );
 
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
-      jsonEncode({'invoices': items}),
+      jsonEncode({'items': items, 'total': items.length}),
       200,
       headers: {'content-type': 'application/json'},
     );
@@ -610,6 +610,8 @@ void main() {
     await _pumpUntil(
         tester, find.byKey(const ValueKey('review-verdicts-unavailable')));
     expect(store.pendingFromCache, isTrue);
+    // A saved copy is one page with no server total: no count is claimed.
+    expect(find.text('1 invoice pending'), findsNothing);
     final dismissible = tester.widget<Dismissible>(find.byType(Dismissible));
     expect(dismissible.direction, DismissDirection.none);
 
@@ -618,6 +620,7 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('review-verdicts-unavailable')),
         findsNothing);
+    expect(find.text('1 invoice pending'), findsOneWidget);
     expect(tester.widget<Dismissible>(find.byType(Dismissible)).direction,
         DismissDirection.horizontal);
   });

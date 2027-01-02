@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { kpiDisplayValue, kpiFigureState } from '#lib/utils/kpiValue.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
@@ -46,6 +47,11 @@
 		 * label span — the label's text stays exactly what specs select on.
 		 */
 		helpTerm?: string;
+		/**
+		 * A line of its own under `sub`, for a qualifier that needs more than
+		 * one muted string: `<FxRatesAsOf>`, whose stale wording is a warning.
+		 */
+		foot?: Snippet;
 	};
 
 	let {
@@ -55,7 +61,8 @@
 		sub = null,
 		reserveSub = null,
 		pending = false,
-		helpTerm
+		helpTerm,
+		foot
 	}: Props = $props();
 
 	const figure = $derived(kpiFigureState(value, pending));
@@ -99,6 +106,7 @@
 	{:else if reserveSub}
 		<span class="kpi-sub kpi-sub-reserve" aria-hidden="true">{reserveSub}</span>
 	{/if}
+	{@render foot?.()}
 </div>
 
 <style>

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { flushSync } from 'svelte';
 	import { flip } from 'svelte/animate';
-	import type { WorkflowStep, ConditionStepConfig, ParallelStepConfig } from '#lib/types/workflow.ts';
+	import type { WorkflowStep, ParallelStepConfig } from '#lib/types/workflow.ts';
 	import StepNode from './StepNode.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { previewOrder } from '#lib/utils/workflowSort.ts';
@@ -58,14 +58,6 @@
 	const displayed = $derived(
 		(order ?? steps.map((_, i) => i)).map((i) => ({ step: steps[i], i }))
 	);
-
-	function stepNumberLabel(num: number | null): string {
-		if (num === null) return m('workflows.builder.canvas.nextStep');
-		const target = steps.find((s) => s.number === num);
-		return target
-			? m('workflows.builder.canvas.namedStep', { name: target.name, number: num })
-			: m('workflows.builder.canvas.unnamedStep', { number: num });
-	}
 
 	/** Pointer Y in canvas coordinates — the space `offsetTop` is measured in. */
 	function canvasY(clientY: number): number {
@@ -199,20 +191,7 @@
 						onmovedown={() => onreorder(i, i + 1)}
 					/>
 
-					<!-- Branch annotations for condition / parallel -->
-					{#if step.type === 'condition'}
-						{@const cfg = step.config as ConditionStepConfig}
-						<div class="branch-annot">
-							<span class="branch-line true">
-								<span class="branch-tag true">{m('workflows.builder.canvas.branchTrue')}</span>
-								{stepNumberLabel(cfg.on_true_goto)}
-							</span>
-							<span class="branch-line false">
-								<span class="branch-tag false">{m('workflows.builder.canvas.branchFalse')}</span>
-								{stepNumberLabel(cfg.on_false_goto)}
-							</span>
-						</div>
-					{:else if step.type === 'parallel'}
+					{#if step.type === 'parallel'}
 						{@const cfg = step.config as ParallelStepConfig}
 						<div class="branch-annot parallel">
 							<span class="parallel-summary">
@@ -322,32 +301,6 @@
 		border-left: 2px solid var(--border);
 		font-size: 0.76rem;
 		color: var(--text-muted);
-	}
-
-	.branch-line {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	.branch-tag {
-		font-weight: 600;
-		font-size: 0.7rem;
-		padding: 1px 6px;
-		border-radius: 4px;
-	}
-
-	/* Not `<Badge>`: TRUE/FALSE edge labels on a condition node — 0.7rem square
-	   tags sized to sit on a canvas connector, where a status pill's metrics
-	   would swamp the node. Colour comes from the palette pairs. */
-	.branch-tag.true {
-		background: var(--success-tint);
-		color: var(--success-on-tint);
-	}
-
-	.branch-tag.false {
-		background: var(--danger-tint);
-		color: var(--danger-on-tint);
 	}
 
 	.parallel-summary {

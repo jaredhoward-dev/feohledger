@@ -24,16 +24,13 @@ layers, each pure and each over the same normalized :class:`EInvoiceDocument`:
    PEPPOL-EN16931-R120 and the per-VAT-category BR-<x>-01/-05/-08 family) in
    :mod:`app.services.e_invoice.en16931_rules` — the arithmetic a receiver's
    validator recomputes; and
-3. **code-list membership** (BR-CL-01/03/14/17/18 and BR-CO-09) via
+3. **code-list membership** (BR-CL-01/03/14/16/17/18/23/25 and BR-CO-09) via
    :mod:`app.services.e_invoice.codelists`.
 
 What is still *not* evaluated is written down rather than left to be
 rediscovered: the rules needing data the model has no slot for (allowance and
 charge detail, invoicing periods, VAT point dates) are tabulated in
-``en16931_rules``'s docstring, and the code lists we hold only partially (UN/ECE
-Rec 20 units, UNCL4461 payment means, the CEF EAS schemes) get a shape check
-instead of a membership claim — a partial list would refuse documents that do
-conform, and this gate hard-refuses a PEPPOL send. So: a document that passes
+``en16931_rules``'s docstring. So: a document that passes
 here can still fail the official validator; a document that FAILS here provably
 does not conform, which is what makes the conditional declaration sound.
 Vendoring the official Schematron and running it in CI is the remaining rung and

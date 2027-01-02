@@ -229,9 +229,9 @@ In `local` mode a read waits as a row in the tenant table `extraction_jobs`
   the tenant engine's one connection: `run_extraction` commits before it calls
   the embedding provider or the model, so no transaction or row lock is held
   while either answers. The text is embedded once (`rag.embed_query`), and the
-  duplicate search under the invoice's lock is handed that vector. (An exchange
-  rate can still be looked up under the lock, by `refresh_warnings`.) A worker
-  that cannot renew for 120 s stops its read, before anyone else may start it.
+  duplicate search under the invoice's lock is handed that vector. The exchange
+  rate and the anomaly model are asked the same way (§ What a read asks for after
+  the document). A worker that cannot renew for 120 s stops its read, before anyone else may start it.
 - **A dead worker's job** is free when its lease runs out. The
   `extraction-queue` sweep (`FEOH_EXTRACTION_QUEUE_INTERVAL_SECONDS`, 30 s) hands
   every free job to the workers of whichever container is running. After three
@@ -251,6 +251,27 @@ In `local` mode a read waits as a row in the tenant table `extraction_jobs`
   and the job's delete harmless.
 - **The reaper** leaves a waiting job alone and times a running one from its
   claim (`background-sweeps.md`).
+
+#### An edit while the read is under way
+
+A read replaces the header and the lines when it lands, so `PATCH
+/api/invoices/{id}` and `PUT /{id}/line-items` answer 409
+`invoice_still_extracting` while one is running or still to come (decisions
+§996), and `bulk-recode-gl` skips the invoice (`skipped.still_extracting`).
+`extraction_jobs.read_in_progress` decides, and it is not the status alone:
+
+| The `pending` invoice's read | An edit |
+|---|---|
+| Held by a worker whose lease is live, however long it has taken | refused |
+| Waiting in the queue, for less than 24 h | refused |
+| Waiting, with the queue sweep off: for less than `FEOH_EXTRACTION_TIMEOUT_SECONDS` | refused |
+| Lambda mode: `pending` for less than `FEOH_EXTRACTION_TIMEOUT_SECONDS` | refused |
+| None recorded, or past those limits | accepted, and what is left of the job is deleted with it |
+
+The way out of a read that is running is `POST /{id}/reset-extraction`; a read
+that fails or is paused leaves the invoice at `failed` or `new`, both editable.
+Swapping the file is not refused: the read lands on the document it was given
+and never approves (`_locked_auto_approve_suppression`).
 
 What a crash can repeat is the call to the provider, and only when the process
 died before the result committed. The provider bills that call again. We record
@@ -362,6 +383,28 @@ still keeps the read off. A pass whose read was superseded does nothing.
 No door reaches this today (every payment follows an approval, and the engine
 refuses `→ pending` for a once-approved invoice, §374); it is the worker's own
 guard.
+
+### What a read asks for after the document
+
+Once the figures are on the invoice, its checks can need an exchange rate and
+the opt-in anomaly model's answer. `run_extraction` asks for both with the row
+unlocked and no tenant transaction open (`docs/decisions.md` §981):
+
+1. Lock the row, apply the read, compare what the checks need with the answers
+   in hand (`outside_answers.settle`). Nothing needed: carry on and commit.
+2. Something missing: roll back, ask, and apply **the same in-memory result**
+   again from the lock. The document is not read or billed again. An invoice that
+   moved meanwhile is left alone, and only the meter row is written.
+3. After three asks that did not settle, or when a question could not be asked
+   at all, the read still lands, for a person. An unanswered anomaly check raises
+   `anomaly_check_unfinished`, on a `fraud_flag` row of its own that blocks
+   payment until someone clears it. An unanswered rate leaves the
+   reporting fields empty, as when the provider is down. It never auto-approves,
+   and the read's audit row carries `outside_checks_unsettled: true`.
+
+Nothing before step 1's comparison may audit or send: that part can run up to
+four times. An invoice paused for its AI allowance (`_pause_ai_reading`) asks the
+same way.
 
 ### Date disambiguation (DD/MM vs MM/DD)
 
@@ -506,6 +549,7 @@ row itself, so it holds in both dispatch modes whoever dispatched the read:
 | `document_replaced_during_read` | `file_key` changed between the download and the decision — the approval would attach a file the figures were not read from. |
 | `workflow_created_late` | The invoice was stored without a workflow instance and given one later (`state_data.created_late`, decisions §891). Read from its instance, not from the row. |
 | `approval_steps_replaced` | An admin replaced the invoice's own approval steps because they could not be read, and those steps do not apply again after this read (decisions §945). A person signs it. |
+| `outside_checks_unsettled` | The exchange rate or the anomaly check never settled (§ What a read asks for after the document, decisions §981). |
 
 The first look is unlocked and the provider call sits between it and the
 decision, while a `pending` invoice is still inside a clerk's entry window. So
@@ -591,9 +635,11 @@ The same guard runs again right after `apply_priors_to_invoice` overlays a cache
 `POST /api/invoices/bulk-recode-gl` (admin-only) re-applies GL codes to a date / vendor scoped slice of invoices using two strategies:
 
 1. **Vendor priors** — for each invoice, look up the cached `gl_account` correction for its vendor. Apply when it validates against the active chart. Free, fast, idempotent.
-2. **AI fallback** (opt-in via `include_ai_fallback=true`) — for invoices with no usable prior, `gl_recode.recode_gl_with_ai` reads the document with the configured adapter against the invoice's own chart (`extraction.load_invoice_gl_chart`, the same chart full extraction injects and judges by) and applies **only** the model's `suggested_gl_account` — when it is confident (≥ 0.7) and the chart admits it. Nothing else moves: amount, currency, vendor, line items, warnings and status stay exactly as keyed. It is still a read, so it passes the AI-read allowance gate (a paused org's re-code counts as `ai_failed`) and writes an `ExtractionUsage` row. It used to run `run_extraction` end-to-end, which overwrote a hand-keyed draft's figures and vendor, replaced its line items and transitioned it — possibly to `approved`; that path had been unreachable only because the runner was called with a `ctrl_db=` it did not take. `tests/test_gl_recode.py` pins both: an autospec of the real runner, and a real-DB re-code that leaves a hand-keyed `new` invoice untouched but for its GL code.
+2. **AI fallback** (opt-in via `include_ai_fallback=true`) — for invoices with no usable prior, `gl_recode.suggest_gl_with_ai` reads the document with the configured adapter against the invoice's own chart (`extraction.load_invoice_gl_chart`, the same chart full extraction injects and judges by) and applies **only** the model's `suggested_gl_account` — when it is confident (≥ 0.7) and the chart admits it. Nothing else moves: amount, currency, vendor, line items, warnings and status stay exactly as keyed. It is still a read, so it passes the AI-read allowance gate (a paused org's re-code counts as `ai_failed`) and writes an `ExtractionUsage` row. It used to run `run_extraction` end-to-end, which overwrote a hand-keyed draft's figures and vendor, replaced its line items and transitioned it — possibly to `approved`; that path had been unreachable only because the runner was called with a `ctrl_db=` it did not take. `tests/test_gl_recode.py` pins both: an autospec of the real runner, and a real-DB re-code that leaves a hand-keyed `new` invoice untouched but for its GL code.
 
-Eligibility: invoices in `IMMUTABLE_STATUSES` (sending_to_erp through paid) are skipped — re-coding a posted invoice would create reconciliation drift with the ERP.
+**Each code is saved by itself** (decisions §1002). The pass reads its scope and ends that transaction. An AI read runs with no transaction open, and its meter row is committed as soon as it answers. `_apply` then locks one invoice and asks again: is a read under way, does the status still allow a re-code, are the GL code, vendor, entity, amount, currency and file what the pass read, is the vendor's learned code still the same, does the invoice's own chart still admit the code. It saves the code and its audit row and commits. What moved on meanwhile keeps what it was given (`changed_during_run`), and a save that fails (`not_saved`) costs only that invoice. An invoice that has already moved on is not read, so not paid for. Like `PATCH /invoices/{id}`, a new code discards sign-offs on an unfinished approval chain, because levels are routed on it, and drops the queue row of a read nobody will run. No check behind `warnings` reads the GL code, so they are not refreshed. `tests/test_gl_recode_concurrency.py`.
+
+Eligibility: invoices in `IMMUTABLE_STATUSES` (sending_to_erp through paid) are skipped — re-coding a posted invoice would create reconciliation drift with the ERP. So is one an AI read is under way for, which would replace the code (`still_extracting`, § An edit while the read is under way).
 
 Defaults to `dry_run=true`. Response shape:
 
@@ -602,8 +648,9 @@ Defaults to `dry_run=true`. Response shape:
   "matched": 42,
   "would_change": 18,        // "applied" when dry_run=false
   "by_source": {"vendor_prior": 15, "ai": 3},
-  "skipped": {"immutable_status": 7, "no_vendor": 2, "no_change": 16,
-              "no_prior_no_ai": 4, "ai_failed": 1, "invalid_code": 0},
+  "skipped": {"immutable_status": 7, "still_extracting": 0, "no_vendor": 2, "no_change": 16,
+              "no_prior_no_ai": 4, "ai_failed": 1, "invalid_code": 0,
+              "changed_during_run": 0, "not_saved": 0},
   "changes": [{"invoice_id": "...", "old_gl": null, "new_gl": "6100",
                "source": "vendor_prior", "vendor_name": "...",
                "invoice_number": "..."}],
@@ -613,18 +660,22 @@ Defaults to `dry_run=true`. Response shape:
 
 The buckets **partition** the matched set — every one of `matched` invoices
 lands in exactly one of `changes`, a `skipped.*` counter, or (dry-run + AI)
-`ai_candidates`, so the panel always reconciles against `matched`. In
+`ai_candidates`, so the panel always reconciles against `matched`. Three
+counters stand beside `matched` instead, for invoices never in scope:
+`immutable_status`, `still_extracting` and `no_vendor`. `changed_during_run`
+and `not_saved` are always 0 in a dry run. In
 particular `no_prior_no_ai` means the vendor has *no* learned `gl_account`
 correction at all, while `invalid_code` means one exists but isn't live in that
 invoice's effective chart (shared ∪ its own entity); an invoice is never filed
 under both. With `include_ai_fallback=true` an out-of-chart prior is simply "no
 usable prior" and the AI leg owns the outcome (a change, `ai_failed`,
-`no_change`, or `ai_candidates`), so neither skip counter is bumped — run the
+`no_change`, or `ai_candidates`), so neither skip counter is bumped (except
+`invalid_code` for a code whose account was retired during the pass) — run the
 default priors-only pass to size how many priors the chart rejected.
 
 Each persisted change writes an `invoice.gl_recoded` audit-log row with `{old_gl, new_gl, source, bulk_run_at}` so the activity is traceable on the invoice's history.
 
-Frontend: "Bulk Re-code GL" toolbar button on `/invoices` (admin-only) opens a preview-then-apply modal in `frontend/src/lib/components/modals/BulkRecodeGLModal.svelte`.
+Frontend: "Bulk Re-code GL" toolbar button on `/invoices` (admin-only) opens a preview-then-apply modal in `frontend/src/lib/components/modals/BulkRecodeGLModal.svelte`. After an apply it says how many were re-coded and, when any were, how many were left unchanged.
 
 ## ExtractionResult Structure
 
@@ -680,6 +731,7 @@ row's `details` carries two things:
 | `file_missing` | The uploaded file could not be found. Upload the invoice again. | object storage `NoSuchKey` |
 | `file_too_large` | The file is too large for the AI to read. … | HTTP 413; Textract `DocumentTooLargeException` |
 | `unreadable_file` | The file could not be read as an invoice. … | a PDF with no pages to read; a malformed e-invoice; Textract `BadDocument` / `UnsupportedDocument` |
+| `not_an_invoice` | The file is a credit note or another document that is not an invoice. Do not enter it as a bill … | a structured e-invoice of a credit-note type, or of a type on neither published list |
 | `ai_unavailable` | The AI service could not be reached. … | connection errors; HTTP 429 / 5xx; Textract throttling |
 | `timed_out` | Reading the file took too long and was stopped. … | a timeout (SDK, HTTP 408 / 504, the read budget); the reaper |
 | `ai_unusable_answer` | The AI could not give a usable reading of this file. … | a refusal, a `max_tokens` cut-off, an answer that breaks the schema or is not JSON |
@@ -871,6 +923,7 @@ API's prose (`error.message`) can echo request content and is dropped:
 | `APIConnectionError` | `API call failed: connection error` |
 | `BadRequestError` whose text says the compiled grammar is too large | `SCHEMA_TOO_LARGE_ERROR`, `, request_id=<id>` |
 | `BadRequestError` whose text names the response format | `STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR` |
+| `BadRequestError` whose text names `inference_geo` | `INFERENCE_GEO_REFUSED_ERROR` |
 | `APIStatusError` and its subclasses (`RateLimitError`, `AuthenticationError`, `OverloadedError`, …) | `Claude API error <status>: <error.type>, request_id=<id>` |
 | anything else | `API call failed: <class name>` |
 
@@ -1025,6 +1078,7 @@ Claude model accepts it — a BYOK org can name any of them:
 | `tool_choice` any/tool, assistant prefill | **never** | 400 on current models; the JSON comes back as the text block and is read by block `type` (a response may lead with a `thinking` block) |
 | `output_config.format` | **always** | A JSON Schema (structured outputs): `INVOICE_OUTPUT_SCHEMA`, or `STATEMENT_OUTPUT_SCHEMA` for a statement. See § Schema-constrained answers |
 | `output_config.effort` | only when configured | Older models (Haiku 4.5, Sonnet 4.5) reject it |
+| `inference_geo` | `"us"`, only for a tenant that chose the US region | Limits where the model runs ([`docs/data-residency.md`](../../docs/data-residency.md#where-claude-processes-requests)); a 400 on models before Claude 4.6, so it is left out there |
 | `max_tokens` | 16000 | Thinking counts toward it; the old 4096 left little room. A cap, not a charge |
 | timeout | 300 s, the whole read | A thinking-on read of a multi-page PDF outlasts the old 60 s; retries share it (§ Retries) |
 
@@ -1191,6 +1245,13 @@ WHERE program_type = 'platform'
 GROUP BY period, model
 ORDER BY period DESC;
 ```
+
+**A tenant that chose the US region costs 1.1 times this.** `inference_geo: "us"`
+multiplies every token price
+([pricing](https://platform.claude.com/docs/en/about-claude/pricing#data-residency-pricing),
+checked 2026-12-26). The row does not record the location, so multiply that
+tenant's `est_usd` by 1.1 for reads made after its choice (the
+`organization.residency_updated` audit row has the date).
 
 The prices in it are for one model; filter `model` to that model (rows from a
 different model need that model's prices). To run it across every tenant, loop

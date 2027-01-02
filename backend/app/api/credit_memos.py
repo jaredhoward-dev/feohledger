@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,9 +27,10 @@ from app.models.credit_memo import CREDIT_MEMO_STATUSES, CreditMemo
 from app.models.discount import OFFER_SCOPE_INVOICE, OFFER_STATUS_ACCEPTED, DiscountOffer
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
-from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
+from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment, PaymentRun
 from app.models.user import User
 from app.models.vendor import Vendor
+from app.models.virtual_card import VirtualCard
 from app.schemas.credit_memo import (
     CreditMemoApply,
     CreditMemoCreate,
@@ -79,6 +80,13 @@ CREDIT_MEMO_EXCEEDS_BALANCE = "credit_memo_exceeds_balance"
 #: currency can be proved to match it, and a credit applied anyway would later
 #: decide the invoice's currency for it (decisions §473).
 CREDIT_MEMO_INVOICE_CURRENCY_UNKNOWN = "credit_memo_invoice_currency_unknown"
+#: The invoice's payment has already been sent, or a spendable card is out for
+#: it (decisions §1026): nothing will net this credit off what the vendor gets.
+CREDIT_MEMO_PAYMENT_RELEASED = "credit_memo_payment_released"
+CREDIT_MEMO_LIVE_CARD = "credit_memo_live_card"
+#: This vendor's credit is already on file under the same number, amount and
+#: currency (decisions §1026).
+CREDIT_MEMO_DUPLICATE_NUMBER = "credit_memo_duplicate_number"
 
 _VENDOR_MISMATCH_DETAIL = coded_refusal(
     CREDIT_MEMO_VENDOR_MISMATCH, "Credit memo vendor does not match invoice vendor"
@@ -101,6 +109,17 @@ _INVOICE_CURRENCY_UNKNOWN_DETAIL = coded_refusal(
     CREDIT_MEMO_INVOICE_CURRENCY_UNKNOWN,
     "The invoice records no currency, so a credit cannot be matched against its "
     "balance. Set the invoice's currency first, then apply the credit.",
+)
+_PAYMENT_RELEASED_DETAIL = coded_refusal(
+    CREDIT_MEMO_PAYMENT_RELEASED,
+    "A payment for this invoice has already been sent, so a credit applied to it would "
+    "reduce nothing. Leave the credit memo open and apply it to the vendor's next invoice.",
+)
+_LIVE_CARD_DETAIL = coded_refusal(
+    CREDIT_MEMO_LIVE_CARD,
+    "A virtual card is out for this invoice, and the vendor can charge its full limit "
+    "whatever is credited. Cancel the card first if it is unspent, or apply the credit to "
+    "the vendor's next invoice.",
 )
 
 
@@ -334,6 +353,117 @@ def _assert_creditable_status(invoice: Invoice) -> None:
         raise HTTPException(status_code=409, detail=_invoice_settled_detail(current.value))
 
 
+def _payment_released_exists():
+    """SQL, correlated to ``Invoice``: does it hold a live payment whose money
+    may already have left (decisions §1026)?
+
+    The invoice's status cannot say: ``payment_scheduled`` covers a payment
+    waiting to be sent, which dispatch re-nets (``net_amount_changed``, §202),
+    and one the processor or the bank already has, which nothing will. So this
+    asks the payment. A live one counts as released unless it is provably still
+    here: ``pending`` or ``pending_compliance``, with no trace of a dispatch
+    (one that crashed after its stamp may have reached the processor) and not
+    in a run whose NACHA file was handed over. An unknown status is released.
+    """
+    still_here = and_(
+        Payment.status.in_(("pending", "pending_compliance")),
+        Payment.provider_payment_id.is_(None),
+        Payment.submitted_at.is_(None),
+        Payment.dispatch_attempted_at.is_(None),
+        func.coalesce(PaymentRun.status, "") != "exported",
+    )
+    return exists(
+        select(1)
+        .select_from(Payment)
+        .outerjoin(PaymentRun, PaymentRun.id == Payment.payment_run_id)
+        .where(
+            Payment.invoice_id == Invoice.id,
+            Payment.status.not_in(LIVE_PAYMENT_TERMINAL_STATUSES),
+            not_(still_here),
+        )
+        .correlate(Invoice)
+    )
+
+
+def _live_card_exists():
+    """SQL, correlated to ``Invoice``: is a card out for it? The predicate of
+    ``card_issuance.live_card_invoice_ids``: a card is spendable up to the limit
+    it was minted with, whatever is credited afterwards (decisions §1026)."""
+    return exists(
+        select(1)
+        .select_from(VirtualCard)
+        .where(VirtualCard.invoice_id == Invoice.id, VirtualCard.status != "cancelled")
+        .correlate(Invoice)
+    )
+
+
+async def _assert_money_not_released(db: AsyncSession, invoice: Invoice) -> None:
+    """Refuse a credit on an invoice whose money has been sent, or that a live
+    card can still draw in full (decisions §1026).
+
+    The caller holds the invoice's row lock. Dispatch, the NACHA export and the
+    card mint all take it before they release anything, so what is read here
+    cannot change before the credit commits.
+    """
+    released, carded = (
+        await db.execute(
+            select(_payment_released_exists(), _live_card_exists()).where(Invoice.id == invoice.id)
+        )
+    ).one()
+    # The payment first: a run's card leg has both, and voiding that payment
+    # (which closes its card) is the only way back.
+    if released:
+        raise HTTPException(status_code=409, detail=_PAYMENT_RELEASED_DETAIL)
+    if carded:
+        raise HTTPException(status_code=409, detail=_LIVE_CARD_DETAIL)
+
+
+async def _refuse_duplicate_memo(
+    db: AsyncSession,
+    *,
+    vendor_id: uuid.UUID,
+    memo_number: str,
+    amount: Decimal,
+    currency: str,
+    exclude_memo_id: uuid.UUID | None = None,
+) -> None:
+    """409 when this vendor's credit is already on file (decisions §1026).
+
+    A retried or double-clicked create, or two people keying one credit note,
+    used to record it twice, and two applied copies pay the vendor short by the
+    credit. The same vendor, number (case aside), amount and currency on a memo
+    that is not void is the same credit. The amount is part of it because one
+    memo credits one invoice whole, so a credit note spread over two invoices is
+    recorded as two memos that may carry its number.
+
+    An advisory lock on vendor and number, held to the commit, makes two
+    simultaneous creates take turns; there is no index to back this, since rows
+    from before the rule may already repeat.
+    """
+    key = f"credit_memo:{vendor_id}:{memo_number.lower()}"
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+    query = select(CreditMemo.memo_number).where(
+        CreditMemo.vendor_id == vendor_id,
+        func.lower(CreditMemo.memo_number) == func.lower(memo_number),
+        CreditMemo.amount == amount,
+        CreditMemo.currency == currency,
+        CreditMemo.status != "void",
+    )
+    if exclude_memo_id is not None:
+        query = query.where(CreditMemo.id != exclude_memo_id)
+    existing = (await db.execute(query.limit(1))).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                CREDIT_MEMO_DUPLICATE_NUMBER,
+                f"Credit memo {existing} is already recorded for this vendor with the same "
+                "amount. If the vendor issued a second credit, give this one its own number.",
+                memo_number=existing,
+            ),
+        )
+
+
 def _assert_vendor_matches(invoice: Invoice, vendor_id: uuid.UUID) -> None:
     """Refuse to credit an invoice unless its vendor PROVABLY matches the memo's.
 
@@ -529,6 +659,8 @@ def _eligible_invoices_query(
       linked create that asserts none inherits the invoice's);
     - **status** — `_assert_creditable_status`: only an invoice a payment will
       still read (`CREDITABLE_INVOICE_STATUSES` — never `paid` or `done`);
+    - **money still here** — `_assert_money_not_released`: no payment already
+      sent and no live card (decisions §1026);
     - **balance** — the over-application guard: the invoice must still absorb
       `amount`, or, when the amount is not known yet, anything at all (every
       credit is strictly positive, so a fully credited invoice refuses them
@@ -546,7 +678,9 @@ def _eligible_invoices_query(
         search=search.strip() if search and search.strip() else None,
     )
     query = query.where(
-        Invoice.status.in_(sorted(state.value for state in CREDITABLE_INVOICE_STATUSES))
+        Invoice.status.in_(sorted(state.value for state in CREDITABLE_INVOICE_STATUSES)),
+        not_(_payment_released_exists()),
+        not_(_live_card_exists()),
     )
     if memo_entity_id is not None:
         query = query.where(or_(Invoice.entity_id.is_(None), Invoice.entity_id == memo_entity_id))
@@ -753,7 +887,11 @@ async def credit_memo_status_counts(
 
 # Literal path, declared before every `/{memo_id}` route for the same reason as
 # `/counts`.
-@router.get("/eligible-invoices", response_model=EligibleInvoiceListResponse)
+@router.get(
+    "/eligible-invoices",
+    response_model=EligibleInvoiceListResponse,
+    responses=refusal_responses({404: "No such vendor."}),
+)
 async def list_invoices_eligible_for_new_memo(
     vendor_id: uuid.UUID = Query(..., description="The vendor the new memo credits"),
     amount: Decimal | None = Query(
@@ -797,7 +935,11 @@ async def list_invoices_eligible_for_new_memo(
     )
 
 
-@router.get("/{memo_id}/eligible-invoices", response_model=EligibleInvoiceListResponse)
+@router.get(
+    "/{memo_id}/eligible-invoices",
+    response_model=EligibleInvoiceListResponse,
+    responses=refusal_responses({404: "No such credit memo.", 409: "The memo is not open."}),
+)
 async def list_invoices_eligible_for_memo(
     memo_id: uuid.UUID,
     search: str | None = Query(
@@ -894,7 +1036,7 @@ async def _get_scoped_vendor(
     responses=refusal_responses(
         {
             404: "No such vendor or invoice.",
-            409: "The credit exceeds the invoice's open balance, or the invoice cannot take it.",
+            409: "The invoice cannot take the credit, or the same credit is already recorded.",
         }
     ),
 )
@@ -969,6 +1111,7 @@ async def create_credit_memo(
                 amount=body.amount,
                 currency=currency,
             )
+        await _assert_money_not_released(db, invoice)
     elif body.discount_offer_id is not None:
         # The link is the discount ON an invoice; an open memo has none, and
         # applying it later goes through `/apply`, which knows nothing of offers.
@@ -984,6 +1127,13 @@ async def create_credit_memo(
     # Held to the currency the memo is booked in, once it is known: a KWD memo
     # keeps its fils, a USD one with a third place is a 422 (decisions §824).
     refuse_places_beyond((("amount", body.amount),), currency)
+    await _refuse_duplicate_memo(
+        db,
+        vendor_id=vendor_uuid,
+        memo_number=body.memo_number,
+        amount=body.amount,
+        currency=currency,
+    )
 
     memo = CreditMemo(
         memo_number=body.memo_number,
@@ -1037,7 +1187,16 @@ async def create_credit_memo(
     return _to_response(memo, vendor_name=vendor.name, invoice_number=invoice_number)
 
 
-@router.patch("/{memo_id}", response_model=CreditMemoResponse)
+@router.patch(
+    "/{memo_id}",
+    response_model=CreditMemoResponse,
+    responses=refusal_responses(
+        {
+            404: "No such credit memo or vendor.",
+            409: "The memo is not open, or the vendor's same credit is already recorded.",
+        }
+    ),
+)
 async def update_credit_memo(
     memo_id: uuid.UUID,
     body: CreditMemoUpdate,
@@ -1082,6 +1241,13 @@ async def update_credit_memo(
     currency = requested.get("currency", memo.currency)
     if "amount" in requested or currency != memo.currency:
         refuse_places_beyond((("amount", requested.get("amount", memo.amount)),), currency)
+
+    # Judged only when the edit moves what makes a memo the same credit, so a
+    # pair recorded before the rule can still have its reason or date corrected.
+    identity = {f: getattr(memo, f) for f in ("vendor_id", "memo_number", "amount", "currency")}
+    proposed = {f: requested.get(f, value) for f, value in identity.items()}
+    if proposed != identity:
+        await _refuse_duplicate_memo(db, **proposed, exclude_memo_id=memo.id)
 
     tracked = (*_EDITABLE_FIELDS, "entity_id")
     before = {field: getattr(memo, field) for field in tracked}
@@ -1181,6 +1347,7 @@ async def apply_credit_memo(
         raise HTTPException(
             status_code=409, detail=_exceeds_balance_detail(remaining, invoice.currency)
         )
+    await _assert_money_not_released(db, invoice)
 
     memo.invoice_id = invoice_uuid
     memo.status = "applied"
@@ -1211,7 +1378,13 @@ async def apply_credit_memo(
     return _to_response(memo, vendor_name=vendor_name, invoice_number=invoice.invoice_number)
 
 
-@router.post("/{memo_id}/void", response_model=CreditMemoResponse)
+@router.post(
+    "/{memo_id}/void",
+    response_model=CreditMemoResponse,
+    responses=refusal_responses(
+        {404: "No such credit memo.", 409: "The memo is applied or already void."}
+    ),
+)
 async def void_credit_memo(
     memo_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

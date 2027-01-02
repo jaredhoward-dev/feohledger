@@ -178,6 +178,10 @@ report_definition`, details = `{name, data_source}`).
 }
 ```
 
+A money value is rounded half-up onto the grid of its own row's currency (three
+places for KWD and the other three-decimal currencies, two for every other;
+decisions §1022), on screen and in the CSV / PDF alike.
+
 Money values in `rows` are exact decimal **strings**; counts are ints; date
 dimensions are ISO date strings. A money column's `currency_key` names the
 dimension column holding that row's currency; the web `ResultTable` renders each

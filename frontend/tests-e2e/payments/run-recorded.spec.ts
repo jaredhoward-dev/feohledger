@@ -173,27 +173,59 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 		await expect(page.getByTestId('run-detail-recorded')).toHaveText('1 of 3 payments recorded');
 	});
 
-	test('two badges wrap inside the fixed Status column', async ({ page, tenantAdmin }) => {
-		await signInAndWait(page, tenantAdmin);
-		await page.route(
-			(url) => url.pathname === RUNS_LIST_PATH,
-			(route) =>
-				json(route, {
-					items: [{ ...run(RUN_C, 0, 0), requires_cfo_approval: true, cfo_approved_at: null }],
-					total: 1,
-					page: 1,
-					page_size: 100
-				})
-		);
-		await page.goto('/payments?tab=runs');
-		const badge = rowFor(page, RUN_C).locator('.badge.needs-cfo');
-		await expect(badge).toBeVisible();
-		// The Spanish label, the widest shipped, whatever locale the page is in:
-		// this pins the layout, and layout-stability.spec.ts the translations.
-		await badge.evaluate((el) => (el.textContent = 'Requiere director financiero'));
-		const cell = badge.locator('xpath=ancestor::td');
-		expect(await cell.evaluate((td) => td.scrollWidth - td.clientWidth)).toBeLessThanOrEqual(0);
-	});
+	// A draft that needs a CFO holds two badges, wider together than the column
+	// in es and fr. At 200% text one word alone is wider than it (decisions
+	// §1028): the column is px and the text rem, so the word breaks in its pill.
+	for (const locale of ['en', 'de', 'es', 'fr', 'pt-BR', 'ja']) {
+		test(`two badges stay inside the Status column at any width and text size (${locale})`, async ({
+			page,
+			tenantAdmin
+		}) => {
+			await signInAndWait(page, tenantAdmin);
+			await page.addInitScript((lc) => localStorage.setItem('feoh_locale', lc), locale);
+			await page.route(
+				(url) => url.pathname === RUNS_LIST_PATH,
+				(route) =>
+					json(route, {
+						items: [{ ...run(RUN_C, 0, 0), requires_cfo_approval: true, cfo_approved_at: null }],
+						total: 1,
+						page: 1,
+						page_size: 100
+					})
+			);
+			await page.goto('/payments?tab=runs');
+			await expect(page.locator('html')).toHaveAttribute('lang', locale);
+			const cell = rowFor(page, RUN_C).locator('td', { has: page.locator('.needs-cfo') });
+			await expect(cell.locator('.badge')).toHaveCount(2);
+
+			for (const width of [1280, 390]) {
+				await page.setViewportSize({ width, height: 800 });
+				for (const textSize of [100, 200]) {
+					const where = `${width}px, ${textSize}% text`;
+					const { overflow, badges } = await cell.evaluate((td, pct) => {
+						document.documentElement.style.fontSize = `${pct}%`;
+						return {
+							overflow: td.scrollWidth - td.clientWidth,
+							badges: [...td.querySelectorAll('.badge')].map((el) => {
+								const { left, right, top, bottom } = el.getBoundingClientRect();
+								return { left, right, top, bottom, clipped: el.scrollWidth > el.clientWidth };
+							})
+						};
+					}, textSize);
+					expect(overflow, `the badges leave the column (${where})`).toBeLessThanOrEqual(0);
+					expect(badges.map((b) => b.clipped), `a badge is cut off (${where})`).toEqual([
+						false,
+						false
+					]);
+					const [first, second] = badges;
+					expect(
+						second.left >= first.right || second.top >= first.bottom,
+						`the badges overlap (${where})`
+					).toBe(true);
+				}
+			}
+		});
+	}
 });
 
 function payment(

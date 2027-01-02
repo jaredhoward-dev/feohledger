@@ -252,6 +252,18 @@ export const messages = {
 	'org.residency.alignment.unknownUnrecognised':
 		'Cette instance déclare une région qui ne fait pas partie des valeurs prises en charge ; impossible de confirmer si le choix est respecté.',
 	'org.residency.alignment.advisory': 'Information seulement — rien n\'est bloqué par ce contrôle.',
+	'org.residency.ai.title':
+		'Lieu de traitement par l\'IA',
+	'org.residency.ai.pinned':
+		'Chaque requête envoyée à Claude est limitée aux États-Unis. Si vous utilisez votre propre clé Anthropic, Anthropic vous facture un tarif plus élevé pour cela.',
+	'org.residency.ai.noRegionChosen':
+		'Aucune région n\'est enregistrée : Claude peut donc traiter des requêtes hors des États-Unis. Enregistrez États-Unis pour les y limiter.',
+	'org.residency.ai.regionNotOffered':
+		'Claude ne peut pas être limité à cette région : {region}. Les requêtes peuvent être traitées ailleurs.',
+	'org.residency.ai.modelUnsupported':
+		'États-Unis est enregistré, mais un modèle d\'IA utilisé ici ne peut pas être limité à une région. Les requêtes peuvent être traitées ailleurs.',
+	'org.residency.ai.scope':
+		'Cela concerne uniquement Claude, pas un autre fournisseur d\'IA que vous connectez.',
 	'org.residency.save': 'Enregistrer la région',
 	'org.residency.toast.saved': 'Région de résidence des données mise à jour',
 	'org.residency.toast.loadFailed': 'Échec du chargement de la résidence des données',
@@ -473,9 +485,11 @@ export const messages = {
 	'org.erp.help.netsuiteCertificateId': 'Affiché sur la page OAuth 2.0 Client Credentials Setup de NetSuite une fois le certificat associé à cette intégration et à ce rôle.',
 	'org.erp.help.netsuitePrivateKey': 'La clé privée PEM du certificat associé (RSA de 3072 ou 4096 bits, ou EC P-256, P-384 ou P-521), sans phrase secrète. Elle est stockée chiffrée et n\'est plus jamais affichée.',
 	'org.erp.field.netsuite_status_sync': 'Synchronisation du statut de paiement',
+	'org.erp.field.dynamics_365_bc_status_sync': 'Synchronisation du statut de paiement',
 	'org.erp.option.off': 'Désactivée',
 	'org.erp.option.on': 'Activée',
 	'org.erp.help.netsuiteStatusSync': 'Désactivée, NetSuite fonctionne comme avant : une facture envoyée là-bas est clôturée ici à Terminé et les paiements n\'y sont pas réécrits. Ne l\'activez qu\'après un passage complet sur un compte sandbox NetSuite : les factures envoyées restent alors à payer ici, leurs paiements sont relus depuis NetSuite et les paiements de FeohLedger y sont écrits. La synchronisation du statut doit aussi être activée pour le déploiement.',
+	'org.erp.help.businessCentralStatusSync': 'Désactivée, Business Central fonctionne comme avant : une facture envoyée là-bas est clôturée ici à Terminé. Ne l’activez qu’après un passage complet sur un environnement sandbox Business Central : les factures envoyées restent alors ouvertes ici jusqu’à ce que Business Central les indique payées, et FeohLedger relit ce paiement. FeohLedger ne paiera pas ces factures, car Business Central n’offre aucun moyen d’y comptabiliser son paiement. L’inscription d’application a aussi besoin d’un accès en lecture à l’API Analytics, et la synchronisation du statut doit être activée pour le déploiement.',
 	'org.erp.oauth.byoSummary': 'Utiliser votre propre application (avancé)',
 	'org.erp.oauth.byoRequiredHint': 'FeohLedger n\'a pas d\'application {erp} configurée sur ce serveur : saisissez l\'ID client et le secret d\'une application que vous avez enregistrée auprès de {erp}.',
 	'org.erp.oauth.redirectUri': 'URI de redirection',
@@ -881,6 +895,7 @@ export const messages = {
 	'admin.users.modal.reset.hint':
 		'Nous avons envoyé à {email} un lien pour choisir un nouveau mot de passe. L\'ancien ne fonctionne plus. Le lien ne fonctionne qu\'une fois et expire le {expires}.',
 	'admin.users.toast.resetFailed': 'Échec de la réinitialisation du mot de passe',
+	'admin.users.toast.resendHeld': "{email} a reçu un lien au cours de la dernière heure. Il est valable jusqu'au {date} ; rien de nouveau n'a été envoyé.",
 	'admin.users.toast.resetSessionsNotRevoked': 'Mot de passe réinitialisé, mais les sessions existantes de l’utilisateur n’ont pas pu être fermées. Réinitialisez à nouveau le mot de passe pour réessayer.',
 	'admin.users.modal.edit.saving': 'Enregistrement...',
 	'admin.users.modal.edit.save': 'Enregistrer les modifications',
@@ -1836,6 +1851,7 @@ export const messages = {
 	'admin.users.ownership.hint': "Vous êtes propriétaire de cet espace de travail et pouvez le céder à {name}.",
 	'admin.users.ownership.transfer': "Transférer la propriété",
 	'admin.users.ownerProtected': "Le propriétaire ne peut être ni retiré ni désactivé. Transférez d'abord la propriété. Si le propriétaire est parti, un administrateur peut revendiquer la propriété.",
+	'admin.users.ownerInvitationHeld': "Cette invitation fait de la personne le propriétaire de l'espace de travail. Vous pouvez seulement la renvoyer.",
 	'admin.users.ownerAdminLocked': "Seul le propriétaire peut se retirer son propre rôle d'administrateur.",
 	'admin.users.ownerHelp': "Le propriétaire est la personne à qui appartient cet espace de travail. Personne d'autre ne peut le retirer ni lui enlever son rôle d'administrateur, et il peut toujours récupérer l'accès administrateur.",
 	'admin.users.ownerSelfTransferHint': "Pour céder la propriété, ouvrez la ligne de la personne et choisissez Transférer la propriété.",
@@ -2002,10 +2018,8 @@ export const messages = {
 	'admin.users.heldRoles': "Rôles suspendus : {roles}",
 	'admin.users.heldRolesTitle': "Un membre de l'équipe d'un partenaire, parti depuis, a ajouté cette personne. Confirmez-la pour libérer ces rôles.",
 	'admin.users.ownerAccountLocked': "Seul le propriétaire peut changer son adresse e-mail, réinitialiser son mot de passe ou fermer ses sessions.",
-	'admin.users.ownerEmail.title': "Confirmez votre nouvelle adresse e-mail",
-	'admin.users.ownerEmail.body': "L'adresse de connexion du propriétaire ne change qu'avec votre mot de passe et, si vous en avez un, votre second facteur. Vous vous connecterez désormais avec {email}.",
-	'admin.users.ownerEmail.confirm': "Enregistrer l'e-mail",
-	'admin.users.ownerEmail.busy': "Enregistrement…",
+	'admin.users.ownEmailElsewhere': "Vous changez votre propre adresse e-mail depuis votre profil et la confirmez depuis la nouvelle adresse.",
+	'admin.users.ownEmailElsewhere.link': "Ouvrir votre profil",
 	'admin.users.row.confirmHeld': "Confirmer et libérer les rôles",
 	'admin.users.rehome.action': "Intégrer à notre équipe",
 	'admin.users.rehome.note': "N'est plus chez le partenaire qui l'a ajoutée",

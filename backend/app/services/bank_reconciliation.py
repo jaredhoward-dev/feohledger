@@ -898,6 +898,10 @@ async def match_statement_transactions(
     its own matches so two transactions in the same call can't collide
     either.
 
+    Every line's reference is tried before any heuristic runs, so the result
+    does not depend on line order. A line whose reference names a payment
+    that is already claimed stays unmatched (decisions §1018).
+
     Returns counts by outcome so the caller can summarise the result
     on the import API response: `{"matched": N, "unmatched": M,
     "skipped_credit": K, "amount_mismatch": V, "currency_mismatch": W,
@@ -929,67 +933,107 @@ async def match_statement_transactions(
     # the batch (both the currency comparison and the fuzzy strategy read it).
     invoice_facts: dict[uuid.UUID, _InvoiceFacts] = {}
 
+    def claim(tx: BankTransaction, attempt: MatchAttempt) -> None:
+        tx.matched_payment_id = attempt.payment_id
+        tx.match_method = attempt.method
+        tx.match_confidence = attempt.confidence
+        # Claimed either way: a discrepancy line IS this payment's bank line,
+        # so no other transaction may also claim it.
+        claimed.add(attempt.payment_id)
+        tx.matched_at = datetime.now(UTC)
+        if attempt.method in UNRECONCILED_MATCH_METHODS:
+            counts[attempt.method] += 1
+        else:
+            counts["matched"] += 1
+
+    debits: list[BankTransaction] = []
     for tx in transactions:
-        if tx.direction != "debit":
+        if tx.direction == "debit":
+            debits.append(tx)
+        else:
             counts["skipped_credit"] += 1
-            continue
 
-        attempt: MatchAttempt | None = None
+    # Strategy 1, over EVERY debit before any heuristic: exact reference match.
+    # Its own pass so a line with no reference can't take, by an amount + date
+    # coincidence, a payment a LATER line names (decisions §1018, the rule
+    # `vendor_statement_recon.reconcile` already follows, §647). The reference
+    # establishes WHICH payment a line is; amount, currency and the payment's
+    # own status then decide whether it reconciles. A same-reference line for a
+    # different amount / currency, or against a payment our books say never
+    # went out, is the discrepancy signal: link it, classify it, never count it
+    # as cleared.
+    named: list[tuple[BankTransaction, Payment]] = []
+    unnamed: list[BankTransaction] = []
+    for tx in debits:
+        found = await _payment_by_reference(db, tx.reference) if tx.reference else None
+        if found is None:
+            unnamed.append(tx)
+        else:
+            named.append((tx, found))
+    await _load_invoice_facts(db, [p.invoice_id for _, p in named], invoice_facts)
 
-        # Strategy 1: exact reference match. The reference establishes WHICH
-        # payment this line is; amount, currency and the payment's own status
-        # then decide whether it reconciles. A same-reference line for a
-        # different amount / currency, or against a payment our books say never
-        # went out, is the discrepancy signal — link it, classify it, never
-        # count it as cleared.
-        if tx.reference:
-            found = await _payment_by_reference(db, tx.reference)
-            if found is not None and found.id not in claimed:
-                await _load_invoice_facts(db, [found.invoice_id], invoice_facts)
-                facts = invoice_facts.get(found.invoice_id, _UNKNOWN_INVOICE)
-                settled_amount, settled_currency = settlement_amount_and_currency(
-                    found, facts.currency
-                )
-                discrepancy = classify_discrepancy(
-                    bank_amount=tx.amount,
-                    bank_currency=tx.currency,
-                    payment_amount=settled_amount,
-                    payment_currency=settled_currency,
-                    payment_status=getattr(found, "status", None),
-                )
-                attempt = MatchAttempt(
+    identified: list[tuple[BankTransaction, MatchAttempt]] = []
+    for tx, found in named:
+        facts = invoice_facts.get(found.invoice_id, _UNKNOWN_INVOICE)
+        settled_amount, settled_currency = settlement_amount_and_currency(found, facts.currency)
+        discrepancy = classify_discrepancy(
+            bank_amount=tx.amount,
+            bank_currency=tx.currency,
+            payment_amount=settled_amount,
+            payment_currency=settled_currency,
+            payment_status=getattr(found, "status", None),
+        )
+        identified.append(
+            (
+                tx,
+                MatchAttempt(
                     payment_id=found.id,
                     method=discrepancy or MATCH_METHOD_PROVIDER_ID,
                     confidence=_CONFIDENCE_PROVIDER_ID,
-                )
+                ),
+            )
+        )
+    # Two lines naming one payment (a wire and its fee under one trace number):
+    # the one that clears it goes first, whatever order the bank printed them.
+    identified.sort(key=lambda pair: pair[1].method in UNRECONCILED_MATCH_METHODS)
+    for tx, attempt in identified:
+        if attempt.payment_id in claimed:
+            # The bank says this debit is a payment that already has its bank
+            # line: money taken twice, or a line of an earlier import. Never
+            # handed to the heuristics, which would clear a DIFFERENT payment
+            # of the same amount with it and hide the second debit.
+            counts["unmatched"] += 1
+            continue
+        claim(tx, attempt)
+
+    for tx in unnamed:
+        attempt: MatchAttempt | None = None
 
         # Strategy 2: amount + date window. Only one (unclaimed) candidate
         # in the window → confident; multiple → fall through to fuzzy.
-        candidates: list[Payment] = []
-        if attempt is None:
-            candidates = await _candidate_payments_in_window(
-                db,
-                organization_id=tx.organization_id,
-                amount=tx.amount,
-                transaction_date=tx.transaction_date,
-                window_days=window_days,
+        candidates = await _candidate_payments_in_window(
+            db,
+            organization_id=tx.organization_id,
+            amount=tx.amount,
+            transaction_date=tx.transaction_date,
+            window_days=window_days,
+        )
+        candidates = [c for c in candidates if c.id not in claimed]
+        # The currency has to agree too: a €1,000 debit is not the clearing
+        # of a $1,000 payment. Unknown on either side → the amount+date
+        # coincidence stands on its own (missing data can't disqualify).
+        await _load_invoice_facts(db, [c.invoice_id for c in candidates], invoice_facts)
+        candidates = [
+            c
+            for c in candidates
+            if _settles_as(c, invoice_facts, amount=tx.amount, currency=tx.currency)
+        ]
+        if len(candidates) == 1:
+            attempt = MatchAttempt(
+                payment_id=candidates[0].id,
+                method=MATCH_METHOD_AMOUNT_DATE,
+                confidence=_CONFIDENCE_AMOUNT_DATE,
             )
-            candidates = [c for c in candidates if c.id not in claimed]
-            # The currency has to agree too: a €1,000 debit is not the clearing
-            # of a $1,000 payment. Unknown on either side → the amount+date
-            # coincidence stands on its own (missing data can't disqualify).
-            await _load_invoice_facts(db, [c.invoice_id for c in candidates], invoice_facts)
-            candidates = [
-                c
-                for c in candidates
-                if _settles_as(c, invoice_facts, amount=tx.amount, currency=tx.currency)
-            ]
-            if len(candidates) == 1:
-                attempt = MatchAttempt(
-                    payment_id=candidates[0].id,
-                    method=MATCH_METHOD_AMOUNT_DATE,
-                    confidence=_CONFIDENCE_AMOUNT_DATE,
-                )
 
         # Strategy 3: fuzzy vendor — disambiguate amount+date ties.
         if attempt is None and candidates and tx.counterparty_name:
@@ -1009,16 +1053,6 @@ async def match_statement_transactions(
             counts["unmatched"] += 1
             continue
 
-        tx.matched_payment_id = attempt.payment_id
-        tx.match_method = attempt.method
-        tx.match_confidence = attempt.confidence
-        # Claimed either way: a discrepancy line IS this payment's bank line,
-        # so no other transaction may also claim it.
-        claimed.add(attempt.payment_id)
-        tx.matched_at = datetime.now(UTC)
-        if attempt.method in UNRECONCILED_MATCH_METHODS:
-            counts[attempt.method] += 1
-        else:
-            counts["matched"] += 1
+        claim(tx, attempt)
 
     return counts

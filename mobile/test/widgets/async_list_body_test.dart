@@ -18,6 +18,9 @@ Widget _host({
   bool fromCache = false,
   Future<void> Function()? onRefresh,
   Widget? filteredEmpty,
+  Future<void> Function()? onLoadMore,
+  bool hasMore = false,
+  int? total,
 }) => MaterialApp(
   localizationsDelegates: appLocalizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
@@ -31,6 +34,9 @@ Widget _host({
       onRefresh: onRefresh ?? () async {},
       empty: const Text('Nothing here'),
       filteredEmpty: filteredEmpty,
+      onLoadMore: onLoadMore,
+      hasMore: hasMore,
+      total: total,
       itemBuilder: (context, item) => ListTile(title: Text(item)),
     ),
   ),
@@ -114,6 +120,71 @@ void main() {
 
     expect(find.text(_savedCopy), findsOneWidget);
     expect(find.text('Nothing here'), findsOneWidget);
+  });
+
+  // The count footer states the server's total. A saved copy has none: its
+  // total is its own length, so "Showing all 2" offline would tell a reader
+  // they see every row when the server may hold more (decisions §968).
+  const footerStatus = ValueKey('list-load-more-status');
+
+  testWidgets('a paged list of live rows states its count under them',
+      (tester) async {
+    await tester.pumpWidget(
+      _host(items: ['a', 'b'], onLoadMore: () async {}, total: 2),
+    );
+
+    expect(find.byKey(footerStatus), findsOneWidget);
+    expect(find.text('Showing all 2'), findsOneWidget);
+  });
+
+  testWidgets('a paged list with a next page states how many of the total '
+      'are shown and offers Load more', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        items: ['a', 'b'],
+        onLoadMore: () async {},
+        hasMore: true,
+        total: 5,
+      ),
+    );
+
+    expect(find.text('Showing 2 of 5'), findsOneWidget);
+    expect(find.byKey(const ValueKey('list-load-more')), findsOneWidget);
+  });
+
+  testWidgets('a saved copy of a paged list carries the banner and no count '
+      'footer', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        items: ['a', 'b'],
+        fromCache: true,
+        onLoadMore: () async {},
+        total: 2,
+      ),
+    );
+
+    expect(find.byType(ListTile), findsNWidgets(2));
+    expect(find.text(_savedCopy), findsOneWidget);
+    expect(find.byType(LoadMoreFooter), findsNothing);
+    expect(find.byKey(footerStatus), findsNothing);
+    expect(find.textContaining('Showing all'), findsNothing);
+    expect(find.byKey(const ValueKey('list-load-more')), findsNothing);
+  });
+
+  testWidgets('a failed refresh over live rows keeps the count footer: the '
+      'total is still the server\'s', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        items: ['a', 'b'],
+        hasError: true,
+        onLoadMore: () async {},
+        hasMore: true,
+        total: 5,
+      ),
+    );
+
+    expect(find.text(_refreshFailed), findsOneWidget);
+    expect(find.text('Showing 2 of 5'), findsOneWidget);
   });
 
   testWidgets('a failed refresh keeps the rows and says so', (tester) async {

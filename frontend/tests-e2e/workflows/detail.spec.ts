@@ -85,12 +85,12 @@ test.describe('/workflows/[id] editor (acme admin)', () => {
 	});
 
 	test('add-step buttons are present for every step type', async ({ page }) => {
-		// The palette sidebar has one button per step type a workflow can be
-		// saved with: a parallel step is enforced by nothing (decisions §944).
+		// The palette sidebar has one button per step type that runs on an
+		// invoice, and no other (decisions §944, §990).
 		const palette = page.locator('.palette');
 		await expect(palette).toBeVisible();
 		await expect(palette.getByRole('button', { name: /Extraction/ })).toBeVisible();
-		await expect(palette.getByRole('button', { name: /Parallel/ })).toHaveCount(0);
+		await expect(palette.locator('.palette-item')).toHaveCount(3);
 		await expect(palette.getByRole('button', { name: 'Add Approval step', exact: true })).toBeVisible();
 		await expect(palette.getByRole('button', { name: /ERP Export/ })).toBeVisible();
 	});

@@ -30,6 +30,7 @@ from app.services.discount_auto_trigger import (
     offer_due_dates,
     settled_invoice_statuses,
 )
+from app.services.discount_capture import invoices_with_agreed_discount
 from app.services.discount_optimizer import OfferOpportunity
 from app.services.payment_runs import payable_currency_code
 from app.tenant import apply_entity_scope
@@ -174,11 +175,12 @@ class OfferCurrencyProof:
 
 
 class OfferInvoiceFacts:
-    """Each offer's invoice status and net due date, read for a whole list of
-    offers in two statements, so an optimizer run ranks N offers without a
-    query per offer (decisions §845).
+    """Each offer's invoice status, net due date and whether that invoice's
+    discount is already agreed, read for a whole list of offers in three
+    statements, so an optimizer run ranks N offers without a query per offer
+    (decisions §845, §1016).
 
-    Both come from the same rules the single-offer reads use, which delegate to
+    The first two come from the same rules the single-offer reads use, which delegate to
     them: ``settled_invoice_statuses`` (the gate every accept path refuses on)
     and ``offer_due_dates`` (the sweep's ``_resolve_due_date``: the invoice's
     current schedule, else its own due date). Asking about an offer the facts
@@ -189,17 +191,30 @@ class OfferInvoiceFacts:
         self,
         settled: dict[uuid.UUID, str | None],
         due_dates: dict[uuid.UUID, date | None],
+        agreed: dict[uuid.UUID, bool],
     ) -> None:
         self._settled = settled
         self._due_dates = due_dates
+        self._agreed = agreed
 
     @classmethod
-    async def load(cls, db: AsyncSession, offers: Iterable[DiscountOffer]) -> OfferInvoiceFacts:
+    async def load(
+        cls, db: AsyncSession, offers: Iterable[DiscountOffer], *, as_of: date
+    ) -> OfferInvoiceFacts:
         offers = list(offers)
+        agreed = await invoices_with_agreed_discount(
+            db, {o.invoice_id for o in offers if o.invoice_id is not None}, as_of=as_of
+        )
         return cls(
             await settled_invoice_statuses(db, offers),
             await offer_due_dates(db, offers),
+            {o.id: o.invoice_id in agreed for o in offers},
         )
+
+    def discount_agreed(self, offer: DiscountOffer) -> bool:
+        """An accepted offer already holds this open offer's invoice
+        (``discount_capture.invoices_with_agreed_discount``)."""
+        return self._agreed[offer.id]
 
     def settled_status(self, offer: DiscountOffer) -> str | None:
         """``settled_invoice_status(db, offer)``, from the grouped read."""
@@ -226,7 +241,8 @@ def build_opportunity(
     in hand it reads nothing itself, so it takes no session.
 
     Returns ``None`` when no tier is still achievable, or the offer's invoice is
-    already paid / done. Reuses the sweep's
+    already paid / done, or has its discount agreed through another accepted
+    offer. Reuses the sweep's
     deadline / due-date economics so router and background sweep agree.
     """
     tier = offers_svc.best_tier_for_date(
@@ -242,6 +258,10 @@ def build_opportunity(
     # dashboard's `projected_savings` and the copilot's plan by savings nobody
     # can realize — the same gate every accept path refuses on.
     if invoice_facts.settled_status(offer) is not None:
+        return None
+    # One invoice takes one discount, and a run takes the accepted one: this
+    # offer's savings would be promised a second time (decisions §1016).
+    if invoice_facts.discount_agreed(offer):
         return None
     pay_by = _tier_deadline(offer, tier, today)
     # `pay_by` is deliberately NOT the last fallback. It used to be, and it made

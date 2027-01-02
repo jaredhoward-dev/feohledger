@@ -144,6 +144,13 @@ const TOASTS_TRANSLATED = [
 	// Was "Payment voided", "Draft payment run created…" and six English
 	// load-failure fallbacks (#635).
 	'/src/routes/payments/+page.svelte',
+	// The page's dialogs, split out of it (decisions §998).
+	'/src/lib/components/payments/RecordOutsideModal.svelte',
+	'/src/lib/components/payments/CorridorQuotesModal.svelte',
+	'/src/lib/components/payments/RunErpSyncModal.svelte',
+	'/src/lib/components/payments/VoidPaymentModal.svelte',
+	'/src/lib/components/payments/ComplianceHoldModal.svelte',
+	'/src/lib/components/payments/SettlementAcceptModal.svelte',
 	'/src/routes/reports/+page.svelte',
 	// Was "Selected all 3 matching vendor(s)" and every bulk-action failure in
 	// English (#635).

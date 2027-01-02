@@ -75,6 +75,11 @@ ParamKind = Literal["text", "currency", "money", "number", "percent", "count", "
 UNKNOWN_CURRENCY = ""
 
 
+#: The anomaly check was given up on and nobody has judged the bill (decisions
+#: §981). A hold on the bill, but our failure: it never counts against the vendor.
+ANOMALY_CHECK_UNFINISHED = "anomaly_check_unfinished"
+
+
 @dataclass(frozen=True)
 class WarningSpec:
     """One distinct warning sentence, and how a client re-renders it."""
@@ -282,6 +287,14 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "fraud_llm_anomaly",
         "AI-flagged anomaly: {reason}",
         {"reason": "text"},
+    ),
+    # The check above, given up on (decisions §981): nobody has judged the bill.
+    WarningSpec(
+        ANOMALY_CHECK_UNFINISHED,
+        "fraud_llm_anomaly",
+        "The automatic anomaly check could not be completed. Compare this invoice "
+        "with the vendor's earlier ones",
+        {},
     ),
     # ---- line-total reconciliation ---------------------------------------
     WarningSpec(
@@ -1344,6 +1357,40 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "can make a CFO who is free to approve this invoice their out-of-office delegate. "
         "Otherwise reject it, name a CFO at that level in the workflow definition, and have "
         "it entered again.",
+        {"levels": "list"},
+    ),
+    # The same exception type again, for a level that names nobody (decisions
+    # §971). No approver is named there to appoint a delegate, so the way out
+    # is the CFO role: the level is open to whoever holds it, and nothing is
+    # entered again. First, a workspace where nobody active holds it (§940).
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_open_level_no_cfo",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and "
+        "nobody active in this workspace has the CFO role. Give someone the CFO role; they "
+        "can then approve it and the invoice moves on.",
+        {"levels": "list"},
+    ),
+    # ... then one with CFOs, but fewer than the signatures the level needs,
+    # whoever is involved in the invoice (decisions §997).
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_open_level_too_few_cfos",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: each approval this invoice needs there has "
+        "to come from a different CFO, and too few people in this workspace have the CFO role. "
+        "Give the CFO role to more people who were not involved in this invoice; once enough "
+        "of them have approved, the invoice moves on.",
+        {"levels": "list"},
+    ),
+    # ... and one whose CFOs cannot sign this invoice: segregation of duties
+    # refuses them, or another level of its chain has or needs their signature.
+    WarningSpec(
+        EXCEPTION_PREFIX + "approval_chain_open_level_cfos_refused",
+        "approval_chain_conflict",
+        "Approval chain cannot clear at {levels}: this invoice needs a CFO's approval, and "
+        "too few CFOs in this workspace can give it. A CFO involved in this invoice, or who "
+        "signs another level of its chain, cannot sign there. Give the CFO role to someone "
+        "else who can; they can then approve it and the invoice moves on.",
         {"levels": "list"},
     ),
     # `api/payments._open_compliance_hold_exception`: a FRAME over the hold's

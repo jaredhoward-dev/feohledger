@@ -103,6 +103,17 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     # `transition_invoice` alike — so no caller has to remember it. NULL on an
     # invoice that has never been pending since the column landed.
     pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the invoice last ENTERED `ready_for_review` (migration 0209, decisions
+    # §978). Stamped beside `pending_since`, by the same validator, on every
+    # assignment that moves the status INTO review: `transition_invoice` and a
+    # constructor alike (the recurring generator creates straight into review).
+    # Each new entry overwrites it. `workflow_engine._entered_review_at` dates a
+    # late-opened approval step from the later of this and the audit trail's
+    # entry, so a trail whose newest row has not landed (`FEOH_AUDIT_MODE=lambda`)
+    # cannot date the step to an earlier round of review. NULL on a row that has
+    # not entered review since the column landed: the row records nothing and
+    # the trail is read alone, as before. Server-internal; no API returns it.
+    entered_review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Indexed (migration 0137): the budget PO-relief join, the PO detail's
     # invoice list and the portal / re-match "who cites this PO" reads filter it.
     po_number: Mapped[str | None] = mapped_column(String(100), index=True)
@@ -363,7 +374,8 @@ class Invoice(Base, EntityMixin, TimestampMixin):
 
     @validates("status")
     def _stamp_pending_since(self, _key: str, value: InvoiceStatus) -> InvoiceStatus:
-        """Stamp ``pending_since`` when the status moves INTO ``pending``.
+        """Stamp ``pending_since`` when the status moves INTO ``pending``, and
+        ``entered_review_at`` when it moves INTO ``ready_for_review``.
 
         Reads the status already held in the instance dict, never through the
         attribute: an expired attribute would lazy-load, which raises under the
@@ -374,6 +386,13 @@ class Invoice(Base, EntityMixin, TimestampMixin):
             current = sa_inspect(self).dict.get("status")
             if current != InvoiceStatus.pending:
                 self.pending_since = datetime.now(UTC)
+        elif value == InvoiceStatus.ready_for_review:
+            # The same rule for the review's clock (decisions §978). A stamp
+            # once too often only dates a late-opened approval step later, so
+            # its level is passed on late, never early.
+            current = sa_inspect(self).dict.get("status")
+            if current != InvoiceStatus.ready_for_review:
+                self.entered_review_at = datetime.now(UTC)
         return value
 
 

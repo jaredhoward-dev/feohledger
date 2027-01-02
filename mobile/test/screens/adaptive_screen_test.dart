@@ -513,7 +513,7 @@ void main() {
       await tester.tap(find.widgetWithText(Tab, 'Approval patterns'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Median R1,150.00 · average R1,200.00'), findsOneWidget);
+      expect(find.text('Median ZAR\u00a01,150.00 · average ZAR\u00a01,200.00'), findsOneWidget);
       expect(find.textContaining('reporting currency.'), findsNothing);
       expect(find.textContaining(r'$'), findsNothing);
     },
@@ -533,7 +533,11 @@ void main() {
     expect(find.text('7 invoices in review scanned.'), findsOneWidget);
     expect(find.text('Acme Supplies'), findsOneWidget);
     // Labelled with the currency the API said the figure is in.
-    expect(find.text('9000.00 EUR'), findsOneWidget);
+    expect(find.text('€9,000.00'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('^Acme Supplies, €9,000.00, ')),
+      findsOneWidget,
+    );
     expect(
       find.text('Amount is far above this vendor’s usual range.'),
       findsOneWidget,

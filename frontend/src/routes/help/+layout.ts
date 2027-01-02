@@ -7,7 +7,8 @@ import { ensureSlices } from '#lib/i18n/store.svelte.ts';
 // so the workspaces slice as well; and the vendor guides name the vendor
 // screens' controls with `{ui:vendors.…}`, so the vendors slice (§893); and the
 // payment guides name the /payments controls with `{ui:payments.…}`, so the
-// payments slice (§959).
-// SvelteKit awaits this before rendering, so all five are in the reader's language on the first frame; `slices.test.ts`
+// payments slice (§959); and the expense guide names `{ui:expenses.…}`, so
+// the expenses slice (§998).
+// SvelteKit awaits this before rendering, so all six are in the reader's language on the first frame; `slices.test.ts`
 // fails if a slice key is rendered from a route that does not load its slice.
-export const load = () => ensureSlices('help', 'settings', 'workspaces', 'vendors', 'payments');
+export const load = () => ensureSlices('help', 'settings', 'workspaces', 'vendors', 'payments', 'expenses');

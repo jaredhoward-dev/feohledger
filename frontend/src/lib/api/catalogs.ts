@@ -12,7 +12,8 @@ import type {
 	PunchoutConvertResponse,
 	PunchoutSession,
 	PunchoutSessionSummary,
-	PunchoutStartResponse
+	PunchoutStartResponse,
+	PunchoutTest
 } from '#lib/types/catalog.ts';
 
 export interface CatalogListParams {
@@ -117,12 +118,32 @@ export function listOpenPunchoutSessions(catalogId: string): Promise<PunchoutSes
 	return api.get<PunchoutSessionSummary[]>(`/api/catalogs/${catalogId}/punchout/sessions`);
 }
 
+/** Discard one of the caller's own open sessions: it becomes `cancelled` and
+ *  leaves the list (idempotent; decisions §970). */
+export function discardPunchoutSession(sessionId: string): Promise<PunchoutSessionSummary> {
+	return api.post<PunchoutSessionSummary>(
+		`/api/catalogs/punchout/sessions/${sessionId}/discard`,
+		{}
+	);
+}
+
 /** Convert a returned session's cart into a purchase requisition (idempotent). */
 export function convertPunchoutSession(sessionId: string): Promise<PunchoutConvertResponse> {
 	return api.post<PunchoutConvertResponse>(
 		`/api/catalogs/punchout/sessions/${sessionId}/convert`,
 		{}
 	);
+}
+
+/** Start an administrator's test of whether a supplier's returns arrive signed
+ *  (admin only; decisions §991). */
+export function startPunchoutTest(catalogId: string): Promise<PunchoutTest> {
+	return api.post<PunchoutTest>(`/api/catalogs/${catalogId}/punchout/test`, {});
+}
+
+/** The catalog's latest test and its result, or `null` if never tested. */
+export function getPunchoutTest(catalogId: string): Promise<PunchoutTest | null> {
+	return api.get<PunchoutTest | null>(`/api/catalogs/${catalogId}/punchout/test`);
 }
 
 // --- Lookups reused from existing endpoints ---

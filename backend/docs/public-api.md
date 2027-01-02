@@ -170,7 +170,7 @@ tenant session resolved from the key).
 
 | Method | Path | Returns |
 |--------|------|---------|
-| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status`, `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (1–1,000,000; past that is a `422`). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
+| `GET` | `/api/v1/invoices` | Paginated list, newest first. Query: `status` (a value no invoice can hold is an empty list, `200`), `page_size` (1–200), and either `cursor` (a previous page's `next_cursor`) or `page` (1–1,000,000; past that is a `422`). Shape `{ data: [V1Invoice], page, page_size, total, next_cursor }`; `next_cursor` is `null` on the last page. A cursor and `page` > 1 together, or a cursor the server did not mint, are a `422` in the standard validation shape (`detail[0].loc` names the parameter). |
 | `GET` | `/api/v1/invoices/{id}` | One `V1Invoice`; `404` if not found in this tenant. |
 
 **Walk the list by `next_cursor`, not by `page`.** `page` is an offset, so it
@@ -716,11 +716,22 @@ recalled (decisions §421); that is in the audit trail.
   `::test_a_bulk_approval_emits_one_event_per_committed_invoice`, and
   `tests/test_outbound_webhooks_exception.py::test_a_rolled_back_exception_emits_nothing`.
 - **deliver** (`delivery.process_delivery`) — signs the byte-identical frozen
-  payload, POSTs via `httpx` (10 s timeout), classifies the result. `2xx` →
+  payload, POSTs via `httpx`, classifies the result by its status line. `2xx` →
   `delivered`; otherwise increment `attempt_count` and, if attempts remain
   (max 5), schedule `next_attempt_at` via exponential backoff
   (`30s · 2^(n-1)`); once exhausted → `dead` (dead-letter). A transport error
   (timeout / refused) is a failed attempt with a null `response_code`.
+  The receiver is a host a tenant admin named, so its answer is bounded
+  (decisions §1023): **one 10 s deadline** covers the whole attempt (DNS,
+  connect, TLS, send, the wait for the status line), and the response **body is
+  never read**. `httpx`'s own timeout is per read, so a receiver dripping its
+  headers renewed it for ever, holding the row's claim and the sequential sweep
+  every tenant shares, and a body with no end grew the worker's memory. Guard:
+  `tests/test_webhook_hostile_receiver.py`.
+- **order** is not guaranteed: a retried delivery can arrive after a later
+  event for the same invoice (`invoice.approved` after its
+  `invoice.approval_recalled`). A receiver compares the payload's `created_at`,
+  or reads the invoice back from `/api/v1`, before acting on an older event.
 - **retry sweep** (`delivery.run_webhook_delivery_loop`) — background loop, gated
   behind `FEOH_WEBHOOKS_ENABLED` (OFF by default), re-attempts every due
   `pending`/`failed` delivery. The durable backstop for retries; the immediate
@@ -834,7 +845,11 @@ routable — loopback (`127/8`, `::1`), RFC1918 private (`10/8`, `172.16/12`,
 `192.168/16`), link-local `169.254/16` (incl. the AWS/cloud metadata endpoint
 `169.254.169.254`) and IPv6 `fe80::/10`, CGNAT `100.64/10`, unique-local
 `fc00::/7`, unspecified (`0.0.0.0`, `::`), multicast, and reserved ranges
-(stdlib `ipaddress` `is_global`). **Every** address returned by `getaddrinfo`
+(stdlib `ipaddress` `is_global`), plus what `utils/url_safety` refuses for every
+other outbound host: the NAT64 prefix `64:ff9b::/96` and IPv4-compatible `::/96`,
+which the stdlib calls global though each carries an IPv4 address
+(`64:ff9b::a9fe:a9fe` is the metadata endpoint), and IPv6 site-local `fec0::/10`
+(decisions §1023). **Every** address returned by `getaddrinfo`
 (A and AAAA) must pass — one private record poisons the set. A literal-IP host
 is judged the same way, and IPv4-mapped IPv6 (`::ffff:10.0.0.1`) is unwrapped
 and judged as its embedded IPv4 address. A host that fails to resolve is

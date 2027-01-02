@@ -127,7 +127,7 @@ ApException _exception() => ApException(
     );
 
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
-      jsonEncode({'invoices': items}),
+      jsonEncode({'items': items, 'total': items.length}),
       200,
       headers: {'content-type': 'application/json'},
     );
@@ -1469,6 +1469,31 @@ void main() {
         ),
         findsOneWidget,
       );
+      handle.dispose();
+    });
+
+    testWidgets('a row that opens nothing keeps its mark-read button apart',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(
+        NotificationListTile(
+          notification: _notification(),
+          note: 'Open this in the web app',
+          onMarkRead: () {},
+        ),
+      ));
+
+      final row = find.bySemanticsLabel(
+        RegExp(r'^Unread.*Open this in the web app$'),
+      );
+      expect(row, findsOneWidget);
+      expect(tester.getSemantics(row).flagsCollection.isButton, isFalse);
+      expect(find.bySemanticsLabel(RegExp(r'^Mark read: ')), findsOneWidget);
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
 

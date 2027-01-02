@@ -7,6 +7,11 @@ from ``models/payment.py``, so a migrated tenant and a fresh one share it.
 The realdb harness builds each tenant with ``create_all``, so the index already
 exists there; the test drops it to stand at the previous revision and always
 leaves it upgraded so later tests see the current schema.
+
+The plan check rewrites ``payments`` inside its own rolled-back transaction
+first: it has just rebuilt the index, and Postgres ignores an index built over
+dead row versions while any older transaction is open anywhere on the server
+(``tests/index_probe.py``).
 """
 
 from __future__ import annotations
@@ -17,6 +22,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from tests.index_probe import rewrite_without_hot_chains
 
 REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/0180_payments_date_index.py"
 INDEX = "ix_payments_date_id"
@@ -136,7 +143,8 @@ async def test_0180_builds_the_index_create_all_declares(realdb):
         assert "$" not in order_by and "'completed'" in order_by, statement
         assert statement.count("$") == 1, statement  # the LIMIT alone
 
-        async with engine.connect() as conn:
+        async with engine.connect() as conn:  # never committed: closing rolls back
+            await rewrite_without_hot_chains(conn, "payments")
             await conn.execute(text("SET LOCAL enable_seqscan = off"))
             plan = "\n".join(
                 row[0]

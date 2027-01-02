@@ -50,6 +50,10 @@
 		!isCreate && expense !== null && !canAuthorLooseLine(expense, auth.user?.id)
 	);
 	const claimEditable = $derived(canEdit && !claimLocked);
+	// Matched to a card transaction: the match checked the currency and set the
+	// payment method, and the server refuses to change either until it is
+	// unmatched (`expense_card_matched_field`, decisions §1014).
+	const cardMatched = $derived(Boolean(expense?.card_transaction_id));
 
 	/** Today as `YYYY-MM-DD` in the user's own timezone — `toISOString()` would
 	 *  hand back the UTC day, which is the previous date for anyone west of
@@ -252,6 +256,8 @@
 		{/if}
 		{#if claimLocked && canEdit}
 			<p class="claim-locked" data-testid="expense-claim-locked">{m('expenseModal.claimLocked')}</p>
+		{:else if cardMatched && canEdit}
+			<p class="claim-locked" data-testid="expense-card-matched">{m('refusal.expenseCardMatchedField')}</p>
 		{/if}
 
 		<div class="form-grid">
@@ -275,7 +281,7 @@
 			</label>
 			<label>
 				<span>{m('expenseModal.field.currency')}</span>
-				<CurrencyInput bind:value={currency} bind:touched={currencyTouched} preferred={orgCurrency.currency} disabled={!claimEditable} testid="expense-currency" />
+				<CurrencyInput bind:value={currency} bind:touched={currencyTouched} preferred={orgCurrency.currency} disabled={!claimEditable || cardMatched} testid="expense-currency" />
 			</label>
 			<label>
 				<span>{m('expenseModal.field.category')}</span>
@@ -288,7 +294,7 @@
 			</label>
 			<label>
 				<span>{m('expenseModal.field.paymentMethod')}</span>
-				<select bind:value={payment_method} disabled={!claimEditable}>
+				<select bind:value={payment_method} disabled={!claimEditable || cardMatched}>
 					{#each EXPENSE_PAYMENT_METHODS as method}
 						<option value={method}>{m(EXPENSE_PAYMENT_METHOD_LABEL_KEYS[method])}</option>
 					{/each}

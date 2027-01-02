@@ -159,15 +159,7 @@ const JUDGED_NOT_MONEY: Record<string, Record<string, string>> = {
 		// money threshold that gates a big invoice is `require_cfo_above`
 		// beside it, which IS `MoneyString`.
 		'ExtractionStepConfig.auto_approve_threshold':
-			'0..1 extraction-confidence ratio, not an amount',
-		// A condition rule's operand, discriminated by its sibling `field`: a
-		// money amount only when `field === "amount"`, otherwise a currency
-		// code / vendor id / GL account / cost-centre / department string. The
-		// union already carries `string | string[]`, so arithmetic on it is
-		// ALREADY a type error — the hazard the ratchet exists to catch cannot
-		// occur here, and naming the whole operand `MoneyAmount` would misread
-		// the five non-money arms.
-		'ConditionRule.value': 'a per-field rule operand, money only on the `amount` field'
+			'0..1 extraction-confidence ratio, not an amount'
 	},
 	'lib/types/budget.ts': {
 		'BudgetListResponse.total': 'pagination row count of the whole filtered set',

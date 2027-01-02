@@ -477,6 +477,15 @@ def period_key_order(period_key: str | None) -> tuple[int, int] | None:
         return None
 
 
+def period_start_for(cadence: str, run_on: date) -> date:
+    """The first day of the calendar period ``run_on`` falls in."""
+    month = {
+        CADENCE_ANNUAL: 1,
+        CADENCE_QUARTERLY: (run_on.month - 1) // 3 * 3 + 1,
+    }.get(cadence, run_on.month)
+    return date(run_on.year, month, 1)
+
+
 def advance_last_period_key(template: RecurringInvoiceTemplate, period_key: str) -> None:
     """Record ``period_key`` as the template's last generated period — only if
     it is later than the one recorded (:func:`period_key_order`).

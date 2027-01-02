@@ -1,35 +1,33 @@
-"""Dry-run simulation of a no-code workflow against a sample invoice context.
+"""Dry run of a workflow: what the engine would do with an invoice of an amount.
 
-Pure and side-effect-free: given a ``steps_config`` envelope and an evaluation
-``ctx`` (the dict produced by ``workflow_builder.build_invoice_context``), walk
-the steps the same way the engine would and return a ``SimulationResult``-shaped
-dict — the ordered path taken, the terminal state reached, and any warnings.
+Pure and side-effect-free. Given a ``steps_config`` and the invoice's amount in
+the workspace's reporting currency, list the steps in order with what each would
+do, the state the invoice would end in, and what is doubtful.
 
-- ``condition`` steps are evaluated via ``workflow_builder.evaluate_condition``;
-  the resulting ``goto`` (when set) reroutes the walk to that step ``number``.
-- ``parallel`` steps are described via ``workflow_builder.resolve_parallel``.
-- ``webhook`` / ``email`` / ``delay`` steps go through
-  ``workflow_builder.execute_custom_step(..., dry_run=True)`` so no side effect
-  ever fires (no network, no email send, no sleep).
-- ``extraction`` / ``approval`` / ``erp_export`` / ``done`` are described
-  inline.
+It says only what the engine does (``docs/decisions.md`` §990):
 
-A loop guard caps the walk so a mis-wired condition ``goto`` cycle can't hang —
-it records a warning and stops instead.
+- a ``condition``, ``webhook``, ``email`` or ``delay`` step is listed as
+  ``not_run``. No branch is taken and no step is skipped, because none is on a
+  real invoice;
+- so is a ``parallel`` step, which nobody is asked for (§944), and a step after
+  the first of its kind, since the engine reads the first alone;
+- the approval step is answered by ``extraction.decide_auto_approve``, the rule
+  the engine itself asks, so an amount limit reads here as it does there.
 """
 
 from __future__ import annotations
 
-from app.services.workflow_builder import (
-    evaluate_condition,
-    execute_custom_step,
-    resolve_parallel,
-)
-from app.services.workflow_gates import gate_problems
-from app.services.workflow_step_types import resolve_step_type
+from decimal import Decimal
 
-# Hard ceiling on visited steps — protects against a condition goto cycle.
-_MAX_VISITS = 200
+from app.services.approval_chain import GateAmount, finite_money_threshold
+from app.services.workflow_gates import gate_problems
+from app.services.workflow_step_types import (
+    BUILDER_STEP_TYPES,
+    resolve_step_type,
+    step_config,
+    step_enabled,
+    steps_of,
+)
 
 _TERMINAL_BY_LAST_TYPE = {
     "erp_export": "sent_to_erp",
@@ -37,167 +35,94 @@ _TERMINAL_BY_LAST_TYPE = {
     "done": "done",
 }
 
-
-def _describe_static(step: dict) -> tuple[str, str]:
-    """outcome, detail for the non-builder canonical step types."""
-    step_type = resolve_step_type(step.get("type"))
-    name = step.get("name") or step_type
-    if step_type == "extraction":
-        cfg = step.get("config") or {}
-        if cfg.get("auto_approve_enabled"):
-            thr = cfg.get("auto_approve_threshold", 0.95)
-            return "extracted", f"Extract fields; auto-approve above {thr} confidence."
-        return "extracted", "Extract invoice fields for review."
-    if step_type == "approval":
-        cfg = step.get("config") or {}
-        strategy = cfg.get("approver_strategy", "manual")
-        return "approval_required", f"Route for approval (strategy: {strategy})."
-    if step_type == "erp_export":
-        return "exported", "Send the approved invoice to the ERP."
-    if step_type == "done":
-        return "done", "Workflow complete."
-    return "executed", f"Step '{name}' executed."
+NOT_RUN = "not_run"
 
 
-async def simulate(steps_config: dict, ctx: dict) -> dict:
-    """Simulate a walk through ``steps_config`` for the given context.
+def _extraction(step: dict) -> tuple[str, str]:
+    cfg = step.get("config") or {}
+    if cfg.get("auto_approve_enabled"):
+        thr = cfg.get("auto_approve_threshold", 0.95)
+        return "extracted", f"Extract fields; auto-approve above {thr} confidence."
+    return "extracted", "Extract invoice fields for review."
+
+
+def _approval(steps_config: dict, amount: GateAmount) -> tuple[str, str]:
+    from app.services.extraction import decide_auto_approve
+
+    cfg = step_config(steps_config, "approval")
+    # No extraction result here, so the confidence trigger is left out, as it is
+    # when an invoice is submitted by hand (`api/workflow.complete`).
+    if decide_auto_approve({}, cfg, overall_confidence=0.0, amount=amount):
+        limit = finite_money_threshold(cfg.get("auto_approve_below"))
+        return (
+            "auto_approved",
+            f"Under the auto-approve limit of {limit}, so approved without a person unless "
+            "another check holds it.",
+        )
+    strategy = cfg.get("approver_strategy", "manual")
+    return "approval_required", f"Route for approval (strategy: {strategy})."
+
+
+def simulate(steps_config: dict, amount: GateAmount | Decimal) -> dict:
+    """Walk ``steps_config`` for an invoice of ``amount``.
 
     Returns a dict matching ``schemas.workflow.SimulationResult``:
     ``{"path": [...], "terminal_state": str, "warnings": [str]}``.
-
-    Async because ``workflow_builder.execute_custom_step`` is a coroutine (its
-    email leg awaits the email adapter even in ``dry_run``). No side effect ever
-    fires under ``dry_run=True``.
     """
     steps = (steps_config or {}).get("steps", []) or []
-    by_number: dict[int, dict] = {}
+    gate = amount if isinstance(amount, GateAmount) else GateAmount(amount=amount)
     # A stored workflow can still hold a step drawn as an approval that nobody
-    # is asked for; the walk below describes it, so say so (decisions §944).
+    # is asked for, so say so (decisions §944).
     warnings: list[str] = [problem["message"] for problem in gate_problems(steps)]
+    numbers: set[int] = set()
     for s in steps:
         num = s.get("number")
         if num is None:
-            warnings.append(
-                f"Step '{s.get('name', '?')}' has no number; it cannot be a goto target."
-            )
-            continue
-        if num in by_number:
-            warnings.append(f"Duplicate step number {num}; the later definition wins.")
-        by_number[num] = s
+            warnings.append(f"Step '{s.get('name', '?')}' has no number and is not listed here.")
+        elif num in numbers:
+            warnings.append(f"Duplicate step number {num}.")
+        numbers.add(num)
 
     ordered = [s for s in steps if s.get("number") is not None]
     ordered.sort(key=lambda s: s["number"])
-
-    path: list[dict] = []
     if not ordered:
         return {"path": [], "terminal_state": "new", "warnings": warnings or ["No steps to run."]}
 
-    # Walk by following the ordered list, but allow a condition step to jump.
-    order_index = {s["number"]: i for i, s in enumerate(ordered)}
-    idx = 0
-    visits = 0
+    limit = finite_money_threshold(step_config(steps_config, "approval").get("auto_approve_below"))
+    if limit is not None and not gate.expressible:
+        warnings.append(
+            f"This amount could not be put into {gate.currency}, so the auto-approve limit was "
+            "not applied."
+        )
+
+    path: list[dict] = []
     last_executed_type = None
-
-    while 0 <= idx < len(ordered):
-        visits += 1
-        if visits > _MAX_VISITS:
-            warnings.append("Maximum step count exceeded — possible condition goto loop; stopping.")
-            break
-
-        step = ordered[idx]
-        step_type = resolve_step_type(step.get("type"))
-        step_number = step["number"]
-        name = step.get("name") or step_type
-
-        if not step.get("enabled", True):
-            path.append(
-                {
-                    "step_number": step_number,
-                    "type": step_type,
-                    "name": name,
-                    "outcome": "skipped",
-                    "detail": "Step is disabled.",
-                }
-            )
-            idx += 1
-            continue
-
-        cfg = step.get("config") or {}
-
-        if step_type == "condition":
-            result = evaluate_condition(cfg, ctx)
-            matched = result.get("matched", False)
-            goto = result.get("goto")
-            detail = result.get("explanation", "")
-            path.append(
-                {
-                    "step_number": step_number,
-                    "type": step_type,
-                    "name": name,
-                    "outcome": "matched" if matched else "not_matched",
-                    "detail": detail,
-                }
-            )
-            if goto is not None:
-                if goto in order_index:
-                    idx = order_index[goto]
-                    continue
-                warnings.append(
-                    f"Condition step {step_number} points to unknown step {goto}; falling through."
-                )
-            idx += 1
-            continue
-
-        if step_type == "parallel":
-            resolved = resolve_parallel(cfg)
-            branch_names = [b.get("name", "") for b in resolved.get("branches", [])]
-            required = resolved.get("required")
-            join = resolved.get("join")
-            detail = (
-                f"Fan out to {len(branch_names)} branch(es) "
-                f"[{', '.join(n for n in branch_names if n) or '—'}]; "
-                f"join={join}, required={required}."
-            )
-            path.append(
-                {
-                    "step_number": step_number,
-                    "type": step_type,
-                    "name": name,
-                    "outcome": "approval_required",
-                    "detail": detail,
-                }
-            )
-            last_executed_type = "approval"
-            idx += 1
-            continue
-
-        if step_type in ("webhook", "email", "delay"):
-            res = await execute_custom_step(step, ctx, dry_run=True)
-            path.append(
-                {
-                    "step_number": step_number,
-                    "type": step_type,
-                    "name": name,
-                    "outcome": res.get("status", "ok"),
-                    "detail": res.get("detail", ""),
-                }
-            )
-            last_executed_type = step_type
-            idx += 1
-            continue
-
-        outcome, detail = _describe_static(step)
+    for step in ordered:
+        kind = resolve_step_type(step.get("type"))
+        name = step.get("name") or kind
+        if kind in BUILDER_STEP_TYPES or step is not steps_of(steps_config, kind)[0]:
+            outcome, detail = NOT_RUN, "Not run on invoices. The other steps go on without it."
+        elif not step_enabled(steps_config, kind):
+            outcome, detail = "skipped", "Step is disabled."
+        else:
+            last_executed_type = kind
+            if kind == "extraction":
+                outcome, detail = _extraction(step)
+            elif kind == "approval":
+                outcome, detail = _approval(steps_config, gate)
+            elif kind == "erp_export":
+                outcome, detail = "exported", "Send the approved invoice to the ERP."
+            else:
+                outcome, detail = "done", "Workflow complete."
         path.append(
             {
-                "step_number": step_number,
-                "type": step_type,
+                "step_number": step["number"],
+                "type": kind,
                 "name": name,
                 "outcome": outcome,
                 "detail": detail,
             }
         )
-        last_executed_type = step_type
-        idx += 1
 
     terminal_state = _TERMINAL_BY_LAST_TYPE.get(last_executed_type, "new")
     return {"path": path, "terminal_state": terminal_state, "warnings": warnings}

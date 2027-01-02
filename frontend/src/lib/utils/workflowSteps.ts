@@ -111,6 +111,20 @@ export function unenforcedGates(
 	});
 }
 
+/** The kinds of step nothing runs on an invoice: the server's `UNRUN_STEP_TYPES`
+ *  (`services/workflow_step_types.py`, decisions §990). */
+const NOT_RUN = new Set<string>(['condition', 'webhook', 'email', 'delay']);
+
+/** Whether a stored step does nothing on an invoice. */
+export function notRun(step: WorkflowStep): boolean {
+	return NOT_RUN.has(step.type);
+}
+
+/** `steps` without those, renumbered. */
+export function withoutNotRun(steps: WorkflowStep[]): WorkflowStep[] {
+	return renumberSteps(steps.filter((s) => !notRun(s)));
+}
+
 /** An account id as the server takes one: lower case, with hyphens. */
 const ACCOUNT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 

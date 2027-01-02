@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, get_current_user, get_org_id, require_roles
 from app.api.goods_receipts import RECEIPT_ENTRY_ROLES
+from app.api.openapi_refusals import refusal_responses
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.commerce import CommerceInventorySync, CommerceSkuMapping
@@ -111,6 +112,9 @@ async def _write_block(
     set_secrets: dict[str, str] | None = None,
 ) -> dict | None:
     """Replace ``settings.commerce`` under the org row lock, audited before commit.
+
+    A ``new_block`` built from the stored one is built by a caller that already
+    holds that lock (``lock_organization``, before it reads the settings).
 
     A change that cannot be audited is not made (the ``PUT /organization/sso``
     shape, decisions §239). ``drop_secrets`` names sealed secrets the save
@@ -254,6 +258,9 @@ async def put_settings(
                 fields=", ".join(sent),
             ),
         )
+    # Merged from what is stored NOW, not when the request began: a location
+    # mapped meanwhile must survive, and the secrets to drop follow from it.
+    org = await lock_organization(db, org)
     stored = _stored(org)
     merged = commerce_catalog.merge_commerce_update(stored, incoming)
     block = await _write_block(
@@ -295,7 +302,7 @@ async def delete_settings(
     return Response(status_code=204)
 
 
-@router.post("/test")
+@router.post("/test", responses=refusal_responses({400: "No commerce platform is configured."}))
 async def test_connection(
     body: dict | None = None,
     org: Organization = Depends(get_tenant),
@@ -351,7 +358,15 @@ async def test_connection(
     }
 
 
-@router.get("/oauth/{provider}/authorize")
+@router.get(
+    "/oauth/{provider}/authorize",
+    responses=refusal_responses(
+        {
+            404: "Unknown commerce platform.",
+            409: "The platform app is not configured by the operator.",
+        }
+    ),
+)
 async def oauth_authorize(
     provider: str,
     request: Request,
@@ -568,7 +583,7 @@ async def _revoke_oauth_grant(db: AsyncSession, org: Organization) -> str | None
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/locations")
+@router.get("/locations", responses=refusal_responses({409: "No commerce platform is configured."}))
 async def get_locations(
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -601,7 +616,7 @@ async def get_locations(
     }
 
 
-@router.put("/locations")
+@router.put("/locations", responses=refusal_responses({409: "No commerce platform is configured."}))
 async def put_locations(
     body: CommerceLocationsUpdate,
     org: Organization = Depends(get_tenant),
@@ -634,6 +649,15 @@ async def put_locations(
                     COMMERCE_UNKNOWN_ENTITY, "A mapped entity does not exist.", entityId=unknown[0]
                 ),
             )
+    # Re-read under the lock: a store changed, or disconnected, while we checked
+    # must not be put back by a location save (decisions §1021).
+    org = await lock_organization(db, org)
+    stored = _stored(org)
+    if not stored:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(COMMERCE_NOT_CONFIGURED, "No commerce platform is configured."),
+        )
     new_block = dict(stored)
     location_id = (body.location_id or "").strip()
     if location_id:
@@ -699,7 +723,12 @@ async def list_sku_mappings(
     return {"provider": provider, "items": [_mapping_dict(m) for m in rows]}
 
 
-@router.put("/sku-mappings")
+@router.put(
+    "/sku-mappings",
+    responses=refusal_responses(
+        {409: "No platform is configured, or the SKU was mapped concurrently."}
+    ),
+)
 async def upsert_sku_mapping(
     body: CommerceSkuMappingUpsert,
     org: Organization = Depends(get_tenant),
@@ -761,7 +790,11 @@ async def upsert_sku_mapping(
     return _mapping_dict(existing)
 
 
-@router.delete("/sku-mappings/{mapping_id}", status_code=204)
+@router.delete(
+    "/sku-mappings/{mapping_id}",
+    status_code=204,
+    responses=refusal_responses({404: "No such SKU mapping."}),
+)
 async def delete_sku_mapping(
     mapping_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
@@ -815,12 +848,11 @@ def sync_dict(row: CommerceInventorySync) -> dict:
         "attempts": row.attempts,
         "last_attempt_at": row.last_attempt_at.isoformat() if row.last_attempt_at else None,
         "synced_at": row.synced_at.isoformat() if row.synced_at else None,
-        "can_retry": row.status == "failed"
-        or (row.status == "skipped" and row.reason in commerce_sync.RETRYABLE_SKIPS),
+        "can_retry": commerce_sync.can_retry(row),
     }
 
 
-@router.get("/syncs")
+@router.get("/syncs", responses=refusal_responses({404: "No such goods receipt."}))
 async def list_syncs(
     goods_receipt_id: uuid.UUID = Query(...),
     db: AsyncSession = Depends(get_tenant_db),
@@ -854,7 +886,12 @@ async def list_syncs(
     return {"items": [sync_dict(r) for r in rows]}
 
 
-@router.post("/syncs/{sync_id}/retry")
+@router.post(
+    "/syncs/{sync_id}/retry",
+    responses=refusal_responses(
+        {404: "No such inventory sync.", 409: "The sync is not one that can be retried."}
+    ),
+)
 async def retry_sync(
     sync_id: uuid.UUID,
     db: AsyncSession = Depends(get_tenant_db),

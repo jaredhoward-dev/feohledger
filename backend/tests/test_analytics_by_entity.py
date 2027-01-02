@@ -165,6 +165,32 @@ async def test_by_entity_open_exceptions_scope(realdb):
     assert body["consolidated"]["open_exceptions"] == 2
 
 
+async def test_by_entity_open_exceptions_count_escalated_like_the_dashboard(realdb):
+    """An escalated exception is still undecided and still holds the payment,
+    so it counts here as it does on the dashboard's "Open exceptions"; only a
+    decided one leaves the figure (decisions §1022)."""
+    from app.models.exception import Exception as APException
+
+    async with realdb.client(key="a", role="admin") as c:
+        default_id = await _default_entity_id(c)
+        async with realdb.sessionmaker("a")() as s:
+            for exc_status in ("open", "escalated", "resolved", "dismissed"):
+                s.add(
+                    APException(
+                        exception_type="missing_data",
+                        status=exc_status,
+                        organization_id=realdb.info("a").org_id,
+                        entity_id=uuid.UUID(default_id),
+                    )
+                )
+            await s.commit()
+        body = (await c.get("/api/analytics/by-entity")).json()
+        dashboard = (await c.get("/api/dashboard")).json()
+
+    assert body["entities"][0]["open_exceptions"] == 2
+    assert body["consolidated"]["open_exceptions"] == dashboard["open_exceptions"] == 2
+
+
 async def test_by_entity_single_entity_tenant(realdb):
     """A tenant that never created a second entity still gets a coherent
     one-row breakdown whose single row equals the consolidated block."""

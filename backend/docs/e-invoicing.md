@@ -31,8 +31,9 @@ for the hybrid format.
 | `parse.py` | `parse_e_invoice(file_bytes, mime_type, filename)` orchestrator: detect → embedded-extract → parse → assert_valid. |
 | `generate.py` | `generate_ubl(doc, *, declare_profile=None) -> bytes`. Outbound UBL 2.1 serializer — the exact inverse of `ubl.py`. lxml etree, money via `Decimal.quantize`, `currencyID` on amounts. Declares the PEPPOL BIS Billing 3.0 `cbc:CustomizationID` / `cbc:ProfileID` **only when the document passes `bis3.bis3_conformance_errors`** — see § PEPPOL BIS Billing 3.0 conformance. |
 | `bis3.py` | The two BIS Billing 3.0 profile identifiers + `bis3_conformance_errors(doc)` / `is_bis3_conformant(doc)` / `assert_bis3_conformant(doc)` — the conformance check that decides whether we are entitled to declare them. Three layers: the mandatory elements (here) then `en16931_rules`' code-list membership and calculation rules. Pure, PII-free `FieldError`s. |
-| `en16931_rules.py` | `calculation_errors(doc)` — the EN 16931 arithmetic (BR-CO-10/13/14/15/16/17/25/26, `PEPPOL-EN16931-R120`, and the per-VAT-category `BR-<x>-01` / `-05` / `-08` family) — and `code_list_errors(doc)` — BR-CL-01/03/14/17/18 plus BR-CO-09. Pure `Decimal`, `ROUND_HALF_UP` to 2dp, never `float`. Each `FieldError` carries its **rule id as the `code`**. Its docstring tabulates the rules the model *cannot* answer, and why. |
-| `codelists.py` | The code lists themselves: ISO 4217 currencies, ISO 3166-1 alpha-2 countries, the UNCL5305 VAT-category subset EN 16931 permits, and the UNTDID 1001 document-type subset — plus shape-only guards for the lists we deliberately do NOT hold (UN/ECE Rec 20 units, UNCL4461 payment means). |
+| `en16931_rules.py` | `calculation_errors(doc)` — the EN 16931 arithmetic (BR-CO-10/13/14/15/16/17/25/26, `PEPPOL-EN16931-R120`, and the per-VAT-category `BR-<x>-01` / `-05` / `-08` family) — and `code_list_errors(doc)` — BR-CL-01/03/14/16/17/18/23/25 plus BR-CO-09. Pure `Decimal`, `ROUND_HALF_UP` to 2dp, never `float`. Each `FieldError` carries its **rule id as the `code`**. Its docstring tabulates the rules the model *cannot* answer, and why. |
+| `codelists.py` | The code lists themselves: ISO 4217 currencies, ISO 3166-1 alpha-2 countries, the UNCL5305 VAT-category subset EN 16931 permits, and the UNTDID 1001 document-type subset, and the membership predicate for every list. |
+| `official_code_lists.py` | The lists, whole and codes only, as the European Commission publishes them for EN 16931 (version 18.0, in force from 2026-11-15): units, payment means, EAS schemes, currencies, countries, and document types split into invoice and credit note. Source, version and date checked are in its docstring. |
 | `generate_cii.py` | `generate_cii(doc) -> bytes`. Outbound UN/CEFACT CII (D16B) serializer — the exact inverse of `cii.py`. Emits `rsm:CrossIndustryInvoice` with the `ram:`/`udt:` namespaces; same lxml-etree posture as `generate.py` (Decimal money, escaped text); dates as the CII basic-date form (`format="102"` → `YYYYMMDD`). |
 | `mapper.py` | `BuyerIdentity` dataclass + `invoice_to_einvoice_document(invoice, line_items, buyer_identity) -> EInvoiceDocument`. Pure ORM `Invoice` → normalized model. BT-109 (total without VAT) and BT-116 (the VAT breakdown's base) come from `_tax_exclusive_base` — `subtotal − discount_amount + shipping_amount` — **not** from `subtotal`, which is only BT-106. |
 | `payment_means.py` | The UNCL4461 code ⇄ `Invoice.payment_method` token table, **both directions in one place** so inbound (`einvoice_adapter`) and outbound (`mapper`) can't drift. `payment_means_to_method` / `method_to_payment_means`; an unmappable token yields `None` and the optional element is omitted rather than carrying an out-of-code-list value. |
@@ -51,12 +52,24 @@ run_extraction
   → fetch file_bytes from S3
   → _detect_structured_format(file_bytes, file_key)
        ├─ NONE       → keep org's configured vision/mock adapter (fall-through)
-       └─ UBL/CII/FX → override config.provider = "einvoice"
+       └─ UBL/CII/FX, UBL credit note
+                     → override config.provider = "einvoice"
                         + pass the real mime (xml vs pdf) into adapter.extract
 ```
 
 A plain scanned PDF (embedded-XML probe returns `None`) falls through to the
 org's configured vision/OCR adapter unchanged.
+
+### Credit notes and unknown document types
+
+A credit note states positive amounts, so only its type says the supplier owes
+us. `parse_e_invoice` places the type code with `codelists.document_kind` and
+raises `UnsupportedDocumentTypeError` for a credit-note type, a type on neither
+published list, a UBL `CreditNote` root, or a CII document with no type code
+(CII has one root for both). A UBL `Invoice` root with no type code is still
+read. An uploaded file fails with the reason `not_an_invoice`, which tells the
+reader not to key it as a bill. A PEPPOL delivery books nothing and logs why.
+We do not create the credit memo (decisions §1010).
 
 ## The `einvoice` extraction adapter
 
@@ -333,21 +346,41 @@ would refuse a document that does conform, and this gate is not advisory
 
 | Field | Rule | List |
 |-------|------|------|
-| Document currency (BT-5) | `BR-CL-03` | ISO 4217 alphabetic |
-| Invoice type code (BT-3) | `BR-CL-01` | UNTDID 1001, EN 16931 invoice + credit-note subset |
-| Party country (BT-40 / BT-55) | `BR-CL-14` | ISO 3166-1 alpha-2 (plus PEPPOL's `1A` for Kosovo; `EL` is deliberately absent — it is a VAT prefix, not a country) |
+| Document currency (BT-5) | `BR-CL-03` | ISO 4217 as published, 178 codes (`CNH` included, withdrawn currencies not) |
+| Invoice type code (BT-3) | `BR-CL-01` | UNTDID 1001, the 49 invoice types (we send no credit notes) |
+| Party country (BT-40 / BT-55) | `BR-CL-14` | ISO 3166-1 alpha-2, plus `1A` for Kosovo and `XI` for Northern Ireland (`EL` is deliberately absent — it is a VAT prefix, not a country) |
 | VAT category, breakdown (BT-118) | `BR-CL-17` | UNCL5305, the nine codes EN 16931 permits |
 | VAT category, line (BT-151) | `BR-CL-18` | same nine |
-| Seller / buyer VAT id (BT-31 / BT-48) | `BR-CO-09` | must start with the ISO 3166-1 prefix of the issuing country (`EL` is the standard's one named exception) |
+| Payment means (BT-81) | `BR-CL-16` | UNCL4461, all 84 codes |
+| Unit of measure (BT-130) | `BR-CL-23` | UN/ECE Rec 20 (1,756 units) + Rec 21 (406 packages, `X`-prefixed: a box is `XBX`) |
+| Electronic address scheme (BT-34-1 / BT-49-1) | `BR-CL-25` | CEF EAS version 17.0, the 104 active schemes |
+| Seller / buyer VAT id (BT-31 / BT-48) | `BR-CO-09` | must start with the ISO 3166-1 prefix of the issuing country (`XI` included; `EL` is the standard's one named exception) |
 
-Deliberately **not** membership-checked, because we hold no complete copy and
-did not vendor one: unit of measure (`BR-CL-23`, UN/ECE Rec 20 + 21 is thousands
-of codes), payment means (`BR-CL-16`, UNCL4461 — `payment_means.py` holds the
-seven codes we map, not the list), and the EAS scheme id (`BR-CL-25`, a CEF list
-maintained outside the standard). The first two get a *shape* check instead: a
-value that could not be a member of the list under any reading (`"ach"` as a
-payment means, `"not a unit code"` as a unit) is refused; an unrecognised but
-well-formed one passes.
+Units and payment means were a shape check, and the EAS scheme was not checked,
+until the lists could be held whole (decisions §1010). All of these judge only
+what we **send**. A received document with a code off a list is still read,
+except its document type (§ Credit notes and unknown document types). The EAS
+list is wider than the one PEPPOL's own validator carries, so a scheme can pass
+here and still be refused there.
+
+##### Refreshing the published code lists
+
+The European Commission republishes in spring and autumn, in force from 15 May
+and 15 November. A code added there and missing here refuses a conforming send,
+so refresh `official_code_lists.py` at each release:
+
+1. From the [registry page](https://ec.europa.eu/digital-building-blocks/sites/spaces/DIGITAL/pages/467108974/Registry+of+supporting+artefacts+to+implement+EN16931),
+   download the latest "Full listing of the code lists as used in EN16931" and
+   the latest "EAS code list". Do not commit either file.
+2. Replace the codes from the `Unit` (split by its `Source` column), `Payment`,
+   `EAS`, `1001` (split by its "EN16931 interpretation" column), `Currency` and
+   `Country` tabs. For EAS, also keep a scheme the EAS workbook marks active and
+   the full listing omits (`XA` today).
+3. Compare with the lists in the same day's validation release
+   ([eInvoicing-EN16931](https://github.com/ConnectingEurope/eInvoicing-EN16931/releases),
+   rules `BR-CL-01`, `03`, `14`, `16`, `23` and `25`). A difference means a copying error.
+4. Update the versions and dates in the module, and the counts in
+   `tests/test_e_invoice_en16931_rules.py` and the table above.
 
 **3 — calculation rules** (`en16931_rules.calculation_errors`). All `Decimal`,
 both sides quantized to 2dp with `ROUND_HALF_UP` (the repo idiom — see
