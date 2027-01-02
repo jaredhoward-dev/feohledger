@@ -490,6 +490,10 @@ export const messages = {
 	'refusal.statusSyncOff': "La synchronisation de l’état des paiements est désactivée sur ce serveur : les paiements saisis dans le système comptable ne sont donc pas vérifiés d’ici.",
 	'refusal.statusSyncUnsupported': "Le système comptable connecté ne renvoie pas à FeohLedger les paiements de ses factures.",
 	'refusal.statusSyncNeedsReconnect': "Reconnectez le système comptable, puis vérifiez à nouveau ses paiements.",
+	'refusal.erpDataCompanyConnected': "Cette entreprise est connectée. Déconnectez-la avant de supprimer ses données.",
+	'refusal.erpDataNotFound': "Il n’y a plus de données à supprimer pour cette entreprise.",
+	'refusal.erpDataDeletionFailed': "Les données n’ont pas pu être supprimées et rien n’a été modifié. Réessayez.",
+	'refusal.erpDisconnectedDuringSync': "Le système comptable a été déconnecté pendant cette synchronisation : plus rien n’en a été enregistré.",
 	'refusal.invoiceDueBeforeDate': "La date d'échéance est antérieure à la date de facturation. Corrigez l'une des deux.",
 
 	// A refused ERP push, stated with what to do (api/erpRefusals.ts, decisions §284).

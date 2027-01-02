@@ -1,6 +1,7 @@
 import type { Page, Route } from '@playwright/test';
 
 import type { ErpOAuthStatus } from '#lib/types/erpConnection.ts';
+import type { ErpDataDeletion } from '#lib/types/erpDataDeletion.ts';
 
 import { expectNoA11yViolations } from '../a11y/axe-helper';
 import { API_BASE, authedTenantHeaders, expect, test } from '../fixtures/helpers';
@@ -402,6 +403,79 @@ test.describe('/organization ERP connection', () => {
 		} finally {
 			await resetErp(page);
 		}
+	});
+
+	test("a disconnect says first what it deletes, and the company's data can be deleted now", async ({
+		page
+	}) => {
+		const erp = { provider: 'quickbooks_online', external_tenant_id: '9341' };
+		let current = oauthStatus({
+			...erp,
+			connected: true,
+			data_deletion_applies: true,
+			data_deletion_days: 25
+		});
+		await stubStatus(page, () => current);
+		const item: ErpDataDeletion = {
+			id: '7d0f1f0e-6a43-4c2e-9d52-0d5a3c1b2a10',
+			provider: 'quickbooks_online',
+			company_id: '9341',
+			status: 'scheduled',
+			disconnected_at: '2027-01-02T12:00:00+00:00',
+			due_at: '2027-01-27T12:00:00+00:00',
+			last_run_failed: false,
+			held_count: 0,
+			unknown_count: 0,
+			completed_at: null
+		};
+		let items: ErpDataDeletion[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/organization/erp/data-deletions',
+			(route) => route.fulfill({ json: { automatic: true, items } })
+		);
+		let sent: unknown = null;
+		await page.route(
+			(url) => url.pathname === '/api/organization/erp/data-deletions/run',
+			(route) => {
+				sent = route.request().postDataJSON();
+				items = [];
+				return route.fulfill({ json: { ...item, status: 'completed', company_id: null } });
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/organization/erp/oauth/disconnect',
+			(route) => {
+				current = oauthStatus();
+				items = [item];
+				return route.fulfill({
+					json: { disconnected: true, revoked: true, revocation: 'revoked' }
+				});
+			}
+		);
+
+		await page.goto('/organization?section=erp');
+		const card = panel(page);
+		await card.getByTestId('erp-provider-select').selectOption('quickbooks_online');
+		const warning = card.getByTestId('erp-data-deletion-warning');
+		await expect(warning).toContainText('deleted 25 days later');
+		// Where nothing is deleted automatically, no number of days is given.
+		current = { ...current, data_deletion_days: null };
+		await page.reload();
+		await card.getByTestId('erp-provider-select').selectOption('quickbooks_online');
+		await expect(warning).toContainText('stay until an admin deletes them');
+		await expect(warning).not.toContainText('days');
+
+		await card.getByRole('button', { name: 'Disconnect' }).click();
+		await card.getByRole('button', { name: 'Confirm disconnect' }).click();
+		const held = card.getByTestId('erp-data-deletions');
+		await expect(held).toContainText('QuickBooks Online company 9341: disconnected');
+		await expectNoA11yViolations(page);
+
+		await held.getByRole('button', { name: 'Delete now' }).click();
+		expect(sent).toBeNull();
+		await held.getByRole('button', { name: 'Confirm: this cannot be undone' }).click();
+		await expect(held).toHaveCount(0);
+		expect(sent).toEqual({ id: item.id, include_unknown_origin: false });
 	});
 
 	test('connect from a custom domain says where to connect instead, as a named link', async ({

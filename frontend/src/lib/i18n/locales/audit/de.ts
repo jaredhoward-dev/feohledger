@@ -249,6 +249,8 @@ export const messages = {
 	'audit.action.organization.erp_connect_refused': "ERP-Verbindung abgelehnt",
 	'audit.action.organization.erp_connected': "ERP verbunden",
 	'audit.action.organization.erp_disconnected': "ERP getrennt",
+	'audit.action.organization.erp_data_deleted': "Daten des getrennten ERP-Unternehmens gelöscht",
+	'audit.action.organization.erp_data_deletion_requested': "Löschung der Daten eines getrennten ERP-Unternehmens angefordert",
 	'audit.action.organization.erp_realm_changed': "ERP-Unternehmen geändert",
 	'audit.action.organization.erp_reconnect_required': "ERP-Neuverbindung erforderlich",
 	'audit.action.organization.erp_status_sync_requested': "ERP-Statusabgleich angefordert",

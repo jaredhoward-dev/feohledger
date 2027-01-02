@@ -5075,5 +5075,6 @@ export const en = {
 	'supplierChat.error.reopen': "Could not reopen thread",
 	'supplierChat.error.download': "Download failed",
 	'stepUpPrompt.hint.configDiscard': "Discarding a suspended setting needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.erpDataDelete': "Deleting a disconnected company's data needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.userDeleteOverride': "Removing someone past their open records needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
 } satisfies Record<string, string>;

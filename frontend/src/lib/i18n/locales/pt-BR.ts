@@ -4895,5 +4895,6 @@ export const messages = {
 	'supplierChat.error.reopen': "Não foi possível reabrir a conversa",
 	'supplierChat.error.download': "Falha no download",
 	'stepUpPrompt.hint.configDiscard': "Descartar uma configuração suspensa exige um segundo fator. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.erpDataDelete': "Excluir os dados de uma empresa desconectada exige um segundo fator. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.userDeleteOverride': "Remover alguém apesar dos registros em aberto exige um segundo fator. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 } satisfies Messages;

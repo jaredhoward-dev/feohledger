@@ -46,6 +46,7 @@ export type StepUpOperation =
 	| 'account_export'
 	| 'account_erasure'
 	| 'account_email_change'
+	| 'erp_data_delete'
 	| 'workspace_owner_claim'
 	| 'workspace_owner_claim_cancel'
 	| 'workspace_owner_claim_back'

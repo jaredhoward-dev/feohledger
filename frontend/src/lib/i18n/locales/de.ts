@@ -4898,5 +4898,6 @@ export const messages = {
 	'supplierChat.error.reopen': "Thread konnte nicht wieder geöffnet werden",
 	'supplierChat.error.download': "Download fehlgeschlagen",
 	'stepUpPrompt.hint.configDiscard': "Das Verwerfen einer ausgesetzten Einstellung erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.erpDataDelete': "Das Löschen der Daten eines getrennten Unternehmens erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.userDeleteOverride': "Das Entfernen einer Person trotz offener Vorgänge erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 } satisfies Messages;

@@ -53,6 +53,7 @@
 		startErpStatusSync,
 		testErpConnection
 	} from '#lib/api/erpConnection.ts';
+	import ErpDataDeletions from '#lib/components/organization/ErpDataDeletions.svelte';
 	import ErpCompanyPicker from '#lib/components/organization/ErpCompanyPicker.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import PlanUpgradeNotice from '#lib/components/ui/PlanUpgradeNotice.svelte';
@@ -1077,6 +1078,21 @@
 								{m('org.erp.oauth.checkPaymentsHint', { erp: providerLabel(provider) })}
 							</p>
 						{/if}
+						{#if connection !== 'not_connected' && oauthStatus?.data_deletion_applies}
+							<!-- Before the Disconnect button, not after the click. -->
+							<p
+								class="oauth-state"
+								id="{uid}-data-deletion"
+								data-testid="erp-data-deletion-warning"
+							>
+								{oauthStatus.data_deletion_days
+									? m('org.erp.data.warnAuto', {
+											erp: providerLabel(provider),
+											days: oauthStatus.data_deletion_days
+										})
+									: m('org.erp.data.warnManual', { erp: providerLabel(provider) })}
+							</p>
+						{/if}
 						<div class="action-buttons">
 							{#if connection === 'connected'}
 								<button
@@ -1133,6 +1149,9 @@
 										variant="danger"
 										armed={confirmDisconnect}
 										disabled={disconnecting}
+										describedby={oauthStatus?.data_deletion_applies
+											? `${uid}-data-deletion`
+											: undefined}
 										onclick={onDisconnectClick}
 									>
 										{disconnecting
@@ -1183,6 +1202,10 @@
 	>
 		{shownMessage}
 	</p>
+	{#if userLoaded && !readOnly}
+		<!-- Outside the plan gate: a workspace can always delete this data. -->
+		<ErpDataDeletions revision={oauthStatus} />
+	{/if}
 	{#if connectElsewhereUrl && statusMessage}
 		<!-- Outside the live region: the sentence above is what is announced;
 		     the link is a named control, never a URL read out character by

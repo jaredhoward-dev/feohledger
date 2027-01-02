@@ -489,6 +489,10 @@ export const enRefusal = {
 	'refusal.statusSyncOff': "Payment status sync is turned off on this server, so payments made in the accounting system are not checked from here.",
 	'refusal.statusSyncUnsupported': "The connected accounting system does not report its bills' payments back to FeohLedger.",
 	'refusal.statusSyncNeedsReconnect': "Reconnect the accounting system, then check its payments again.",
+	'refusal.erpDataCompanyConnected': "This company is connected. Disconnect it before deleting its data.",
+	'refusal.erpDataNotFound': "There is no data left to delete for this company.",
+	'refusal.erpDataDeletionFailed': "The data could not be deleted, and nothing was changed. Try again.",
+	'refusal.erpDisconnectedDuringSync': "The accounting system was disconnected while this sync was running, so nothing more was saved from it.",
 	'refusal.invoiceDueBeforeDate': "The due date is before the invoice date. Correct one of them.",
 
 	// A refused ERP push, stated with what to do (api/erpRefusals.ts, decisions §284).

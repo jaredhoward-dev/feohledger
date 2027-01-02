@@ -141,6 +141,11 @@ export interface ErpOAuthStatus {
 	/** Permissions the consent was found not to cover, coded (decisions §415):
 	 *  `payments_scope_missing`. Reconnecting grants them; see `oauthScopeGapKeys`. */
 	scope_gaps?: string[];
+	/** Days from a disconnect to the automatic deletion of the company's data
+	 *  (decisions §1040); null where nothing is deleted automatically. */
+	data_deletion_days?: number | null;
+	/** Is the connected ERP one whose data is deleted after a disconnect? */
+	data_deletion_applies?: boolean;
 	/** What a bring-your-own app must register as its redirect URI. */
 	redirect_uri: string;
 	providers: ErpOAuthProviderStatus[];

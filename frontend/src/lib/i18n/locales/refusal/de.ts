@@ -490,6 +490,10 @@ export const messages = {
 	'refusal.statusSyncOff': "Die Synchronisierung des Zahlungsstatus ist auf diesem Server ausgeschaltet, daher werden im Buchhaltungssystem erfasste Zahlungen von hier aus nicht geprüft.",
 	'refusal.statusSyncUnsupported': "Das verbundene Buchhaltungssystem meldet die Zahlungen seiner Rechnungen nicht an FeohLedger zurück.",
 	'refusal.statusSyncNeedsReconnect': "Verbinden Sie das Buchhaltungssystem erneut und prüfen Sie dann seine Zahlungen noch einmal.",
+	'refusal.erpDataCompanyConnected': "Dieses Unternehmen ist verbunden. Trennen Sie es, bevor Sie seine Daten löschen.",
+	'refusal.erpDataNotFound': "Für dieses Unternehmen gibt es keine Daten mehr zu löschen.",
+	'refusal.erpDataDeletionFailed': "Die Daten konnten nicht gelöscht werden, und es wurde nichts geändert. Versuchen Sie es erneut.",
+	'refusal.erpDisconnectedDuringSync': "Das Buchhaltungssystem wurde während dieser Synchronisierung getrennt, daher wurde nichts weiter daraus gespeichert.",
 	'refusal.invoiceDueBeforeDate': "Das Fälligkeitsdatum liegt vor dem Rechnungsdatum. Korrigieren Sie eines der beiden.",
 
 	// A refused ERP push, stated with what to do (api/erpRefusals.ts, decisions §284).

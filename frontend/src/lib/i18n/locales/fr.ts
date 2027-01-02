@@ -4900,5 +4900,6 @@ export const messages = {
 	'supplierChat.error.reopen': "Impossible de rouvrir la conversation",
 	'supplierChat.error.download': "Échec du téléchargement",
 	'stepUpPrompt.hint.configDiscard': "Supprimer un paramètre suspendu demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
+	'stepUpPrompt.hint.erpDataDelete': "Supprimer les données d’une entreprise déconnectée demande un second facteur. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'stepUpPrompt.hint.userDeleteOverride': "Retirer une personne malgré ses dossiers ouverts demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
 } satisfies Messages;

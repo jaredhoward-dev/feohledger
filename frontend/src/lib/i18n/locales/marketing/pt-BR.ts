@@ -154,7 +154,7 @@ export const messages = {
 	'marketing.erpDisconnected.pageTitle': "{erp} desconectado — {product}",
 	'marketing.erpDisconnected.heading': "O {erp} está desconectado do {product}",
 	'marketing.erpDisconnected.what': "Sua empresa no {erp} não está mais conectada ao {product}. O {product} não consegue mais ler contas, fornecedores ou pagamentos dela, nem enviar faturas para ela.",
-	'marketing.erpDisconnected.kept': "Nada foi apagado. As faturas que o {product} já enviou continuam no {erp}, e suas faturas, fornecedores e aprovações continuam no {product}. Não será possível enviar faturas ao {erp} até ele ser conectado de novo.",
+	'marketing.erpDisconnected.kept': "As faturas que o {product} já enviou continuam no {erp}, e suas faturas, pagamentos e aprovações continuam no {product}. Os fornecedores, as contas e os pedidos de compra que o {product} leu do {erp} podem ser excluídos: em {nav}, um administrador do espaço de trabalho vê se isso acontece automaticamente e quando, e pode excluí-los na hora. Conectar a mesma empresa de novo os mantém.",
 	'marketing.erpDisconnected.againHeading': "Você queria desconectar?",
 	'marketing.erpDisconnected.again': "Se não, um administrador do espaço de trabalho pode conectar de novo: entre no seu espaço de trabalho e conecte o {erp} em {nav}.",
 	'marketing.erpDisconnected.reconnect': "Conectar o {erp} de novo",

@@ -249,6 +249,8 @@ export const messages = {
 	'audit.action.organization.erp_connect_refused': "ERP接続を拒否",
 	'audit.action.organization.erp_connected': "ERPを接続",
 	'audit.action.organization.erp_disconnected': "ERPを切断",
+	'audit.action.organization.erp_data_deleted': "接続を解除したERP会社のデータを削除",
+	'audit.action.organization.erp_data_deletion_requested': "接続を解除したERP会社のデータの削除を依頼",
 	'audit.action.organization.erp_realm_changed': "ERPの会社を変更",
 	'audit.action.organization.erp_reconnect_required': "ERPの再接続が必要",
 	'audit.action.organization.erp_status_sync_requested': "ERPステータス同期を要求",

@@ -174,7 +174,7 @@ export const enMarketing = {
 	'marketing.erpDisconnected.pageTitle': "{erp} disconnected — {product}",
 	'marketing.erpDisconnected.heading': "{erp} is disconnected from {product}",
 	'marketing.erpDisconnected.what': "Your {erp} company is no longer connected to {product}. {product} can no longer read accounts, vendors or payments from it, or send bills to it.",
-	'marketing.erpDisconnected.kept': "Nothing was deleted. Bills {product} already sent stay in {erp}, and your invoices, vendors and approvals stay in {product}. Sending an invoice to {erp} will not work until it is connected again.",
+	'marketing.erpDisconnected.kept': "Bills {product} already sent stay in {erp}, and your invoices, payments and approvals stay in {product}. The vendors, accounts and purchase orders {product} read from {erp} can be deleted: under {nav}, a workspace admin sees whether that happens automatically and when, and can delete them right away. Connecting the same company again keeps them.",
 	'marketing.erpDisconnected.againHeading': "Did you mean to disconnect?",
 	'marketing.erpDisconnected.again': "If not, a workspace admin can connect it again: sign in to your workspace and connect {erp} under {nav}.",
 	'marketing.erpDisconnected.reconnect': "Connect {erp} again",

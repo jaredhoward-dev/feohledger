@@ -252,6 +252,8 @@ export const enAudit = {
 	'audit.action.organization.erp_connect_refused': "ERP connection refused",
 	'audit.action.organization.erp_connected': "ERP connected",
 	'audit.action.organization.erp_disconnected': "ERP disconnected",
+	'audit.action.organization.erp_data_deleted': "Disconnected ERP company's data deleted",
+	'audit.action.organization.erp_data_deletion_requested': "Deletion of a disconnected ERP company's data requested",
 	'audit.action.organization.erp_realm_changed': "ERP company changed",
 	'audit.action.organization.erp_reconnect_required': "ERP reconnection required",
 	'audit.action.organization.erp_status_sync_requested': "ERP status sync requested",
