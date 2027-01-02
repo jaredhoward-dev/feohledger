@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, literal_column, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import flag_modified
@@ -51,7 +51,9 @@ from app.models.erp_data_deletion import (
     DELETION_SCHEDULED,
     ErpDataDeletion,
 )
+from app.models.invoice import Invoice
 from app.models.organization import Organization
+from app.models.webhook import DELIVERY_DEAD, DELIVERY_DELIVERED, WebhookDelivery
 from app.services import erp_oauth, provider_credentials
 from app.services.audit_dispatch import dispatch_audit
 from app.services.erp_data_purge import companies_with_data, purge_company
@@ -191,7 +193,9 @@ async def refuse_if_disconnected(
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if connection_realm((current or {}).get("erp")) == realm:
+    # Both: the second is None for a grant the provider says is gone, whose
+    # data may already have been deleted on request.
+    if connection_realm((current or {}).get("erp")) == realm == connected_realm(current):
         return
     await db.rollback()
     raise HTTPException(
@@ -307,6 +311,7 @@ async def _run_locked(
                 },
             )
             await tenant.commit()
+            await _forget_sent_names(ctrl, tenant, org.id)
 
         row.attempts += 1
         row.last_attempt_at = now
@@ -314,7 +319,10 @@ async def _run_locked(
         row.held_count = result.held
         row.unknown_count = result.unknown
         row.counts = {k: (row.counts or {}).get(k, 0) + v for k, v in result.counts.items()}
-        if not result.held:
+        if result.held:
+            # A second pass over the undecided can be held too: retried daily.
+            row.status = DELETION_SCHEDULED
+        else:
             row.status = DELETION_COMPLETED
             row.completed_at = now
             row.realm = None
@@ -323,6 +331,50 @@ async def _run_locked(
         outcome = RunOutcome(row.status, result.held, result.unknown)
         await ctrl.commit()
         return outcome
+
+
+async def _forget_sent_names(db: AsyncSession, tenant: AsyncSession, org_id: uuid.UUID) -> None:
+    """The vendor name kept in the log of webhooks already sent, where the
+    invoice now copies another from its vendor record. Read from what the
+    tenant holds, so a repeat after a crash finds the same. A delivery still
+    to be retried keeps its payload: its bytes are signed as they were emitted.
+    """
+    data = WebhookDelivery.payload["data"]
+    sent = (
+        await db.execute(
+            select(WebhookDelivery.id, data["invoice_id"].astext, data["vendor_name"].astext).where(
+                WebhookDelivery.organization_id == org_id,
+                WebhookDelivery.status.in_((DELIVERY_DELIVERED, DELIVERY_DEAD)),
+                data["invoice_id"].astext.is_not(None),
+                data["vendor_name"].astext.is_not(None),
+            )
+        )
+    ).all()
+    if not sent:
+        return
+    names = {
+        str(invoice_id): name
+        for invoice_id, name in await tenant.execute(
+            select(Invoice.id, Invoice.vendor_name).where(
+                Invoice.id.in_({uuid.UUID(s[1]) for s in sent}),
+                Invoice.vendor_name_origin == "record",
+            )
+        )
+    }
+    stale = [d for d, invoice_id, name in sent if names.get(invoice_id, name) != name]
+    if stale:
+        await db.execute(
+            update(WebhookDelivery)
+            .where(WebhookDelivery.id.in_(stale))
+            .values(
+                payload=func.jsonb_set(
+                    WebhookDelivery.payload,
+                    literal_column("'{data,vendor_name}'"),
+                    literal_column("'null'::jsonb"),
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def _forget_connection(db: AsyncSession, org: Organization, realm: str) -> None:

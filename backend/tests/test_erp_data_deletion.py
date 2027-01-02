@@ -23,6 +23,7 @@ from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.procurement import POLineItem, PurchaseOrder
 from app.models.vendor import Vendor, VendorErpLink
+from app.models.webhook import WebhookDelivery, WebhookSubscription
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance
 from app.services import erp_connection_health as health
 from app.services import erp_data_deletion as deletion
@@ -31,6 +32,7 @@ from app.services.erp import possibly_posted
 from app.services.erp_adapters.base import GLAccountPayload
 from app.services.erp_field_origin import PO_FIELDS, record_created, record_lines
 from app.services.gl_account_sync import sync_chart_from_erp
+from app.services.invoice_warning_catalog import warning
 from app.services.provider_credentials import load_secrets, update_secrets
 from app.services.vendor_sync import sync_vendors_from_erp
 
@@ -202,6 +204,8 @@ async def test_a_vendor_nobody_else_named_gets_a_neutral_label_and_cannot_be_pai
         assert after.name == f"Vendor {str(vendor.id)[:8]}"
         assert after.payments_blocked is True
         assert after.screening_status == "unscreened"
+        actions = await s.scalars(select(AuditLog.action).where(AuditLog.entity_id == vendor.id))
+        assert "vendor.payment_blocked" in set(actions)
         assert (await s.get(Invoice, copied.id)).vendor_name == after.name
 
 
@@ -298,6 +302,178 @@ async def test_rows_from_before_origins_were_recorded_are_reported_then_deleted_
     outcome = await deletion.run_deletion(row_id, include_unknown=True, now=LATER)
     assert outcome.unknown == 0
     assert await _vendor(realdb, "Synced Long Ago") is None
+
+
+@pytest.mark.parametrize("current", [XERO, A])
+async def test_an_undecided_vendor_another_connection_uses_is_never_guessed_at(realdb, current):
+    """Its values may be the other ERP's, or those a reconnected company just
+    synced: it stays, and stays reported."""
+    await _add(
+        realdb,
+        Vendor(
+            name="Kept Name",
+            email="kept@example.com",
+            organization_id=realdb.info("a").org_id,
+            erp_vendor_id="1",
+            erp_link_realm=A,
+            erp_origin={"unknown": True},
+        ),
+    )
+    row_id = await _schedule(realdb)
+    await deletion.run_deletion(row_id, now=LATER)
+    async with realdb.sessionmaker("a")() as s:
+        vendor = await s.scalar(select(Vendor).where(Vendor.name == "Kept Name"))
+        vendor.erp_vendor_id, vendor.erp_link_realm = "9", current
+        await s.commit()
+    outcome = await deletion.run_deletion(row_id, include_unknown=True, now=LATER)
+    assert outcome.unknown == 1
+    kept = await _vendor(realdb, "Kept Name")
+    assert (kept.email, kept.erp_vendor_id) == ("kept@example.com", "9")
+
+
+async def test_a_second_pass_that_is_held_is_scheduled_again(realdb):
+    vendor = Vendor(
+        name="Old Link",
+        organization_id=realdb.info("a").org_id,
+        erp_vendor_id="1",
+        erp_link_realm=A,
+        erp_origin={"unknown": True},
+    )
+    await _add(realdb, vendor)
+    row_id = await _schedule(realdb)
+    await deletion.run_deletion(row_id, now=LATER)
+    pushing = _invoice(realdb, vendor_id=vendor.id, status=InvoiceStatus.sending_to_erp)
+    await _add(realdb, pushing)
+    outcome = await deletion.run_deletion(row_id, include_unknown=True, now=LATER)
+    assert (outcome.status, outcome.held) == ("scheduled", 1)
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(Invoice, pushing.id)).status = InvoiceStatus.failed
+        await s.commit()
+    swept = await deletion.run_data_deletion_once(now=LATER + timedelta(days=1))
+    assert swept.deletions_completed == 1
+    assert await _vendor(realdb, "Old Link") is None
+
+
+async def test_a_failed_pushs_bill_goes_with_the_company_it_was_sent_to(realdb):
+    async def failed(realms: list[str] | None) -> uuid.UUID:
+        invoice_id = await _pushed(realdb, InvoiceStatus.failed)
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(Invoice, invoice_id)).erp_document_id = None
+            instance = await s.scalar(
+                select(WorkflowInstance).where(WorkflowInstance.invoice_id == invoice_id)
+            )
+            instance.state_data = {
+                "erp_orphan_document_id": "88",
+                **({"erp_attempt_realms": realms} if realms else {}),
+            }
+            await s.commit()
+        return invoice_id
+
+    ours, both, before = await failed([A]), await failed([A, B]), await failed(None)
+    outcome = await deletion.run_deletion(await _schedule(realdb), now=LATER)
+    assert outcome.unknown == 2
+    async with realdb.sessionmaker("a")() as s:
+        states = {
+            i.invoice_id: i.state_data
+            for i in await s.scalars(
+                select(WorkflowInstance).where(
+                    WorkflowInstance.invoice_id.in_([ours, both, before])
+                )
+            )
+        }
+    assert states[ours] == {"erp_record_deleted": True}
+    assert states[both]["erp_orphan_document_id"] == "88"
+    assert states[before]["erp_orphan_document_id"] == "88"
+
+
+async def test_a_synced_name_leaves_findings_and_the_log_of_sent_webhooks(realdb):
+    await _sync(realdb, A, {"erp_vendor_id": "1", "name": "Quoted Co"})
+    vendor = await _vendor(realdb, "Quoted Co")
+    quoted = _invoice(
+        realdb, vendor_id=vendor.id, vendor_name="Quoted Co", vendor_name_origin="record"
+    )
+    finding = warning(
+        "duplicate_similar",
+        "warning",
+        similarity="91",
+        crossEntityCount=0,
+        invoiceNumber="1",
+        vendorName="Quoted Co",
+    )
+    flagged = _invoice(realdb, warnings=[finding])
+    await _add(realdb, quoted, flagged)
+    await _add(
+        realdb,
+        InvoiceException(
+            organization_id=realdb.info("a").org_id,
+            invoice_id=flagged.id,
+            exception_type="duplicate",
+            severity="warning",
+            status="open",
+            description=finding["message"],
+            description_code=finding["code"],
+            description_params=finding["params"],
+        ),
+    )
+    org_id = realdb.info("a").org_id
+    async with realdb.control_sessionmaker()() as s:
+        hook = WebhookSubscription(
+            organization_id=org_id,
+            name="Log",
+            target_url="https://example.com/h",
+            signing_secret="x",
+            secret_prefix="x",
+        )
+        s.add(hook)
+        await s.flush()
+        hook_id = hook.id
+        for status in ("delivered", "pending"):
+            s.add(
+                WebhookDelivery(
+                    subscription_id=hook_id,
+                    organization_id=org_id,
+                    event_id=f"evt-{uuid.uuid4().hex}",
+                    event_type="invoice.approved",
+                    status=status,
+                    payload={
+                        "data": {
+                            "invoice_id": str(quoted.id),
+                            "vendor_name": "Quoted Co",
+                            "amount": "1",
+                        }
+                    },
+                )
+            )
+        await s.commit()
+    try:
+        await deletion.run_deletion(await _schedule(realdb), now=LATER)
+        async with realdb.sessionmaker("a")() as s:
+            name = (await s.get(Vendor, vendor.id)).name
+            (w,) = (await s.get(Invoice, flagged.id)).warnings
+            assert w["params"]["vendorName"] == name
+            assert w["message"] == finding["message"].replace("Quoted Co", name)
+            row = await s.scalar(
+                select(InvoiceException).where(InvoiceException.invoice_id == flagged.id)
+            )
+            assert row.description == w["message"]
+            assert row.description_params == w["params"]
+        async with realdb.control_sessionmaker()() as s:
+            sent = {
+                d.status: d.payload["data"]
+                for d in await s.scalars(
+                    select(WebhookDelivery).where(WebhookDelivery.subscription_id == hook_id)
+                )
+            }
+        assert sent["delivered"] == {
+            "invoice_id": str(quoted.id),
+            "vendor_name": None,
+            "amount": "1",
+        }
+        assert sent["pending"]["vendor_name"] == "Quoted Co"
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(WebhookSubscription).where(WebhookSubscription.id == hook_id))
+            await s.commit()
 
 
 async def test_gl_codes_are_renamed_wherever_they_are_written(realdb):

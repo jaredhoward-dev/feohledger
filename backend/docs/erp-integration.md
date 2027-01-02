@@ -5400,6 +5400,10 @@ is untouched.
   Bill ids, links and the ERP's reports go; `erp_record_deleted` in the
   workflow state keeps `possibly_posted` true, so an approval whose bill may
   still be in QuickBooks cannot be recalled or sent again as if it were not.
+  While an ERP with bill sync is connected, paying that invoice is held
+  (`erp_bill_unlinked:record_deleted`) behind a payment-blocking exception
+  until a person has checked the old company's books and clears it. A failed
+  push's bill is matched by `erp_attempt_realms`, the companies it was sent to.
 - **What stays:** amounts, approvals, payments, every foreign key, open holds,
   and the append-only audit trail, which can still name a vendor.
 - **Held:** a record an unfinished push, payment, card or bill void needs, or a
@@ -5409,7 +5413,8 @@ is untouched.
   `purchase_orders`) and `invoices.vendor_name_origin` record which company
   supplied which value from migration 0211 on. Rows from before it cannot be
   attributed: their links go, their values stay and are counted, and an admin
-  may ask for those too. Unknown purchase orders carry no company at all, so
+  may ask for those too, except on a record tied to another company or ERP or
+  linked again since: its values may be theirs. Unknown purchase orders carry no company at all, so
   they are taken only when no other company's data is in the tenant.
 - **A sync that outlives its connection saves nothing more**
   (`refuse_if_disconnected`, 409 `erp_disconnected_during_sync`): the vendor,

@@ -4099,6 +4099,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'FeohLedger cannot check this invoice\'s bill in the accounting system, because it was posted to a different accounting system company than the one now connected, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
 
   @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'FeohLedger cannot check this invoice\'s bill, because the link to it was deleted with a disconnected accounting system company\'s data. Confirm in that company whether the bill was already paid, then resolve this to let FeohLedger pay it.';
+
+  @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
       'FeohLedger was about to pay this invoice, but the accounting system shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
 

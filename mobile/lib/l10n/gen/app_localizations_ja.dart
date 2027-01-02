@@ -3927,6 +3927,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'FeohLedger はこの請求書の会計システム伝票を確認できません。現在接続している会社とは別の会計システム会社に転記されたためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
 
   @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'FeohLedger はこの請求書の会計システム伝票を確認できません。接続を解除した会計システム会社のデータとともにリンクが削除されたためです。その会社で伝票が支払済みか確認してから、これを解決すると FeohLedger が支払えるようになります。';
+
+  @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
       'FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票がすでに支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
 

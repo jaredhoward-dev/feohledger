@@ -252,7 +252,10 @@ also records `state_data.erp_realm`, the connection realm the bill lives in.
   holds that org's checks for a minute without reading). Both are retry-safe
   and open no exception. A push with no document id or company, or a bill in a
   company other than the one connected now → held `erp_bill_unlinked:<why>`
-  with a non-blocking `erp_reconciliation`, since no retry clears it. The NACHA
+  with a non-blocking `erp_reconciliation`, since no retry clears it. A bill
+  whose ids were deleted with a disconnected company's data → held
+  `erp_bill_unlinked:record_deleted` with the blocking
+  `payment_reconciliation` until a person clears it (decisions §1040). The NACHA
   export and `POST /api/cards/generate` do the same read; the export reads its
   bills concurrently (`FEOH_ERP_DISPATCH_CHECK_CONCURRENCY`), and
   `POST /api/payments/runs/{id}/nacha/verify` re-reads them before the file is

@@ -1181,6 +1181,11 @@ _ERP_UNNAMED_ONLY: dict[str, str] = {
         "posted to "
         "a different accounting system company than the one now connected" + _UNLINKED_TAIL
     ),
+    "erp_bill_record_deleted": (
+        "FeohLedger cannot check this invoice's bill, because the link to it was deleted with a "
+        "disconnected accounting system company's data. Confirm in that company whether the bill "
+        "was already paid, then resolve this to let FeohLedger pay it."
+    ),
     "erp_dispatch_stopped_paid": (
         "FeohLedger was about to pay this invoice, but the accounting system shows its bill "
         "already paid." + _DISPATCH_STOPPED_TAIL

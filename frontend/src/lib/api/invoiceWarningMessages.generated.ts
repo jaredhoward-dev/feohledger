@@ -328,6 +328,8 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.erp_bill_unlinked_no_company': 'exceptions.description.erpBillUnlinkedNoCompany',
 	// FeohLedger cannot check this invoice's bill in the accounting system, because it was posted to a different accounting system company than the one now connected, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.
 	'exception.erp_bill_unlinked_other_company': 'exceptions.description.erpBillUnlinkedOtherCompany',
+	// FeohLedger cannot check this invoice's bill, because the link to it was deleted with a disconnected accounting system company's data. Confirm in that company whether the bill was already paid, then resolve this to let FeohLedger pay it.
+	'exception.erp_bill_record_deleted': 'exceptions.description.erpBillRecordDeleted',
 	// FeohLedger was about to pay this invoice, but the accounting system shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
 	'exception.erp_dispatch_stopped_paid': 'exceptions.description.erpDispatchStoppedPaid',
 	// FeohLedger was about to pay this invoice, but the accounting system shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
@@ -568,6 +570,7 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.erp_bill_unlinked_no_document': {},
 	'exception.erp_bill_unlinked_no_company': {},
 	'exception.erp_bill_unlinked_other_company': {},
+	'exception.erp_bill_record_deleted': {},
 	'exception.erp_dispatch_stopped_paid': {},
 	'exception.erp_dispatch_stopped_partially_paid': {},
 	'exception.erp_dispatch_stopped_deleted': {},

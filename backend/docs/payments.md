@@ -1074,7 +1074,8 @@ re-sent.
   pending, or the bill can never be read under the current connection
   (`unlinked`: no document id, no company, or another company — an
   `erp_reconciliation` names the way out: record it as paid outside FeohLedger,
-  or re-post). All refused before any rail call, so all are retry-safe. A NACHA
+  or re-post; `record_deleted`, its ids went with a disconnected company's data,
+  blocks until a person clears the hold, decisions §1040). All refused before any rail call, so all are retry-safe. A NACHA
   export and `POST /api/cards/generate` run the same read.
 - `invoice_locked` is retry-safe and needs no skip rule: it only means another
   request held the invoice row past the bound when dispatch tried (§ Bounded

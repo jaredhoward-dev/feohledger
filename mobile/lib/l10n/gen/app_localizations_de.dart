@@ -4118,6 +4118,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'FeohLedger kann den Beleg dieser Rechnung im Buchhaltungssystem nicht prüfen, weil sie an ein anderes Buchhaltungssystem-Unternehmen gebucht wurde als das jetzt verbundene, daher bezahlt FeohLedger sie nicht. Prüfen Sie im Buchhaltungssystem, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
 
   @override
+  String get exceptionDescriptionErpBillRecordDeleted =>
+      'FeohLedger kann den Beleg dieser Rechnung nicht prüfen, weil die Verknüpfung mit den Daten eines getrennten Buchhaltungssystem-Unternehmens gelöscht wurde. Prüfen Sie in diesem Unternehmen, ob der Beleg bereits bezahlt wurde, und lösen Sie dies dann, damit FeohLedger die Rechnung bezahlen kann.';
+
+  @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
       'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut dem Buchhaltungssystem ist ihr Beleg bereits bezahlt. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
 

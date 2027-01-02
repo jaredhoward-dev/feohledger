@@ -48,7 +48,14 @@ from app.models.vendor_priors import VendorExtractionPrior
 from app.models.vendor_statement_recon import VendorStatementReconciliation
 from app.models.virtual_card import VirtualCard
 from app.models.workflow import WorkflowDefinition, WorkflowInstance
-from app.services.erp import ERP_RECORD_DELETED_KEY, possibly_posted
+from app.services.audit_dispatch import dispatch_audit
+from app.services.erp import (
+    ATTEMPT_REALMS_KEY,
+    ERP_RECORD_DELETED_KEY,
+    ORPHAN_DOCUMENT_ID_KEY,
+    ORPHAN_DOCUMENT_NUMBER_KEY,
+    possibly_posted,
+)
 from app.services.erp_field_origin import (
     DELETION_KEY,
     GL_ACCOUNT_FIELDS,
@@ -297,18 +304,50 @@ class _Purge:
             return {**origin, DELETION_KEY: self.deletion}
         return origin
 
+    def _guessable(self, row: Any, link_id: str | None, link_realm: str | None, kept: set) -> bool:
+        """May a value of unknown origin on this row be taken for the
+        company's? Only when nothing ties the row to another ERP or company,
+        a later connection's included: the value may be theirs."""
+        if not self.include_unknown or row.id in kept:
+            return False
+        if link_id and link_realm != self.realm and not (self._legacy and link_realm is None):
+            return False
+        origin = row.erp_origin or {}
+        others = {*(origin.get("created") or [])}
+        for entry in (origin.get("fields") or {}).values():
+            others.update(entry["realms"])
+        return not others - {self.realm}
+
+    async def _audit_vendor(self, vendor_id: uuid.UUID, action: str, **details: Any) -> None:
+        await dispatch_audit(
+            self.db,
+            correlation_id=uuid.UUID(self.deletion),
+            organization_id=self.org_id,
+            actor_id=None,
+            action=action,
+            entity_type="vendor",
+            entity_id=vendor_id,
+            details=details,
+        )
+
     # -- bills ------------------------------------------------------------
 
     async def bills(self) -> None:
         """The ids and reports of bills in the company: QuickBooks' own
         document id, link and payment records, and what its status reads said."""
+        realm = WorkflowInstance.state_data["erp_realm"].astext
+        attempts = WorkflowInstance.state_data[ATTEMPT_REALMS_KEY]
         rows = (
             await self.db.execute(
                 select(Invoice, WorkflowInstance)
                 .join(WorkflowInstance, WorkflowInstance.invoice_id == Invoice.id)
                 .where(
                     Invoice.organization_id == self.org_id,
-                    WorkflowInstance.state_data["erp_realm"].astext == self.realm,
+                    or_(
+                        realm == self.realm,
+                        # Only failed attempts, all of them to this company.
+                        and_(realm.is_(None), attempts == [self.realm]),
+                    ),
                 )
             )
         ).all()
@@ -350,8 +389,14 @@ class _Purge:
             .outerjoin(WorkflowInstance, WorkflowInstance.invoice_id == Invoice.id)
             .where(
                 Invoice.organization_id == self.org_id,
-                Invoice.erp_document_id.is_not(None),
-                WorkflowInstance.state_data["erp_realm"].astext.is_(None),
+                realm.is_(None),
+                or_(
+                    Invoice.erp_document_id.is_not(None),
+                    WorkflowInstance.state_data[ORPHAN_DOCUMENT_ID_KEY].astext.is_not(None),
+                    WorkflowInstance.state_data[ORPHAN_DOCUMENT_NUMBER_KEY].astext.is_not(None),
+                ),
+                # One still held above is counted there.
+                or_(attempts.is_(None), attempts != [self.realm]),
             )
         )
         self.result.unknown += unattributed or 0
@@ -380,6 +425,13 @@ class _Purge:
                 # Nothing is left to approve; no reviewer is claimed.
                 request.status = "rejected"
                 request.reviewed_at = self.now
+                await self._audit_vendor(
+                    request.vendor_id,
+                    "vendor.email_change_rejected",
+                    request_id=str(request.id),
+                    change_type="email",
+                    reason="erp_data_deleted",
+                )
             self.result.counts["email_requests_deleted"] += 1
 
     # -- purchase orders --------------------------------------------------
@@ -505,7 +557,12 @@ class _Purge:
         )
         for account in accounts:
             plan = plan_removal(
-                account, self.realm, GL_ACCOUNT_FIELDS, assume_synced=self.include_unknown
+                account,
+                self.realm,
+                GL_ACCOUNT_FIELDS,
+                assume_synced=self._guessable(
+                    account, account.erp_account_id, account.erp_link_realm, elsewhere
+                ),
             )
             code = account.code
             renames = "code" in plan.restore
@@ -674,7 +731,12 @@ class _Purge:
                 "name", {}
             ).get("realms", [])
             plan = plan_removal(
-                vendor, self.realm, VENDOR_FIELDS, assume_synced=self.include_unknown
+                vendor,
+                self.realm,
+                VENDOR_FIELDS,
+                assume_synced=self._guessable(
+                    vendor, vendor.erp_vendor_id, vendor.erp_link_realm, elsewhere
+                ),
             )
             await self.db.execute(
                 delete(VendorErpLink).where(
@@ -730,6 +792,8 @@ class _Purge:
                     Invoice.vendor_id == vendor.id,
                     Invoice.vendor_name_origin == "given",
                     Invoice.vendor_name != "",
+                    # A refused bill's word for who this is was refused with it.
+                    Invoice.status != InvoiceStatus.rejected,
                 )
                 .order_by(Invoice.created_at.desc())
                 .limit(1)
@@ -741,8 +805,12 @@ class _Purge:
                     vendor.payments_blocked = True
                     vendor.payments_blocked_reason = NAME_DELETED_REASON
                     vendor.payments_blocked_at = self.now
+                    await self._audit_vendor(
+                        vendor.id, "vendor.payment_blocked", reason=NAME_DELETED_REASON
+                    )
             identity = identity or name != vendor.name
             await self._rename_in_notifications(vendor, name)
+            await self._rename_in_findings(vendor, name)
             await self._rename_merged_copies(vendor)
             vendor.name = name
             await self.db.execute(
@@ -774,6 +842,33 @@ class _Purge:
             )
             .execution_options(synchronize_session=False)
         )
+
+    async def _rename_in_findings(self, vendor: Vendor, name: str) -> None:
+        """Duplicate findings quote the other invoice's vendor name, on any
+        vendor's invoice. Left alone where the same name is also a bill's own
+        or another vendor's: the finding may be quoting that one."""
+        old = vendor.name
+        if name == old:
+            return
+        for query in (
+            select(Vendor.id).where(Vendor.name == old, Vendor.id != vendor.id),
+            select(Invoice.id).where(
+                Invoice.vendor_name == old, Invoice.vendor_name_origin == "given"
+            ),
+        ):
+            if await self.db.scalar(query.limit(1)):
+                return
+        for invoice in await self.db.scalars(
+            select(Invoice).where(_mentions(Invoice.warnings, old))
+        ):
+            invoice.warnings = [_requote(w, old, name) for w in invoice.warnings]
+        for row in await self.db.scalars(
+            select(InvoiceException).where(_mentions(InvoiceException.description_params, old))
+        ):
+            params = _requote({"params": row.description_params}, old, name)["params"]
+            if params != row.description_params:
+                row.description_params = params
+                row.description = (row.description or "").replace(old, name)
 
     async def _rename_merged_copies(self, vendor: Vendor) -> None:
         """A merge moved this vendor's invoices to the vendor it became, with
@@ -846,6 +941,27 @@ class _Purge:
                     **example.corrected_fields,
                     "vendor_name": vendor.name,
                 }
+
+
+def _requote(value: Any, old: str, new: str) -> Any:
+    """A finding (or several under ``params.findings``) naming ``new`` where
+    its ``vendorName`` was ``old``."""
+    if isinstance(value, list):
+        return [_requote(v, old, new) for v in value]
+    if not isinstance(value, dict):
+        return value
+    params = value.get("params")
+    if not isinstance(params, dict):
+        return value
+    value = {**value, "params": {**params}}
+    if "findings" in params:
+        value["params"]["findings"] = _requote(params["findings"], old, new)
+    quoted = params.get("vendorName") == old
+    if quoted:
+        value["params"]["vendorName"] = new
+    if isinstance(value.get("message"), str) and value["params"] != params:
+        value["message"] = value["message"].replace(old, new)
+    return value
 
 
 def _own_report(report: dict) -> dict | None:

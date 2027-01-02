@@ -1645,6 +1645,7 @@ async def _matching_invoice_id(
 ERP_REPORT_BILL_STATE = "bill_state"
 ERP_REPORT_DISPATCH_STOPPED = "dispatch_stopped"
 ERP_REPORT_BILL_UNLINKED = "bill_unlinked"
+ERP_REPORT_BILL_RECORD_DELETED = "bill_record_deleted"
 ERP_REPORT_PAYMENT_VOIDED = "erp_payment_voided"
 
 
@@ -2019,6 +2020,9 @@ async def erp_bill_dispatch_refusal(
       the one connected now → ``erp_bill_unlinked:<why>``: held, with a
       non-blocking ``erp_reconciliation`` so the way out (record it as paid
       outside, or re-post) has an owner.
+    * **its ids deleted** with a disconnected company's data (§1040) →
+      ``erp_bill_unlinked:record_deleted``: held with the BLOCKING exception
+      until a person clears it (:func:`_deleted_bill_refusal`).
 
     Idempotent: a read, plus a de-duplicated exception. Never commits.
     :func:`erp_bill_dispatch_refusals` is the same check over many invoices
@@ -2122,6 +2126,7 @@ async def _bill_to_read(
     stored only there (``consumer_secret``, ``token_secret``, ``private_key``),
     so an adapter built from ``settings.erp`` alone could never sign a read and
     held every payment ``erp_bill_unverified``."""
+    from app.services.erp import ERP_RECORD_DELETED_KEY
     from app.services.erp_link_realm import connection_realm
 
     erp_config = (org.settings or {}).get("erp")
@@ -2133,6 +2138,8 @@ async def _bill_to_read(
         )
     ).scalar_one_or_none() or {}
     bill_id = str(state.get("erp_reference") or "")
+    if not bill_id and state.get(ERP_RECORD_DELETED_KEY):
+        return await _deleted_bill_refusal(db, invoice, org.id)
     if not bill_id:
         return None  # never posted to the ERP: no bill there to pay twice
     recorded_realm = state.get("erp_realm")
@@ -2170,6 +2177,34 @@ async def _bill_to_read(
         bill_id=bill_id,
         state=state,
     )
+
+
+async def _deleted_bill_refusal(
+    db: AsyncSession, invoice: Invoice, org_id: uuid.UUID
+) -> str | None:
+    """The bill's ids went with a disconnected company's data (decisions
+    §1040), so no connection can ever say whether it was paid there. Held with
+    the payment-BLOCKING exception until a person has checked; their clearing
+    of it is the answer, and the only one left."""
+    answered = await db.scalar(
+        select(func.count()).where(
+            APException.invoice_id == invoice.id,
+            APException.exception_type == PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+            APException.status.in_(("resolved", "dismissed")),
+            APException.erp_report["kind"].astext == ERP_REPORT_BILL_RECORD_DELETED,
+        )
+    )
+    if answered:
+        return None
+    await open_erp_reconciliation_exception(
+        db,
+        invoice,
+        org_id=org_id,
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        finding=exception_finding("erp_bill_record_deleted"),
+        erp_report={"kind": ERP_REPORT_BILL_RECORD_DELETED},
+    )
+    return f"{ERP_BILL_UNLINKED}:record_deleted"
 
 
 async def _read_bill(item: _BillRead, org_id: uuid.UUID) -> ErpBillReport | None:

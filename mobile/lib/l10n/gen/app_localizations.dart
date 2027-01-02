@@ -5972,6 +5972,12 @@ abstract class AppLocalizations {
   /// **'FeohLedger cannot check this invoice\'s bill in the accounting system, because it was posted to a different accounting system company than the one now connected, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
   String get exceptionDescriptionErpBillUnlinkedOtherCompany;
 
+  /// No description provided for @exceptionDescriptionErpBillRecordDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'FeohLedger cannot check this invoice\'s bill, because the link to it was deleted with a disconnected accounting system company\'s data. Confirm in that company whether the bill was already paid, then resolve this to let FeohLedger pay it.'**
+  String get exceptionDescriptionErpBillRecordDeleted;
+
   /// No description provided for @exceptionDescriptionErpDispatchStoppedPaid.
   ///
   /// In en, this message translates to:
