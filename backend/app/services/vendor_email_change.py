@@ -65,6 +65,7 @@ async def stage_erp_email_change(
     org_name: str | None,
     org_settings: dict | None,
     erp_vendor_id: str,
+    realm: str | None = None,
 ) -> str | None:
     """Stage the email an ERP record carries for a vendor that existed before
     this sync, instead of writing it (decisions §643).
@@ -120,7 +121,14 @@ async def stage_erp_email_change(
         change_type="email",
         status="pending",
         # `from_email` pins the address this request replaces (§639).
-        proposed_value={"email": proposed, "from_email": current, "source": "erp_sync"},
+        # `realm`: whose address it is, for a deletion of that company's data
+        # (decisions §1040).
+        proposed_value={
+            "email": proposed,
+            "from_email": current,
+            "source": "erp_sync",
+            **({"realm": realm} if realm else {}),
+        },
     )
     db.add(req)
     await db.flush()

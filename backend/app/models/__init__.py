@@ -19,6 +19,7 @@ from app.models.data_subject_request import DataSubjectRequest
 from app.models.discount import DiscountOffer
 from app.models.email_change import EmailChangeRequest
 from app.models.entity import Entity
+from app.models.erp_data_deletion import ErpDataDeletion
 from app.models.exception import Exception as APException
 from app.models.expense import (
     CorporateCardTransaction,
@@ -175,6 +176,7 @@ __all__ = [
     "ExpenseReport",
     "ExpenseReportStatus",
     "ExpenseStatus",
+    "ErpDataDeletion",
     "ExtractionJob",
     "GLAccount",
     "GLAccountErpLink",

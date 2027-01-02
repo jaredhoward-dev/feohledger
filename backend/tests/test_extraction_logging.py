@@ -68,6 +68,7 @@ def _make_invoice(*, status_value="pending"):
         amount=None,
         currency=None,
         vendor_name="Acme Corp",
+        vendor_name_origin="given",
         # `Invoice.vendor_id` is a real column on the ORM row this namespace
         # stands in for, and `run_extraction` caches it before its `try` (the
         # re-extraction `skip_vendor_match` guard restores it). A stand-in

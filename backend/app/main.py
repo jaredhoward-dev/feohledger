@@ -38,6 +38,7 @@ from app.api import (
     email_intake,
     enrichment,
     entities,
+    erp_data_deletion,
     erp_oauth,
     erp_webhook,
     exception_agents,
@@ -253,6 +254,7 @@ async def lifespan(app: FastAPI):
     from app.services.erp_auto_send_sweep import run_auto_send_sweep_loop
     from app.services.erp_budget_retry_sweep import run_budget_retry_sweep_loop
     from app.services.erp_connection_health import run_connection_health_loop
+    from app.services.erp_data_deletion import run_data_deletion_loop
     from app.services.erp_status_poll_sweep import run_status_poll_sweep_loop
     from app.services.erp_status_sync import run_status_sync_loop
     from app.services.extraction_dispatch import resume_local_jobs
@@ -410,6 +412,13 @@ async def lifespan(app: FastAPI):
             run_connection_health_loop(), name="erp-connection-health"
         )
 
+    # Deletes a disconnected QuickBooks company's data once its clock runs out
+    # (decisions §1040). Disabled by default; MUST be on where QuickBooks is
+    # offered, since Intuit's terms give 30 days.
+    data_deletion_task: asyncio.Task | None = None
+    if settings.erp_data_deletion_enabled:
+        data_deletion_task = start_sweep(run_data_deletion_loop(), name="erp-data-deletion")
+
     # Sub-processor change notices (issue #427, decisions §321). Disabled by
     # default; MUST be on in a deployment with customers — the published DPA
     # says each notice is emailed. Sends email only, never moves money.
@@ -506,6 +515,7 @@ async def lifespan(app: FastAPI):
             commerce_task,
             status_sync_task,
             connection_health_task,
+            data_deletion_task,
             subprocessor_notices_task,
             auto_send_task,
             budget_retry_task,
@@ -862,6 +872,7 @@ app.include_router(enrichment.router, prefix="/api")
 app.include_router(entities.router, prefix="/api")
 app.include_router(erp_webhook.router, prefix="/api")
 app.include_router(erp_oauth.router, prefix="/api")
+app.include_router(erp_data_deletion.router, prefix="/api")
 app.include_router(erp_oauth.public_router, prefix="/api")
 # Registered BEFORE exceptions.router so the literal /exceptions/agent-* collection
 # routes win over exceptions.py's parameterised /{exception_id}/... matcher.

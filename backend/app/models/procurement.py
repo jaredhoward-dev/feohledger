@@ -135,6 +135,10 @@ class PurchaseOrder(Base, EntityMixin, TimestampMixin):
     # next sync that prices the PO. NULL = no such finding. Migration 0123;
     # decisions §323.
     total_unverifiable_reason: Mapped[str | None] = mapped_column(String(40))
+    # Which companies' syncs made this row and supplied its values, and what a
+    # person had there before (services/erp_field_origin, decisions §1040).
+    # Never returned by the API. Migration 0211.
+    erp_origin: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True

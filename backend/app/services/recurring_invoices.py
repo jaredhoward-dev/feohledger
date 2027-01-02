@@ -924,6 +924,8 @@ async def generate_one(
         # `refresh_warnings` refuses as outdated.
         invoice_number=figures.invoice_number,
         vendor_name=figures.vendor_name,
+        # A template's name is copied from its vendor (`api/recurring`).
+        vendor_name_origin="record",
         vendor_id=figures.vendor_id,
         description=figures.description,
         amount=figures.amount,

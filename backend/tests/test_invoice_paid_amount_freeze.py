@@ -462,6 +462,10 @@ _LINKERS = {"match_and_link_vendor"}
 _STATEMENTS = {"update", "delete", "sa_update", "sa_delete"}
 _TABLES = {"Invoice", "InvoiceLineItem"}
 
+_NAME_TEXT_ONLY = (
+    "replaces the copied text of the vendor's name when its source is deleted "
+    "(decisions §1040): never the vendor link, and no figure"
+)
 _NOT_AN_INVOICE = "writes a figure of another model, never an invoice's or its lines'"
 #: (file, function) → why it may write one of those names without the helper.
 #: A function that calls ``refuse_money_edit_with_payments`` needs no entry.
@@ -499,6 +503,8 @@ _EXEMPT = {
     ("app/services/erp_adapters/netsuite.py", "_credit_sign_flipped"): _NOT_AN_INVOICE,
     ("app/services/extraction_adapters/aws_textract.py", "extract"): _NOT_AN_INVOICE,
     ("app/services/requisition_service.py", "recompute_total"): _NOT_AN_INVOICE,
+    ("app/services/erp_data_purge.py", "_rename_copies"): _NAME_TEXT_ONLY,
+    ("app/services/erp_data_purge.py", "_rename_merged_copies"): _NAME_TEXT_ONLY,
 }
 
 
@@ -510,6 +516,8 @@ _EVER_APPROVED = (
 #: (file, function) → why it may write the payee without
 #: ``refuse_payee_change_with_payments``.
 _PAYEE_EXEMPT = {
+    ("app/services/erp_data_purge.py", "_rename_copies"): _NAME_TEXT_ONLY,
+    ("app/services/erp_data_purge.py", "_rename_merged_copies"): _NAME_TEXT_ONLY,
     ("app/api/invoices.py", "create_invoice"): "links the vendor of a new invoice",
     ("app/api/invoices.py", "_delete_invoice_cascade"): _EXEMPT[
         ("app/api/invoices.py", "_delete_invoice_cascade")

@@ -644,6 +644,7 @@ async def submit_invoice(
     invoice = Invoice(
         invoice_number="",
         vendor_name=vendor.name,
+        vendor_name_origin="record",
         vendor_id=vendor.id,
         description="",
         amount=Decimal("0"),
@@ -1359,6 +1360,7 @@ async def flip_purchase_order(
     invoice = Invoice(
         invoice_number="",
         vendor_name=vendor.name,
+        vendor_name_origin="record",
         vendor_id=vendor.id,
         description=f"Created from {po.po_number}",
         amount=po.total,

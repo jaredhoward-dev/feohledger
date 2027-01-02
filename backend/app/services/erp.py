@@ -79,6 +79,10 @@ ATTEMPT_INVOICE_DATES_KEY = "erp_attempt_invoice_dates"
 #: no document leaves them, since the earlier bill is still there.
 #: The bill of record a confirmed push left (`state_data`): the ERP holds it.
 ERP_REFERENCE_KEY = "erp_reference"
+#: A deletion of the disconnected ERP company's data removed this invoice's
+#: bill ids (``services/erp_data_purge``, decisions §1040). The bill may still
+#: be in that company's books, so this alone keeps :func:`possibly_posted` true.
+ERP_RECORD_DELETED_KEY = "erp_record_deleted"
 ORPHAN_DOCUMENT_ID_KEY = "erp_orphan_document_id"
 ORPHAN_DOCUMENT_NUMBER_KEY = "erp_orphan_document_number"
 _ORPHAN_KEYS = (ORPHAN_DOCUMENT_ID_KEY, ORPHAN_DOCUMENT_NUMBER_KEY)
@@ -244,6 +248,7 @@ def possibly_posted(state_data: dict | None) -> bool:
         or state.get(PENDING_JOB_KEY)
         or any(state.get(key) for key in _ORPHAN_KEYS)
         or state.get(ERP_REFERENCE_KEY)
+        or state.get(ERP_RECORD_DELETED_KEY)
     )
 
 

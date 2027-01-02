@@ -141,6 +141,10 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # An account's waiting change of address (see app/models/
         # email_change.py, decisions §952). Control-plane only.
         "email_change_requests",
+        # The deletion owed after an ERP company is disconnected (see
+        # app/models/erp_data_deletion.py, decisions §1040). Keyed by org id.
+        # Control-plane only.
+        "erp_data_deletions",
         # Co-signatures on those claims, and ownership disputes put to
         # platform support with their documents (decisions §709). Keyed by
         # org id. Control-plane only.

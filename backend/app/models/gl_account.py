@@ -102,6 +102,11 @@ class GLAccount(Base, EntityMixin, TimestampMixin):
     #: ``gl_account_erp_links`` (:class:`GLAccountErpLink`, migration 0127).
     erp_link_candidates: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
+    # Which companies' syncs made this row and supplied its values, and what a
+    # person had there before (services/erp_field_origin, decisions §1040).
+    # Never returned by the API. Migration 0211.
+    erp_origin: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True
     )

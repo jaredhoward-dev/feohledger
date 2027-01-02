@@ -59,6 +59,7 @@ from app.database import control_session_factory, get_tenant_engine
 from app.models.notification import EVENT_ERP_CONNECTION_EXPIRING
 from app.models.organization import Organization
 from app.services import erp_oauth
+from app.services.erp_data_deletion import DELETION_PROVIDERS, start_clock_for_lost_grant
 from app.services.notification_dispatch import notify_event, resolve_role_user_ids
 from app.services.notification_templates import (
     ERP_NOTICE_EXPIRING,
@@ -221,6 +222,10 @@ async def _reload_oauth(org_id: uuid.UUID) -> dict:
     return dict(oauth) if isinstance(oauth, dict) else {}
 
 
+def _days_until(expires: datetime | None, now: datetime) -> float | None:
+    return None if expires is None else (expires - now).total_seconds() / 86400
+
+
 async def check_connection(
     org: Organization, *, now: datetime, result: ConnectionHealthResult
 ) -> None:
@@ -236,6 +241,10 @@ async def check_connection(
     result.connections_scanned += 1
 
     if oauth.get("needs_reconnect"):
+        # A disconnect made on the provider's side owes the same deletion as
+        # one made here (decisions §1040). Before the notice's early return:
+        # a grant lost before the clock existed starts one now.
+        await start_clock_for_lost_grant(org.id, now=now)
         if oauth.get(RECONNECT_NOTICE_KEY) == connection_id:
             return
         reason = str(oauth.get("reconnect_reason") or erp_oauth.reconnect_reason(oauth, now=now))
@@ -262,24 +271,34 @@ async def check_connection(
         return
 
     expires = erp_oauth.parse_timestamp(oauth.get("refresh_token_expires_at"))
-    if expires is None:
+    # A provider whose data must go within 30 days of a disconnect is asked on
+    # every pass whether the grant still stands: a quiet connection would
+    # otherwise hide a disconnect made there until its keep-alive, weeks past
+    # the deadline. Its access token lasts an hour, so this is a real refresh.
+    probe = spec.key in DELETION_PROVIDERS
+    if expires is None and not probe:
         return  # the provider reports no expiry: nothing to keep alive or warn about
-    days_left = (expires - now).total_seconds() / 86400
-    if days_left <= settings.erp_connection_keepalive_days:
+    days_left = _days_until(expires, now)
+    keepalive = days_left is not None and days_left <= settings.erp_connection_keepalive_days
+    if keepalive or probe:
         try:
-            await erp_oauth.get_access_token(spec, await _resolved_erp(org), force_refresh=True)
-            result.refreshed += 1
+            await erp_oauth.get_access_token(
+                spec, await _resolved_erp(org), force_refresh=keepalive
+            )
+            result.refreshed += keepalive
         except erp_oauth.ErpNotConnectedError:
             # Refused: the refresher marked it `needs_reconnect` (or the app is
             # gone). The next tick sends the reconnect notice.
             pass
         oauth = await _reload_oauth(org.id)
+        if oauth.get("needs_reconnect"):
+            await start_clock_for_lost_grant(org.id, now=now)
         if oauth.get("needs_reconnect") or str(oauth.get("connection_id") or "") != connection_id:
             return
         expires = erp_oauth.parse_timestamp(oauth.get("refresh_token_expires_at"))
         if expires is None:
             return
-        days_left = (expires - now).total_seconds() / 86400
+        days_left = _days_until(expires, now)
 
     expires_at = expires.isoformat()
     lead = due_lead(days_left, oauth.get(EXPIRY_NOTICE_KEY), expires_at)

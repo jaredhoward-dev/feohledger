@@ -217,6 +217,7 @@ def _invoice(*, vendor_id, vendor_name):
         status=InvoiceStatus("pending"),
         amount=None,
         vendor_name=vendor_name,
+        vendor_name_origin="given",
         invoice_number="INV-OLD",
         invoice_date=None,
         due_date=None,

@@ -45,6 +45,7 @@ def _make_invoice():
         status=InvoiceStatus("pending"),
         amount=None,
         vendor_name=None,
+        vendor_name_origin="given",
         invoice_number=None,
         invoice_date=None,
         due_date=None,

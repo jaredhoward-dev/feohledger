@@ -26,6 +26,7 @@ from app.models.user import User
 from app.schemas.gl_account import GLAccountCreate, GLAccountErpLinkConfirm, GLAccountUpdate
 from app.services.audit_dispatch import dispatch_audit
 from app.services.credential_crypto import CredentialCryptoError
+from app.services.erp_data_deletion import refuse_if_disconnected
 from app.services.erp_link_realm import connection_realm, link_stamp
 from app.services.gl_account_sync import apply_chart_page, sync_chart_from_erp
 from app.services.provider_credentials import (
@@ -545,6 +546,7 @@ async def sync_gl_accounts_from_erp(
                     "partial_page": True,
                 },
             )
+        await refuse_if_disconnected(db, control_db, org_id, realm)
 
     erp_accounts = await read_listing_committing_pages(
         db,
@@ -580,6 +582,7 @@ async def sync_gl_accounts_from_erp(
             "entity_id": str(entity_id) if entity_id else None,
         },
     )
+    await refuse_if_disconnected(db, control_db, org_id, realm)
     await db.commit()
     message = f"Synced {result.created} new, {result.updated} updated GL accounts"
     if result.conflicts or result.unlinked:

@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vendor import Vendor, VendorErpLink
 from app.services.audit_dispatch import dispatch_audit
+from app.services.erp_field_origin import VENDOR_FIELDS, record_created, record_write
 from app.services.erp_link_realm import link_stamp
 from app.services.erp_record_names import fit_name
 from app.services.vendor_email_change import (
@@ -78,6 +79,10 @@ from app.services.vendor_tax_id import rekey_tax_id
 #: written, and none of these is how the vendor is linked), the field keeps
 #: whatever value it had, and the run reports it (``values_too_long``).
 _BOUNDED_FIELDS = ("code", "email", "phone", "address", "tax_id", "payment_terms")
+
+#: The fields a pull writes onto an existing vendor (``tax_id`` goes through
+#: ``rekey_tax_id``, and an email is staged, §643).
+_WRITTEN_FIELDS = ("name", "code", "phone", "address", "payment_terms")
 
 #: ``vendors.name``'s length. A longer ERP name is stored shortened and marked
 #: (``services/erp_record_names``), never refused and never written unchecked.
@@ -229,6 +234,7 @@ async def sync_vendors_from_erp(
         actor_id=actor_id,
         org_name=org_name,
         org_settings=org_settings,
+        realm=realm,
     )
 
     # -- links made under another connection --------------------------------
@@ -432,7 +438,7 @@ async def sync_vendors_from_erp(
         existing = holders[0] if holders else None
 
         if existing:
-            changed, extra, identity_changed = _update_linked(existing, erp_v, dropped, now)
+            changed, extra, identity_changed = _update_linked(existing, erp_v, dropped, now, realm)
             await email_changes.stage(existing, erp_v, erp_id)
             if identity_changed:
                 rescreen.append(existing)
@@ -462,7 +468,9 @@ async def sync_vendors_from_erp(
                     name_match.erp_vendor_id = erp_id
                     name_match.erp_link_realm = stamp
                     name_match.erp_synced_at = now
-                    for field in ("code", "phone", "address", "payment_terms"):
+                    filled = [f for f in _WRITTEN_FIELDS if f != "name"]
+                    record_write(name_match, realm, {f: erp_v.get(f) for f in (*filled, "tax_id")})
+                    for field in filled:
                         new_val = erp_v.get(field)
                         if new_val is not None:
                             setattr(name_match, field, new_val)
@@ -496,6 +504,7 @@ async def sync_vendors_from_erp(
                 organization_id=organization_id,
                 entity_id=entity_id,
             )
+            record_created(vendor, realm, VENDOR_FIELDS)
             db.add(vendor)
             created += 1
             audited.append((vendor, "created", erp_id, dropped))
@@ -570,8 +579,10 @@ class _EmailChanges:
         actor_id: uuid.UUID | None,
         org_name: str | None,
         org_settings: dict | None,
+        realm: str | None,
     ) -> None:
         self._db = db
+        self._realm = realm
         self._organization_id = organization_id
         self._actor_id = actor_id
         self._org_name = org_name
@@ -594,6 +605,7 @@ class _EmailChanges:
             org_name=self._org_name,
             org_settings=self._org_settings,
             erp_vendor_id=str(erp_id),
+            realm=self._realm,
         )
         if outcome == ERP_EMAIL_STAGED:
             self.staged += 1
@@ -603,7 +615,7 @@ class _EmailChanges:
 
 
 def _update_linked(
-    existing: Vendor, erp_v: dict, dropped: dict, now: datetime
+    existing: Vendor, erp_v: dict, dropped: dict, now: datetime, realm: str | None
 ) -> tuple[bool, dict, bool]:
     """Apply a pulled record to the vendor that holds its id in this company.
 
@@ -616,7 +628,8 @@ def _update_linked(
     changed = False
     identity_changed = False
     # `email` is not here: the caller stages it (`_EmailChanges`, decisions §643).
-    for field in ("name", "code", "phone", "address", "payment_terms"):
+    record_write(existing, realm, {f: erp_v.get(f) for f in (*_WRITTEN_FIELDS, "tax_id")})
+    for field in _WRITTEN_FIELDS:
         new_val = erp_v.get(field)
         if new_val is not None and getattr(existing, field) != new_val:
             setattr(existing, field, new_val)
@@ -694,7 +707,7 @@ async def _apply_linked_page(
             too_long.append(
                 {"name": erp_v.get("name"), "erp_vendor_id": str(erp_id), "fields": overlong}
             )
-        changed, extra, identity_changed = _update_linked(holders[0], erp_v, dropped, now)
+        changed, extra, identity_changed = _update_linked(holders[0], erp_v, dropped, now, realm)
         await email_changes.stage(holders[0], erp_v, erp_id)
         if identity_changed:
             rescreen.append(holders[0])
