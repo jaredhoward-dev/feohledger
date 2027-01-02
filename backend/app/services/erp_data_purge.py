@@ -49,7 +49,7 @@ from app.models.vendor_priors import VendorExtractionPrior
 from app.models.vendor_statement_recon import VendorStatementReconciliation
 from app.models.virtual_card import VirtualCard
 from app.models.workflow import WorkflowDefinition, WorkflowInstance
-from app.services.audit_dispatch import dispatch_audit
+from app.services.audit_dispatch import AuditEvent, dispatch_audit_batch
 from app.services.erp import (
     ATTEMPT_REALMS_KEY,
     ERP_RECORD_DELETED_KEY,
@@ -271,6 +271,7 @@ async def purge_company(
     await run.gl_accounts()
     await run.vendors()
     await db.flush()
+    await dispatch_audit_batch(db, organization_id=organization_id, events=run.events)
     return run.result
 
 
@@ -285,6 +286,7 @@ class _Purge:
     now: datetime
     held: _Held = None  # type: ignore[assignment]
     result: PurgeResult = field(default_factory=PurgeResult)
+    events: list[AuditEvent] = field(default_factory=list)
 
     @property
     def _legacy(self) -> bool:
@@ -321,16 +323,17 @@ class _Purge:
             others.update(entry["realms"])
         return not others - {self.realm}
 
-    async def _audit_vendor(self, vendor_id: uuid.UUID, action: str, **details: Any) -> None:
-        await dispatch_audit(
-            self.db,
-            correlation_id=uuid.UUID(self.deletion),
-            organization_id=self.org_id,
-            actor_id=None,
-            action=action,
-            entity_type="vendor",
-            entity_id=vendor_id,
-            details=details,
+    def _audit_vendor(self, vendor_id: uuid.UUID, action: str, **details: Any) -> None:
+        """A change of a vendor's own state, sent with the run's others."""
+        self.events.append(
+            AuditEvent(
+                correlation_id=uuid.UUID(self.deletion),
+                actor_id=None,
+                action=action,
+                entity_type="vendor",
+                entity_id=vendor_id,
+                details=details,
+            )
         )
 
     # -- bills ------------------------------------------------------------
@@ -428,7 +431,7 @@ class _Purge:
                 # Nothing is left to approve; no reviewer is claimed.
                 request.status = "rejected"
                 request.reviewed_at = self.now
-                await self._audit_vendor(
+                self._audit_vendor(
                     request.vendor_id,
                     "vendor.email_change_rejected",
                     request_id=str(request.id),
@@ -810,7 +813,7 @@ class _Purge:
                     vendor.payments_blocked = True
                     vendor.payments_blocked_reason = NAME_DELETED_REASON
                     vendor.payments_blocked_at = self.now
-                    await self._audit_vendor(
+                    self._audit_vendor(
                         vendor.id, "vendor.payment_blocked", reason=NAME_DELETED_REASON
                     )
             identity = identity or name != vendor.name
