@@ -51270,3 +51270,33 @@ Docs: `backend/docs/api-surface.md`.
 **Where it is pinned.** `backend/tests/test_session_management.py`: the predicate per method, and the revocation against a Redis stand-in (ends a bare password, an unrecorded method and a password device session in this workspace; spares the caller's, a `password+mfa`, an OIDC and a SAML session, and the same person's session in another workspace). `backend/tests/test_organization_mfa_enforcement.py`: the off → on save asks every member of this workspace and no other, spares only the caller's own session, writes one audit row with the count; a re-save and a save with the platform switch off end nothing; a revocation failure leaves the requirement stored and marks the row incomplete.
 
 Docs: `docs/authentication.md` § Org enforcement and the audit table.
+
+## 1040. A disconnected QuickBooks company's data is deleted at day 25, or when an admin asks, and a value goes back to what a person or the bill said (follows §284, §295, §306, §643, §692)
+
+**Problem.** Intuit's developer terms, section 8.2(f), require an app to delete everything it read from a QuickBooks company, derived data included, on request or within 30 days of a disconnect, except what the law requires to be kept. Disconnect cleared the tokens and kept every synced vendor, account, purchase order and bill id, and the public page said "Nothing was deleted". Nothing recorded which values had come from QuickBooks, so nothing could have been deleted safely.
+
+**Decision.**
+
+1. **Provenance per value, from now on.** `erp_origin` on vendors, GL accounts and purchase orders records which company created the row and supplied each value, with the value a person had there before. A digest tells a value still as synced from one a person changed since. `invoices.vendor_name_origin` says whether an invoice's vendor name is the bill's (`given`) or a copy of the vendor record (`record`).
+2. **Existing rows are reported, never guessed.** Migration 0211 marks every row an ERP may have written as unknown. A deletion clears their links, which are not in doubt, leaves their values and counts them; an admin may ask for those as well. An unknown purchase order names no company, so it is taken only when no other company's data is in the tenant.
+3. **The clock is a control-plane row per company**, started and cancelled in the transaction that writes `settings.erp`. Connecting the same company again cancels it; another company does not. A later disconnect never moves an earlier running date.
+4. **A grant the provider says is gone starts the same clock.** Only `needs_reconnect` counts, which only `invalid_grant` sets. The health sweep now asks QuickBooks on every pass: inside its 45-day keep-alive window alone, a disconnect made in QuickBooks could stay unseen past the deadline.
+5. **Day 25, off by default.** Five daily retries remain before day 30. The app and the disconnect page state no date while the sweep is off, because nothing would keep it.
+6. **A referenced record stays and loses its synced values.** Foreign keys, amounts, approvals and payments never move. A vendor's name falls back to what a person typed, then to the name on one of its bills, then to a neutral label; with a neutral label it is blocked from payment until a person names it. A changed identity loses a `clear` screening result and keeps a match or a review. A GL code is renamed wherever it is written, so the coding still agrees with the chart.
+7. **Unfinished work holds its records.** An invoice being sent, a live payment or card, or an unfinished bill void keeps its vendor, accounts and order as they are. So does a GL code named in a rule a person wrote: renaming it would switch off a rule that may hold money back. Held records are counted and retried; the row stays scheduled and turns overdue at day 30, where an operator sees it. Breaking a payment to meet a date was the worse failure.
+8. **Deleting the bill id does not make the bill deletable.** `erp_record_deleted` stays in the workflow state and `possibly_posted` honours it: the bill may still be in QuickBooks, so a recall or a second send is refused as before.
+9. **An admin may delete at once**, with the second factor the other irreversible deletions take, and is refused while the company is connected.
+10. **Only QuickBooks.** No other ERP's terms ask for this, and deleting a customer's data without being asked is its own harm.
+
+**What is kept, and why.** The audit trail is append-only and can name a vendor or state an old value. Sanctions checks are the evidence a payee was screened. Both are treated as record-keeping; whether the law requires each is a question for counsel, and nothing here depends on the answer. Backups expire on their own schedule.
+
+**Limits.** A notification about a vendor's invoices is rewritten only where it holds the name the vendor has on the day; an earlier synced name is not kept anywhere to search for. Email already sent is out of reach.
+
+**Rejected.**
+- *Removing only the QuickBooks ids.* A synced name is user data too.
+- *Deleting every linked vendor.* It would break invoices and payments, and delete vendors a person typed that the sync later matched.
+- *Comparing with the audit trail to attribute old rows.* It records counts for a sync, not values.
+- *Running at day 30.* One failure would miss the deadline.
+- *A date on the public disconnect page.* It knows neither the workspace nor whether the sweep is on.
+
+**Where it is pinned.** `backend/tests/test_erp_data_deletion.py` (the clock, two companies, a shared vendor, referenced rows, held work, a failed run and its retry, tenant isolation, a transient health failure, the routes), `test_erp_field_origin.py`, `test_invoice_vendor_name_origin.py`, `test_migration_0211_erp_field_origins.py`, `frontend/tests-e2e/organization/erp-connection.spec.ts`. Docs: `backend/docs/erp-integration.md` § Deleting a disconnected company's data.

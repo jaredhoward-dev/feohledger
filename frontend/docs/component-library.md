@@ -591,6 +591,10 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   and the SCIM base URL (`utils/scim.scimBaseUrl`); Generate / Rotate / Revoke (`utils/scim.scimActions`
   decides which, by token state and the `scim` plan feature) with a confirm `ui/Modal` before Rotate and
   Revoke. The minted plaintext is shown once through `ui/SecretReveal` and dropped on close.
+- `ErpDataDeletions.svelte` — inside `ErpConnectionPanel`, for admins: what is still held from a
+  disconnected QuickBooks company, when it goes (a date only when the server gives one) and **Delete
+  now**, two clicks then the shared second-factor prompt. Renders nothing while there is nothing held
+  (decisions §1040).
 - `ErpConnectionPanel.svelte` — the Organization → ERP panel, rendered entirely from the backend ERP
   catalogue (`GET /api/organization/erp/providers`). Props: `stored` (`settings.erp` as
   `GET /api/organization` serves it — configuration only), `readOnly`, `userLoaded`, `entitled` (the

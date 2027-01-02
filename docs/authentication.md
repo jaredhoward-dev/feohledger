@@ -1798,7 +1798,7 @@ is `frontend/src/lib/components/ui/StepUpPrompt.svelte`.
 **A passkey proof for a sensitive action must be user-verified.** The challenge
 `POST /auth/mfa/step-up/passkey` mints for any operation in
 `schemas.auth.SENSITIVE_STEP_UP_OPERATIONS` (`dsar_unmasked_export`,
-`workspace_close`, `scim_token_mint`, the five of decisions §678,
+`workspace_close`, `scim_token_mint`, `erp_data_delete` (§1040), the five of decisions §678,
 `partner_access_grant` and `partner_child_provision`, §679)
 asks for `userVerification: "required"`, so the browser prompts for the
 authenticator's PIN or biometric, and the verify refuses an assertion whose

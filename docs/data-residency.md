@@ -167,6 +167,16 @@ This is deliberate: the roadmap asks us to **document the model even before
 multi-region infra ships**, so the configuration surface, the placement map,
 and the alignment check land now and the infra follows.
 
+## Data read from a connected accounting system
+
+What FeohLedger reads from a connected ERP is stored in the tenant's own
+database, in the region above, for as long as the workspace uses it. For
+QuickBooks Online it is deleted after a disconnect: automatically at day 25
+where `FEOH_ERP_DATA_DELETION_ENABLED` is on, or when an admin asks. What is
+deleted, kept, held and reported is in `backend/docs/erp-integration.md`
+§ Deleting a disconnected company's data. Backups keep a copy until they
+expire on their own schedule (`docs/backup-disaster-recovery.md`).
+
 ## Future multi-region plan
 
 When multi-region infra ships, the placement map becomes load-bearing:
