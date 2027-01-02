@@ -410,6 +410,7 @@ export const messages = {
 	'audit.action.user.updated': "Usuário atualizado",
 	'audit.action.vendor.bank_details_change_requested': "Alteração de dados bancários solicitada",
 	'audit.action.vendor.contact_updated_by_vendor': "Contato atualizado pelo fornecedor",
+	'audit.action.vendor.email_change_rejected': "Alteração do e-mail de contato rejeitada",
 	'audit.action.vendor.email_change_requested': "Alteração do e-mail de contato solicitada",
 	'audit.action.vendor.created': "Fornecedor criado",
 	'audit.action.vendor.deleted': "Fornecedor excluído",
